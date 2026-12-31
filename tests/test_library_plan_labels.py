@@ -9,9 +9,9 @@ import json
 import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from operon import entry, mcp_server, root_modules
-from operon.accounts import Accounts
-from operon.assets import plan, saved
+from operonsi import entry, mcp_server, root_modules
+from operonsi.accounts import Accounts
+from operonsi.assets import plan, saved
 from sales_library import NAME, RUNTIME, VERSION, _install, _source
 from test_analysis_surfaces import analysts
 from test_selected_library_assets import _label as _operator_label, _rebind, _resolve, accounts
@@ -140,10 +140,10 @@ def test_fabricated_origin_never_becomes_a_library_match(tmp_path, accounts, cha
 
 @pytest.mark.parametrize("problem", ["removed", "corrupted", "unreadable"])
 def test_unavailable_library_keeps_the_explicit_reference(analysts, tmp_path, problem, monkeypatch):
-    from operon.assets import library_files
-    from operon.libraries import uninstall_library
-    from operon.libraries.installer import library_path
-    from operon.libraries.package import WHEEL_DIST
+    from operonsi.assets import library_files
+    from operonsi.libraries import uninstall_library
+    from operonsi.libraries.installer import library_path
+    from operonsi.libraries.package import WHEEL_DIST
 
     alice, _ = analysts
     data = tmp_path / "data"
@@ -212,10 +212,10 @@ def test_manual_metadata_and_older_sources_do_not_claim_a_match(tmp_path, accoun
     older.write_text(json.dumps({**earlier, "source": expected["source"], "operators": expected["operators"]}),
                      encoding="utf-8")
     table = root_modules.handle({"module": "asset", "kind": "resolve", "save": True, "library": "tables",
-                                 "operators": "table.group", "version": "1.4.1"},
+                                 "operators": "table.group", "version": "1.4.2"},
                                 {"root": tmp_path, "data": data, "account": "alice", "role": "agent"})["plan"]
     result = _list(tmp_path)
-    table_label = dict(plan_id=table["plan_id"], library="tables", library_version="1.4.1", operators=["table.group"])
+    table_label = dict(plan_id=table["plan_id"], library="tables", library_version="1.4.2", operators=["table.group"])
     assert sorted(result["library_plans"], key=lambda item: item["library"]) == [_label(expected), table_label]
     assert not result.get("plans_incomplete")
     assert {row["plan_id"] for row in result["verification_refs"]} == {
@@ -243,7 +243,7 @@ def test_account_reuse_and_overlapping_visible_choices(tmp_path, accounts):
 
 
 def test_operator_versions_are_rejected_and_labels_use_the_library_release(tmp_path, accounts):
-    from operon.libraries import LibraryError, build_library_wheel, install_library
+    from operonsi.libraries import LibraryError, build_library_wheel, install_library
     from library_fixtures import legacy_wheel
 
     folder = tmp_path / "distribution"
@@ -264,7 +264,7 @@ def test_operator_versions_are_rejected_and_labels_use_the_library_release(tmp_p
 
 
 def test_partial_list_never_promotes_a_single_remaining_match(analysts, tmp_path, monkeypatch):
-    from operon.assets import library_files
+    from operonsi.assets import library_files
 
     alice, _ = analysts
     data = tmp_path / "data"

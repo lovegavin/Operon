@@ -65,9 +65,43 @@ CASES = {
 }
 PROBES = [(name, mode, case) for name, modes in CASES.items()
           for mode, cases in [*modes.items(), ("invalid", INVALID[name])] for case in cases]
-# Derived Forms use float32. Nulls, counts, original values, integer reductions
+# Some derived Forms use float32. Nulls, counts, original values, integer reductions
 # and all label/annotation fields compare exactly. Never rescale a data set.
 TOLERANCE = dict(derived=[2e-7, 2e-6], log=[2e-10, 2e-10], small=[1e-28, 2e-6], exact=[0, 0])
+
+
+PROBES.extend((name, mode, "iris") for name, mode in [
+    ("filter_min", "minimum"), ("reduce_axis", "summary"), ("rank_axis", "max"),
+    ("normalize", "zscore"), ("normalize", "total"), ("log_transform", "e"),
+    ("reduce", "pca"), ("reduce", "pcoa")])
+
+
+def _iris(mode):
+    from field_observations import BASE
+    from scipy.spatial.distance import pdist, squareform
+
+    src = json.loads((BASE / "expected.json").read_bytes())["iris"]
+    path = BASE / src["file"]
+    assert _sha(path) == src["sha256"]
+    table = pd.read_csv(path, names=src["fields"])
+    ids = [f"iris-{i:03d}" for i in range(1, len(table)+1)]
+    cols = src["fields"][:-1]
+    data = table[cols].to_numpy(dtype=float)
+    info = dict(missing_code=np.nan, representation="measured", source_id=ids, batch=table.species.tolist(),
+                encoders={"sample": {"batch": _mapping(src["groups"])}})
+    axes = {"sample": ["batch", "source_id"]}
+    points = None
+    dim = "feature"
+    if mode == "pcoa":
+        points = data.tolist()
+        data = squareform(pdist(data))
+        dim, cols = "sample_b", ids
+        info["representation"] = "distances"
+    else:
+        info["unit"] = [src["units"]] * len(cols)
+        axes[dim] = ["unit"]
+    form = Form(data, ["sample", dim], {"sample": _mapping(ids, True), dim: _mapping(cols, True)}, info, axes)
+    return form, points, src
 
 
 def _options(name, mode, case):
@@ -405,49 +439,7 @@ def _measure(name, case, expected, actual):
 
 
 def _check_source(name, mode, case, state, expected, actual, errors):
-    # Keep the observed source behavior separate from the reference verdict.
-    paths = [e["path"] for e in errors]
-    if mode == "invalid":
-        assert state == "rejected"
-        return
-    if case == "prior":
-        assert paths == [["form", "info", k] for k in ("method", "normal_score", "transform")]
-        assert [e["observed"] for e in errors] == ["ordinal", False, "rank"]
-    elif case == "integer" and name == "reduce_axis":
-        assert paths == [["form", "data", 1, k] for k in (1, 3)]
-        assert all(e["expected"] == 2**24 + 1 and e["observed"] == 2**24 for e in errors)
-    elif case == "integer":
-        assert expected["log"]["kept_labels"] == ["1"]
-        if name == "filter_min":
-            assert actual["log"]["kept_labels"] == ["001", "1"] and len(errors) == 21
-            assert actual["log"]["min_value"] == 2**53
-        else:
-            assert actual["log"]["kept_labels"] == ["001"] and len(errors) == 9
-            assert actual["log"]["stat_by_label"]["1"] == 2**53
-    elif case == "empty_low":
-        order = expected["log"]["top_ranked_labels"]
-        assert len(errors) == (14 if mode == "max" else 13)
-        assert actual["log"]["top_ranked_labels"] == ["南", *order[:-1]]
-        assert actual["log"]["stat_by_label"]["南"] is None
-        assert "南" in actual["log"]["kept_labels"] and "南" not in expected["log"]["kept_labels"]
-    elif name == "log_transform" and case == "missing_code":
-        assert paths == [["log", "before", key] for key in ("mean", "min", "q25", "q50", "std")]
-        assert actual["log"]["before"]["min"] == -999
-    elif case == "small" and name == "log_transform":
-        assert len(errors) == 28 and all(e["observed"] == 0 and e["relative"] == 1 for e in errors)
-        assert all(v == 0 for row in actual["form"]["data"] for v in row)
-    elif case == "small" and name == "normalize":
-        assert len(errors) == 42 and sum(path[:2] == ["form", "data"] for path in paths) == 24
-        for key, row in actual["log"]["per_sample"].items():
-            assert 0 < row["std_after"] < 1e-16
-            assert math.isclose(expected["log"]["per_sample"][key]["std_after"], 1)
-    elif case == "small" and name == "reduce":
-        assert actual["exception"] == "StepError" and "no positive eigenvalues" in actual["reason"]
-        assert len(errors) == 5 and expected["log"]["n_components"] == 2
-    else:
-        assert state == "pass", errors
-        return
-    assert state == "discrepancy"
+    assert state == ("rejected" if mode == "invalid" else "pass"), errors
 
 
 @pytest.mark.parametrize("name,mode,case", PROBES)
@@ -458,7 +450,11 @@ def test_matrix_statistics(name, mode, case, isolated_runtime, record_property):
     step.name = name
     params = _options(name, mode, case)
     ctx = _Context(**deepcopy(params))
-    form, points = _fixture(name, mode, case)
+    provenance = "Synthetic labeled 2D matrices. Euclidean distances from scipy.spatial.distance.pdist."
+    if case == "iris":
+        form, points, provenance = _iris(mode)
+    else:
+        form, points = _fixture(name, mode, case)
     before, dtype = _dump(form), str(form.data.dtype)
     iteration = {k: list(v) for k, v in form.labels.items()}
     errors, deviations = [], []
@@ -495,7 +491,7 @@ def test_matrix_statistics(name, mode, case, isolated_runtime, record_property):
                  label_iteration=[iteration], original_points=points, test_sha256=_sha(Path(__file__)),
                  versions=dict(numpy=np.__version__, pandas=pd.__version__, scipy=scipy.__version__),
                  environment=isolated_runtime, helpers={k: _sha(root / k) for k in helpers}, reference=METHODS[name],
-                 provenance="Synthetic labeled 2D matrices. Euclidean distances from scipy.spatial.distance.pdist.",
+                 provenance=provenance,
                  tolerance=TOLERANCE, metric="Absolute plus relative times absolute reference. Exact original cells, "
                  "counts, missingness and metadata. Component signs by largest absolute score. All nonzero deltas saved.",
                  limitations="Historical source only, small 2D inputs. No arbitrary rank, quantile ties, stochastic "

@@ -38,7 +38,7 @@ CAPTION = """
   document.documentElement.appendChild(style);
   const caption = document.createElement('div');
   caption.id = '__rec';
-  caption.textContent = 'Operon Studio · graph editor';
+  caption.textContent = 'OperonSI Studio · graph editor';
   const cursor = document.createElement('div');
   cursor.id = '__rec-cursor';
   cursor.style.left = '640px'; cursor.style.top = '360px';
@@ -67,7 +67,7 @@ class Recorder:
 
     async def start_chrome(self, url: str) -> None:
         edge = find_edge()
-        profile = Path(tempfile.mkdtemp(prefix="canvas-rec-", dir="C:/OperonTrial"))
+        profile = Path(tempfile.mkdtemp(prefix="canvas-rec-", dir="C:/OperonSITrial"))
         self.proc = subprocess.Popen(
             [str(edge), "--headless=new", "--no-first-run", "--no-default-browser-check",
              "--remote-debugging-port=" + str(self.port),
@@ -166,14 +166,14 @@ class Recorder:
             await asyncio.sleep(max(0.0, delay))
 
     async def script(self) -> None:
-        password = (Path(sys.argv[4] if len(sys.argv) > 4 else "C:/OperonTrial/admin-password50.txt")
+        password = (Path(sys.argv[4] if len(sys.argv) > 4 else "C:/OperonSITrial/admin-password50.txt")
                     .read_text(encoding="utf-8-sig").strip().splitlines()[0])
         await self.wait_for("document.querySelector('#login-account') !== null", 40)
         await self.say("1 · sign in to the installed root (admin)")
         await self.type_into("#login-account", "admin")
         await self.type_into("#login-password", password)
         await self.click("#login-form button[type=submit]", pause=0.4)
-        await self.wait_for("sessionStorage.getItem('operon.token') !== null", 40)
+        await self.wait_for("sessionStorage.getItem('operonsi.token') !== null", 40)
         await asyncio.sleep(2.5)
         await self.say("2 · open the graph editor (canvas)")
         await self.evaluate("location.hash = '#/canvas'")
@@ -219,7 +219,9 @@ class Recorder:
         await self.say("7 · inspect the JSON parameters and save the graph")
         await self.evaluate("document.querySelectorAll('.canvas-node')[0].click()")
         await asyncio.sleep(1.8)
+        await self.click("#canvas-details")
         await self.type_into("#canvas-graph-id", "demo_graph")
+        await self.click("#canvas-details")
         await self.evaluate("""(async () => { try { await saveCanvas(); } catch (e) {} })()""", await_=True)
         await asyncio.sleep(2.5)
         await self.say("saved: revision 1 · graph/1 document on the root")
@@ -263,7 +265,7 @@ async def main_async(out: Path, port: int, url: str) -> None:
 
 
 if __name__ == "__main__":
-    out = Path(sys.argv[1] if len(sys.argv) > 1 else "C:/OperonTrial/canvas-video")
+    out = Path(sys.argv[1] if len(sys.argv) > 1 else "C:/OperonSITrial/canvas-video")
     port = int(sys.argv[2]) if len(sys.argv) > 2 else 9345
     url = sys.argv[3] if len(sys.argv) > 3 else "http://127.0.0.1:8766/"
     asyncio.run(main_async(out, port, url))

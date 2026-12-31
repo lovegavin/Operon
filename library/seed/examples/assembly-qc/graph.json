@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Yeast and E. coli assembly contiguity and gap statistics",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/assembly_qc",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/assembly_qc",
     "nodes": [
       {
         "id": "ecoli",
@@ -53,7 +53,7 @@
         "id": "assembly_contig_stats_1",
         "kind": "operator",
         "operator": "assembly_contig_stats",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Assembly contig statistics",
         "position": {
@@ -73,7 +73,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -98,7 +98,7 @@
         "id": "assembly_contiguity_3",
         "kind": "operator",
         "operator": "assembly_contiguity",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Assembly contiguity metrics",
         "position": {
@@ -119,7 +119,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -144,7 +144,7 @@
         "id": "assembly_gap_stats_5",
         "kind": "operator",
         "operator": "assembly_gap_stats",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Assembly gap statistics",
         "position": {
@@ -164,7 +164,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -189,7 +189,7 @@
         "id": "assembly_contig_stats_7",
         "kind": "operator",
         "operator": "assembly_contig_stats",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Assembly contig statistics",
         "position": {
@@ -209,7 +209,7 @@
         "id": "export_results_8",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -234,7 +234,7 @@
         "id": "assembly_gap_stats_9",
         "kind": "operator",
         "operator": "assembly_gap_stats",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Assembly gap statistics",
         "position": {
@@ -254,7 +254,7 @@
         "id": "export_results_10",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

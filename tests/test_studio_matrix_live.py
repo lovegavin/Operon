@@ -4,32 +4,31 @@ import json
 
 import pytest
 
-from operon import analysis
-from operon.libraries import install_library
+from operonsi import analysis
+from operonsi.libraries import install_library
 from scripts import build_matrix_library, build_official_library
 from test_analysis_surfaces import analysts
 from test_matrix_branches import IDS, TEXT, _check, _graph
-from test_studio_analysis_live import live_studio, studio_chrome
+from test_studio_analysis_live import live_studio, operator_runtime, studio_chrome
 from test_studio_canvas_validation_live import DRIVER, _alice
 from test_studio_operator_catalog_live import official_library, tables
 
 
 @pytest.fixture
-def matrix_library(official_library, tmp_path):
+def matrix_library(official_library, tmp_path, operator_runtime):
     return install_library(tmp_path / "data", build_matrix_library.build(tmp_path / "matrix"))
 
 
 CANVAS = DRIVER + r"""
   const choose = key => q('#canvas-sources [data-source="' + key + '"]').click();
-  edit(raw(), 'id,a,b,c\n001,1,3,\n1,5,7,2\n００１,7,1,8\n"q,2",2,8,3\n');
   choose('reader');
-  op('operon-seed.read_table').click();
-  edit(port('text'), 'input.csv1', 'change');
+  op('operonsi-seed.read_table').click();
+  await bindFixture('text', 'id,a,b,c\n001,1,3,\n1,5,7,2\n００１,7,1,8\n"q,2",2,8,3\n');
   edit(param('format'), 'csv_header');
   edit(param('info_columns'), 'id');
   choose('compute');
   for (const method of ['scale_features','zscore']) {
-    op('operon-seed.' + method).click();
+    op('operonsi-seed.' + method).click();
     edit(port('form'), 'n1.form', 'change');
     edit(param('dim'), 'sample');
   }
@@ -51,7 +50,7 @@ CANVAS = DRIVER + r"""
   edit(param('left_state'), 'scaled');
   edit(param('right_state'), 'zscore');
   choose('writer');
-  op('operon-seed.to_csv').click();
+  op('operonsi-seed.to_csv').click();
   edit(port('form'), 'n5.form', 'change');
   edit(output('csv'), 'difference');
   const revisionID = await saveGraph();
@@ -93,10 +92,9 @@ def test_studio_creates_a_two_input_matrix_comparison(matrix_library, live_studi
 
 CPM_CANVAS = DRIVER + r"""
   const choose = key => q('#canvas-sources [data-source="' + key + '"]').click();
-  edit(raw(), 'id,total,A,B\n001,4,1,1\n1,10,5,4\n');
   choose('reader');
-  op('operon-seed.read_table').click();
-  edit(port('text'), 'input.csv1', 'change');
+  op('operonsi-seed.read_table').click();
+  await bindFixture('text', 'id,total,A,B\n001,4,1,1\n1,10,5,4\n');
   edit(param('format'), 'csv_header');
   edit(param('info_columns'), 'id,total');
   edit(param('representation'), 'counts');
@@ -110,7 +108,7 @@ CPM_CANVAS = DRIVER + r"""
   edit(port('form'), 'n2.form', 'change');
   edit(param('sample_key'), 'id');
   choose('writer');
-  op('operon-seed.to_csv').click();
+  op('operonsi-seed.to_csv').click();
   edit(port('form'), 'n3.form', 'change');
   edit(output('csv'), 'per_million');
   const revisionID = await saveGraph();
@@ -135,7 +133,7 @@ CPM_CANVAS = DRIVER + r"""
 def test_studio_cpm_replayed_by_three_clients(matrix_library, live_studio, tmp_path, record_property):
     import asyncio
     from mcp.shared.memory import create_connected_server_and_client_session
-    from operon import mcp_server
+    from operonsi import mcp_server
     from test_studio_analysis_live import _studio_cli
 
     observed, _, accounts, url = live_studio
@@ -174,7 +172,7 @@ def test_studio_cpm_replayed_by_three_clients(matrix_library, live_studio, tmp_p
                                                     result=studio["result_sha256"], csv=item["csv"])))
 
 
-def test_cli_http_mcp_rebuild_identical_plan_and_replay_six_steps(analysts, tmp_path, record_property):
+def test_cli_http_mcp_rebuild_identical_plan_and_replay_six_steps(analysts, tmp_path, record_property, operator_runtime):
     pytest.importorskip("sklearn")
     for library in (build_official_library, build_matrix_library):
         install_library(tmp_path / "data", library.build(tmp_path / "matrix"))
@@ -183,11 +181,13 @@ def test_cli_http_mcp_rebuild_identical_plan_and_replay_six_steps(analysts, tmp_
     doc = json.dumps(graph, ensure_ascii=False)
     ids = {}
     for name, client in (("cli", alice.cli), ("http", alice.http), ("mcp", alice.mcp)):
-        operators = client("discover", library_id="operon-matrix")["operators"]
+        operators = client("discover", library_id="operonsi-matrix")["operators"]
         assert {op["operator_id"] for op in operators} == {
             "matrix.select", "matrix.score_difference", "matrix.cpm", "matrix.read_mtx", "matrix.to_mtx"}
         revision = client("save", graph=doc)["revision"]
-        assert revision == analysis._digest(graph)
+        logical = dict(graph, inputs={"source": {"type": "text"}})
+        assert client("show", revision=revision)["graph"] == logical
+        assert revision == analysis._digest(logical)
         cap = client("build", revision=revision, inputs=json.dumps({"source": TEXT}))["capsule_id"]
         record = client("run", capsule=cap, retain_forms=True)
         assert record == client("result", capsule=cap, run=record["run_id"])
@@ -206,15 +206,13 @@ def test_cli_http_mcp_rebuild_identical_plan_and_replay_six_steps(analysts, tmp_
 
 MTX_CANVAS = DRIVER + r"""
   const choose = key => q('#canvas-sources [data-source="' + key + '"]').click();
-  edit(raw(), '%%MatrixMarket matrix coordinate integer general\n3 2 4\n1 2 9\n2 2 6\n3 1 3\n1 1 2\n');
-  addInput();
-  edit(raw(), '01\tA\tGene Expression\n1\tB\tGene Expression\nβ\tC\tGene Expression\n');
-  addInput();
-  edit(raw(), '001\n1\n');
   choose('reader');
   op('matrix.read_mtx').click();
+  await bindFixture('matrix', '%%MatrixMarket matrix coordinate integer general\n3 2 4\n1 2 9\n2 2 6\n3 1 3\n1 1 2\n', '.mtx');
+  await bindFixture('features', '01\tA\tGene Expression\n1\tB\tGene Expression\nβ\tC\tGene Expression\n', '.tsv');
+  await bindFixture('barcodes', '001\n1\n', '.tsv');
   for (const [i,key] of ['matrix','features','barcodes'].entries())
-    edit(port(key), 'input.csv' + (i+1), 'change');
+    check(node('input.source' + (i+1)) && fileField(key).title.startsWith('SHA-256 ') && !port(key), 'automatic connection for ' + key);
   check(!param('representation').value && !param('complete_counts').checked, 'no inferred units');
   check([...param('representation').options].some(o => o.value === 'copy_number'), 'copy number option');
   edit(param('representation'), 'counts');
@@ -260,7 +258,7 @@ def test_studio_mtx_three_files_and_named_cli_http_mcp_exports(matrix_library, l
     import asyncio
     from hashlib import sha256
     from mcp.shared.memory import create_connected_server_and_client_session
-    from operon import mcp_server
+    from operonsi import mcp_server
     from test_matrix_market import _reference
     from test_studio_analysis_live import _studio_cli
 

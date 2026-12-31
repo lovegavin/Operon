@@ -146,7 +146,7 @@ def mlp_rows(
 class EsmEmbeddingMlpProbeStep(Step):
     """Stratified MLP probe on a protein embedding form."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = (
         "esm_embedding_mlp_probe.EsmEmbeddingMlpProbeStep.parameters.json"
     )

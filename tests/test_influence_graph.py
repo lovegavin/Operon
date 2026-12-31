@@ -11,9 +11,9 @@ import sys
 import pytest
 
 import influence_reference as ref
-from operon import analysis
-from operon.capsules import exchange, frozen, interpreter, validation
-from operon.libraries import install_library, list_libraries, uninstall_library
+from operonsi import analysis
+from operonsi.capsules import exchange, frozen, interpreter, validation
+from operonsi.libraries import install_library, list_libraries, uninstall_library
 from runtime_assets import install
 from scripts import build_influence_library as library
 from scripts.build_operator_runtime import SHA256, runtime_declaration
@@ -139,7 +139,7 @@ def test_frozen_influence(workspace, tmp_path, record_property, case, group):
     assert workspace.result(cap, row["run_id"]) == row and original == path.read_bytes()
     assert workspace.result(cap, blocked["run_id"], include_failed=True)["record"] == blocked
     assert not list(workspace.base.parent.glob(".rt-*"))
-    folder = Path(os.getenv("OPERON_INFLUENCE_OUT", tmp_path / "out")) / case / group
+    folder = Path(os.getenv("OPERONSI_INFLUENCE_OUT", tmp_path / "out")) / case / group
     proof = dict(save(workspace, folder, row, g, doc["document"].encode(), inputs=raw(case)),
                  system=sys.platform, acceptance=False, checks=checks, wheel=_hash(wheel), replay=replay["run_id"])
     for name, value in (("blocked", blocked), ("failed", failed), ("uninstalled", replay), ("proof", proof)):
@@ -147,11 +147,11 @@ def test_frozen_influence(workspace, tmp_path, record_property, case, group):
     record_property("influence_graph", validation.canonical(proof).decode())
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_INFLUENCE_PEER"), reason="Requires a fresh run from the opposite OS")
+@pytest.mark.skipif(not os.getenv("OPERONSI_INFLUENCE_PEER"), reason="Requires a fresh run from the opposite OS")
 @pytest.mark.parametrize("group", GROUPS)
 @pytest.mark.parametrize("case", ["missing", "iris"])
 def test_independent_influence_replay(tmp_path, record_property, case, group):
-    peer = Path(os.environ["OPERON_INFLUENCE_PEER"]) / case / group
+    peer = Path(os.environ["OPERONSI_INFLUENCE_PEER"]) / case / group
     before = {p.name: _hash(p) for p in peer.iterdir()}
     sender = json.loads((peer / "proof.json").read_bytes())
     assert {sender["system"], sys.platform} == {"linux", "win32"}
@@ -174,7 +174,7 @@ def test_independent_influence_replay(tmp_path, record_property, case, group):
     assert report["match"] and report["result_match"] and not report["port_differences"]
     assert report["reused_steps"] == report["reference_reused_steps"] == 0 and not report["remote"]
     assert replay == dict(original, run_id=replay["run_id"]) and replay["run_id"] != original["run_id"]
-    folder = Path(os.environ["OPERON_INFLUENCE_REPLAY"]) / case / group
+    folder = Path(os.environ["OPERONSI_INFLUENCE_REPLAY"]) / case / group
     proof = dict(save(ws, folder, replay, g, filename.read_bytes(), inputs=raw(case)), system=sys.platform,
                  checks=checks, comparison=report, original_sha256=before, acceptance=False)
     assert proof["plan_sha256"] == verified["plan_sha256"] and not list_libraries(ws.data)

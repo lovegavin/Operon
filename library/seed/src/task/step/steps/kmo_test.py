@@ -12,7 +12,7 @@ from ._stats20_common import scalar_form
 
 
 class KmoTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """KMO overall and per-variable measures of sampling adequacy."""
     parameters_file = 'kmo_test.KmoTestStep.parameters.json'
     definition = {
@@ -62,7 +62,7 @@ class KmoTestStep(Step):
         except np.linalg.LinAlgError as exc:
             raise StepError("kmo_test: correlation matrix is singular") from exc
         scale = np.sqrt(np.diag(inverse))
-        if np.any(scale <= 0):
+        if not np.isfinite(scale).all() or np.any(scale <= 0):
             raise StepError("kmo_test: invalid inverse correlation diagonal")
         partial = -inverse / np.outer(scale, scale)
         np.fill_diagonal(partial, 0.0)
@@ -74,7 +74,10 @@ class KmoTestStep(Step):
             raise StepError("kmo_test: no off-diagonal correlation")
         overall = float(r2.sum() / denominator)
         row_sums = r2.sum(axis=0)
-        per_variable = row_sums / (row_sums + p2.sum(axis=0))
+        per_denominator = row_sums + p2.sum(axis=0)
+        if np.any(per_denominator <= 0) or not np.isfinite(per_denominator).all():
+            raise StepError("kmo_test: at least one variable has undefined sampling adequacy")
+        per_variable = row_sums / per_denominator
 
         values = [overall] + [float(value) for value in per_variable]
         labels = ["MSA_overall"] + [f"MSA:{name}" for name in names]

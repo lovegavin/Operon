@@ -2,9 +2,9 @@ import json
 
 import pytest
 
-from operon.desktop_upgrade import upgrade_profile
-from operon.migrate import convert_documents, convert_task
-from operon.plugins import PluginManager
+from operonsi.desktop_upgrade import upgrade_profile
+from operonsi.migrate import convert_documents, convert_task
+from operonsi.plugins import PluginManager
 from src.web.profile import resolve_profile
 
 

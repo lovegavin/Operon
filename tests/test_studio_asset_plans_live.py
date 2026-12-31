@@ -4,9 +4,9 @@ import json
 
 import pytest
 
-from operon.assets.plan import finalize_plan, load_plan, publish_plan
+from operonsi.assets.plan import finalize_plan, load_plan, publish_plan
 from test_studio_analysis_live import live_studio, studio_chrome
-from test_studio_stage_file_live import CHOOSE
+from test_studio_canvas_capsule_live import BUILD, CHART, CSV, SETUP
 from test_table_asset_downloads import published
 
 
@@ -125,8 +125,7 @@ ASSET_REQUESTS = r"""
   win.location.hash = '#/analysis';
   await login('Curator');
   await assets();
-  check(!panel.hidden && !panel.open && !commands.length && clear(), 'on demand for local administrator');
-  panel.querySelector('summary').click();
+  check(!panel.hidden && panel.open && clear(), 'visible inbox for local administrator');
   await wait('request list', () => list.options.length === 2 && !list.disabled);
   const id = list.options[1].value;
   check(list.options[1].text.includes('alice') && !list.value && clear(), 'request only');
@@ -157,7 +156,7 @@ ASSET_REQUESTS = r"""
   const controls = [panel.querySelector('summary'), panel.querySelector('summary + p'),
                     list.previousElementSibling, el('requests-refresh'), download, copy];
   for (const [lang, access, verified, retained] of [
-    ['zh', '缺件请求副本仅限创建它的管理员管理和部署', '查看不会触发部署', '资产补齐后仍保留请求记录'],
+    ['zh', '申请副本仅限创建它的管理员管理和部署', '查看不会触发部署', '资产补齐后仍保留请求记录'],
     ['en', 'Only the administrator who created a copy', 'Viewing it does not deploy assets',
       'Requests remain visible after assets are supplied']
   ]) {
@@ -233,10 +232,10 @@ def test_local_admin_inspects_original_and_saves_separate_copy(live_studio, tmp_
     import hashlib
     import time
 
-    from operon.analysis import Workspace
-    from operon.analysis_delegation import Inbox, Outbox
-    from operon.assets.plan import list_plans
-    from operon.root_remote import RemoteAdapter
+    from operonsi.analysis import Workspace
+    from operonsi.analysis_delegation import Inbox, Outbox
+    from operonsi.assets.plan import list_plans
+    from operonsi.root_remote import RemoteAdapter
     from test_compute_asset_requests import _build
 
     observations, resume, accounts, _ = live_studio
@@ -244,11 +243,8 @@ def test_local_admin_inspects_original_and_saves_separate_copy(live_studio, tmp_
     data = accounts.data_root
     admin = accounts.create("curator", "admin", password="Curator-Test-12345")["account"]
     root_id = RemoteAdapter(tmp_path, data).local_root_id()
-    accounts.set_compute_grant("alice", root_id, granted=True, actor="owner")
     sender = Outbox(Workspace(tmp_path / "sender/data", {"username": "author", "created_at": "test"}))
     peer = Inbox(accounts, root_id, accounts.issue_remote_session("alice")["session_token"])
-    accounts.set_compute_limits("alice", root_id, actor="owner", binding=peer.target["binding"],
-                                limits=dict(max_plan_bytes=4194304, max_runs=1, max_running=1, step_budget=4))
     cap = _build(sender.workspace)
     run = sender.prepare(cap, peer.target)
     request, plan = sender.submission(run, peer.target)
@@ -263,13 +259,13 @@ def test_local_admin_inspects_original_and_saves_separate_copy(live_studio, tmp_
     download = observations.get(timeout=45)
     assert download.get("downloading") is True, download
     assert download["labels"] == {
-        "zh": {"visible": ["本根收到的缺件请求", "资产补齐后仍保留请求记录。查看原件或建立副本不会自动部署或重跑。",
-                           "请求账户与运行号", "刷新请求", "下载计划原件（JSON）", "建立或打开本根副本"],
+        "zh": {"visible": ["本根收到的资产申请 (1)", "资产补齐后仍保留请求记录。查看原件或建立副本不会自动部署或重跑。",
+                           "申请账户与来源", "刷新申请", "下载计划原件（JSON）", "建立或打开本根副本"],
                "hidden": "部分请求无法核验，列表可能不完整。"},
-        "en": {"visible": ["Asset requests on this root",
+        "en": {"visible": ["Asset requests on this root (1)",
                            "Requests remain visible after assets are supplied. Viewing the original or creating a copy "
                            "does not deploy assets or rerun the capsule.",
-                           "Requesting account and run ID", "Refresh requests", "Download original plan (JSON)",
+                           "Requesting account and source", "Refresh requests", "Download original plan (JSON)",
                            "Create or open local copy"],
                "hidden": "Some requests could not be verified. The list may be incomplete."},
     }
@@ -300,7 +296,7 @@ def test_local_admin_inspects_original_and_saves_separate_copy(live_studio, tmp_
     assert region["id"] == "m49_regions" and region["sources"][0]["path"] == "本根/地区.csv"
     assert region["sources"][1:] == original[1]["sources"]
     assert (record.read_bytes(), bundle.read_bytes()) == before
-    assert not (data / "assets/store.json").exists() and peer.usage()["usage"]["accepted_runs"] == 1
+    assert not (data / "assets/store.json").exists() and len(list((peer.directory / "jobs").glob("*/request.json"))) == 1
     record_property("studio_admin_asset_request", json.dumps(dict(
         capsule_id=cap, run_id=run, request_id=download["id"], original_sha256=digest, bytes=len(raw),
         plan_id=copy["plan_id"], copy_sha256=copy["content_sha256"], local_path=region["sources"][0]["path"],
@@ -330,14 +326,12 @@ UPLOAD = r"""
   await assets();
   el('upload-panel').querySelector('summary').click();
   const file = el('upload-file'), submit = el('upload-submit'), notice = el('upload-status');
-  const fileName = file.closest('label').querySelector('.canvas-file-status');
-  check(fileName.innerText === '未选择文件', 'empty upload');
-  const pick = plan => {
-    const transfer = new win.DataTransfer();
-    transfer.items.add(new win.File([JSON.stringify(plan)], '表资产.json', {type:'application/json'}));
-    file.files = transfer.files;
-    file.dispatchEvent(new win.Event('change', {bubbles:true}));
-    check(fileName.innerText === '表资产.json', 'local plan filename');
+  const fileName = file.nextElementSibling;
+  check(fileName.innerText === '未选择文件', 'empty import');
+  const pick = async plan => {
+    const path = await exchangeFixture(JSON.stringify(plan), '.json');
+    await selectImport(file, path, true);
+    check(fileName.innerText === path, 'server plan path');
     check(!submit.disabled && notice.hidden, 'can submit');
     submit.click();
   };
@@ -347,15 +341,15 @@ UPLOAD = r"""
     return notice.textContent;
   };
   const original = __FIRST__;
-  pick({...original, source:{...original.source, name:'changed'}});
+  await pick({...original, source:{...original.source, name:'changed'}});
   const invalid = await uploaded('asset_plan_id_mismatch');
   check(el('plan-editor').hidden && !el('saved-rows').querySelector('button'), 'invalid not saved');
-  pick(original);
+  await pick(original);
   const saved = await uploaded('alice');
   check(fileName.textContent === '未选择文件', 'successful upload clears filename');
   check(!file.value && !el('plan-editor').hidden && el('plan-run').disabled && !el('plan-save').disabled,
         'own file can be edited but not deployed');
-  pick(original);
+  await pick(original);
   const duplicate = await uploaded('asset_plan_exists');
   check(el('saved-rows').querySelectorAll('[data-asset-plan-action="edit"]').length === 1, 'one file');
   const real = win.fetch.bind(win);
@@ -370,7 +364,7 @@ UPLOAD = r"""
     }
     return response;
   };
-  pick(__SECOND__);
+  await pick(__SECOND__);
   await wait('second response', () => received?.plan?.plan_id);
   await logout();
   doc.defaultView.location.hash = '#/analysis';
@@ -401,33 +395,32 @@ def test_upload_and_delayed_response_after_login(tmp_path, live_studio, record_p
     record_property("asset_upload", json.dumps(observed, ensure_ascii=False))
 
 
-EXTRACT = CHOOSE + r"""
-  const q = selector => doc.querySelector(selector);
+REGION_CSV = "大区,金额\n142,4\n002,3\n142,8\n"
+REGION_SETUP = (SETUP.replace(json.dumps(CSV), json.dumps(REGION_CSV))
+                .replace("table.group", "table.m49_region")
+                .replace('data-param="group"', 'data-param="column"').replace("'门店'", "'大区'"))
+EXTRACT = REGION_SETUP + CHART + r"""
+  win.frameElement.width = 1280;
+  win.frameElement.height = 900;
+  operator('report.summary').click();
+  edit(inspector('[data-connection="groups"]'), 'n1.form');
+  edit(inspector('[data-final="report"]'), 'report');
+""" + BUILD + r"""
+  press('confirm-submit');
+  await wait('missing assets', () => receipt.dataset.state === 'failed' && visible(c('rerun')));
+  const failed = receipt.dataset.run;
+  check(failed && receipt.dataset.capsule === capsule && !c('outputs') &&
+    receipt.innerText.includes('environment_failed') && c('progress').value === 0, 'initial failure');
   const el = name => doc.getElementById('asset-' + name);
-  const choose = async (name, value) => {
-    field(name).value = value;
-    field(name).dispatchEvent(new Event('change', {bubbles:true}));
-    await wait(name, () => true);
-  };
   const assets = async total => {
-    q('#nav a[href="#/assets"]').click();
-    await wait('asset list', () => !q('#page-assets').hidden &&
-      el('saved-count').textContent.includes(total + ' ') && el('plan-library').value === 'tables');
+    await workspacePage('assets');
+    await wait('asset list', () => el('saved-count').textContent.includes(total + ' ') &&
+      el('plan-library').value === 'tables' && el('operators').querySelectorAll('input').length === 4);
   };
   const switchTo = async user => {
     await logout();
-    doc.defaultView.location.hash = '#/analysis';
     await login(user);
   };
-  await choose('mode','m49');
-  input('csv','大区,金额\n142,4\n002,3\n142,8\n');
-  input('group','大区'); input('value','金额');
-  const revision = await save();
-  await click('build');
-  const capsule = field('capsule').value;
-  await click('run');
-  const failed = field('run-id').value;
-  check(failed && field('result').hidden, 'initial failure');
   await assets(0);
   check(el('plan-capsule').value === capsule && el('plan-capsule').selectedOptions[0].text.includes('3 '),
         'own frozen graph');
@@ -464,41 +457,66 @@ EXTRACT = CHOOSE + r"""
   await inspect('alice', 'missing');
   check(doc.querySelectorAll('[data-asset-dep-view]').length === 3 && el('plan-run').disabled,
         'all frozen operators');
+  check(visible(el('plan-request')) && el('requests').hidden, 'request available on own plan');
+  win.confirm = text => text.includes('m49_regions');
+  el('plan-request').click();
+  await wait('request sent', () => el('send-status').textContent.includes('申请已发送'));
+  const request = el('send-status').textContent.match(/[a-f0-9]{64}/)?.[0];
+  check(request && calls('request-plan').length === 1, 'explicit request with a receipt');
   await switchTo('Bob');
   await assets(0);
   check(!el('plan-capsule').value && !el('saved-rows').querySelector('button') &&
         el('verification').hidden && !el('verification').textContent, 'no shared capsule or results');
   await switchTo('Owner');
-  await assets(2);
-  check(!el('plan-capsule').value, 'administrator gets plans, not raw inputs');
-  q('[data-plan-id="' + plan + '"] [data-asset-plan-action="edit"]').click();
-  await wait('admin editor', () => !el('plan-editor').hidden && !el('plan-run').disabled);
-  q('[data-asset-resource-edit="0"]').click();
-  check(!el('rs-urls') && !el('rs-path').value, 'runtime link is optional and blank');
-  el('rs-path').value = 'my-python.zip';
-  q('[data-asset-resource-apply="0"]').click();
-  q('[data-asset-resource-edit="1"]').click();
-  check(!el('rs-urls') && !el('rs-path').value, 'resource link is optional and blank');
-  el('rs-path').value = '../bad.csv';
-  q('[data-asset-resource-apply="1"]').click();
-  check(el('plan-edit-status').classList.contains('error'), 'invalid relative path');
-  el('rs-path').value = '基础数据/大区.csv';
-  q('[data-asset-resource-apply="1"]').click();
-  const card = q('#asset-resources-list [data-resource-index="1"] .reference-picker');
-  check(card && card.innerText.includes('owner / 基础数据/大区.csv'), 'administrator source');
-  pick(card);
-  await wait('checked file', () => !ready(card).disabled);
-  check(el('plan-run').disabled && !q('#credential-dialog').open, 'not deployed during staging');
-  ready(card).click();
-  await wait('independent preparation', () => message(card).includes('请另行确认部署'));
+  await assets(0);
+  check(!el('plan-capsule').value && !q('.asset-plan-row'), 'private plans and inputs stay private');
+  check(el('requests').open, 'administrator inbox is open');
+  const inbox = el('requests-list');
+  await wait('single incoming request', () => !inbox.disabled && inbox.options.length === 2);
+  check(inbox.options[1].value === request && inbox.options[1].text.includes('alice'), 'requesting account');
+  edit(inbox, request);
+  await wait('verified request', () => visible(el('requests-copy')));
+  check(el('requests-preview').innerText.includes(capsule) && !el('requests-preview').innerText.includes('142,4'),
+    'requested source, no input data');
+  el('requests-copy').click();
+  await wait('deployment copy', () => visible(el('plan-run')) && !!q('.asset-plan-row'));
+  const copy = q('.asset-plan-row').dataset.planId;
+  check(copy !== plan && el('plan-request').hidden, 'no resubmission of a copy');
+  await observe({probe:'files', capsule, failed, request, copy, plan, library});
+  const pick = async (idx, names) => {
+    q('[data-asset-resource-edit="' + idx + '"]').click();
+    check(!el('rs-urls') && !el('rs-path').value, 'no private links in the copy');
+    if (idx === 1) {
+      el('rs-path').value = '../bad.csv';
+      q('[data-asset-resource-apply="1"]').click();
+      check(el('plan-edit-status').classList.contains('error'), 'invalid relative path');
+      el('rs-path').value = '';
+    }
+    q('[data-asset-resource-browse]').click();
+    const modal = () => q('#server-input-picker[open]');
+    await wait('host filesystem', () => modal() && !modal().querySelector('[data-refresh]').disabled);
+    navigateServer([testRoot,'data','workspaces','owner'].join(nativeSep));
+    for (const name of names) {
+      const item = () => [...modal().querySelectorAll('.asset-file-name')].find(b => b.textContent === name);
+      await wait('visible server entry ' + name, () => modal() && !modal().querySelector('[data-refresh]').disabled && item());
+      item().click();
+    }
+    await wait('selected exact path', () => !modal() && el('rs-path').value.endsWith(names.at(-1)));
+    const path = el('rs-path').value;
+    q('[data-asset-resource-apply="' + idx + '"]').click();
+    check(el('resources-list').innerText.includes(path), 'administrator link visible');
+    return path;
+  };
+  const runtime = await pick(0, ['my-python.zip']);
+  const path = await pick(1, ['基础数据/', '大区.csv']);
   check(!el('plan-run').disabled && !q('#credential-dialog').open, 'no automatic deployment');
-  await observe({probe:'prepared', path:'基础数据/大区.csv'});
+  await observe({probe:'prepared', runtime, path});
   el('plan-run').click();
   await wait('human confirmation', () => q('#credential-dialog').open ||
              el('plan-edit-status').classList.contains('error'));
   check(q('#credential-dialog').open, el('plan-edit-status').textContent);
   const detail = q('#credential-detail').textContent;
-  check(detail.includes('my-python.zip') && detail.includes('基础数据/大区.csv') && /SHA-256 [a-f0-9]{64}/.test(detail), 'confirm source and digest');
+  check(detail.includes(runtime) && detail.includes(path) && /SHA-256 [a-f0-9]{64}/.test(detail), 'confirm source and digest');
   q('#credential-cancel').click();
   await wait('cancel', () => !el('plan-run').disabled);
   check(el('plan-edit-status').textContent.includes('已取消部署'), 'cancelled without submission');
@@ -512,7 +530,7 @@ EXTRACT = CHOOSE + r"""
   const task = deployment().match(/task1_[0-9a-f]{16}/)?.[0];
   check(task, deployment());
   check(!el('verification').querySelector('li'), 'deployment clears previous checks');
-  await observe({revision, capsule, task, plan, library, failed});
+  await observe({revision:saved, capsule, task, plan, library, failed, copy, request});
   await inspect('owner', 'verified');
   await switchTo('Alice');
   await assets(2);
@@ -522,20 +540,31 @@ EXTRACT = CHOOSE + r"""
     check(el('plan-run').disabled && !el('resources-list').querySelector('.reference-picker'), 'verification only');
     await inspect('alice', 'verified');
   }
-  q('#nav a[href="#/analysis"]').click();
-  await wait('analysis again', () => !q('#page-analysis').hidden && !field('find').disabled);
-  input('group', '大区'); input('value','金额');
-  await click('find');
-  await choose('matches',failed);
-  await click('open-match');
-  check(field('capsule').value === capsule, 'resume same capsule');
-  await click('capsule-files');
-  check(!field('file-list').textContent.includes('asset_not_found'), 'recheck installation');
-  await click('run');
-  const success = await result();
-  check(success.run !== failed && success.capsule === capsule, 'fresh run');
-  for (const kind of ['chart','report']) field('download-' + kind).click();
-  await observe({...success, checks});
+  await workspacePage('canvas');
+  const job = () => q('#canvas-job-list [data-run="' + failed + '"]');
+  await wait('failed job', () => visible(job()));
+  job().click();
+  await wait('failed receipt restored', () => receipt.dataset.run === failed && visible(c('rerun')));
+  check(receipt.dataset.capsule === capsule && calls('submit').length === 1, 'no implicit retry');
+  press('rerun');
+  await wait('recompute from original', preview);
+  check(dialog.textContent.includes(capsule) && dialog.textContent.includes(saved), 'same plan and revision');
+  press('confirm-submit');
+  await wait('successful recomputation', () => receipt.dataset.state === 'succeeded' && visible(c('rerun')) && c('outputs'));
+  const run = receipt.dataset.run;
+  check(run && run !== failed && receipt.dataset.capsule === capsule && calls('submit').length === 2, 'fresh run');
+  const outputs = JSON.parse(c('outputs').textContent);
+  const groups = JSON.parse(c('steps').querySelector('[data-step="n1"] pre').textContent).groups;
+  const rows = groups.map(row => [row.group, String(row.count), String(row.sum), String(row.mean)]);
+  for (const [key, file] of [['chart','result.svg'], ['report','result.txt']]) {
+    c('output-cards').querySelector('[data-output="' + key + '"]').click();
+    const link = () => c('downloads')?.querySelector('a[download="' + file + '"]');
+    await wait('verified writer output ' + key, () => visible(link()));
+    check(await (await win.fetch(link().href)).text() === outputs[key], 'downloaded writer bytes');
+    link().click();
+    press('close-review');
+  }
+  await observe({capsule, run, rows, ...outputs, checks});
 """
 
 
@@ -545,19 +574,33 @@ def test_extract_from_library_and_capsule_approve_deployment_then_recover(publis
     import time
 
     from runtime_assets import runtime_path
-    from operon import command_tasks
-    from operon.analysis import AnalysisError, Workspace
-    from operon.assets.plan import list_plans, prepare_store_plan
+    from operonsi import command_tasks
+    from operonsi.accounts import Accounts
+    from operonsi.analysis import AnalysisError, Workspace
+    from operonsi.assets.plan import list_plans, prepare_store_plan
     from test_studio_analysis_live import verify_exports, wait_for_downloads
 
     observations, resume, accounts, url = live_studio
     data = tmp_path / "data"
-    source = data / "workspaces/owner/基础数据/大区.csv"
-    prepared = observations.get(timeout=60)
-    assert prepared == {"probe": "prepared", "path": "基础数据/大区.csv"}, prepared
-    assert source.stat().st_size == published["bytes"] and source.stat().st_nlink == 1
-    runtime = data / "workspaces/owner/my-python.zip"
+    info = observations.get(timeout=60)
+    assert info.get("probe") == "files", info
+    folder = Accounts.workspace_directory(data, "owner")
+    source = folder / "基础数据/大区.csv"
+    source.parent.mkdir(parents=True)
+    shutil.copyfile(tmp_path / "发布" / "m49-regions.csv", source)
+    runtime = folder / "my-python.zip"
     shutil.copyfile(runtime_path(), runtime)
+    workspace = Workspace(data, accounts.list(only="alice")[0])
+    capsule_dir = workspace.capsules / info["capsule"]
+    original = capsule_dir / "plan.json"
+    path = capsule_dir / "runs" / (info["failed"] + ".json")
+    before = original.read_bytes(), path.read_bytes()
+    personal = {doc["plan_id"]: doc for doc in list_plans(data) if doc["created_by"]["username"] == "alice"}
+    assert set(personal) == {info["plan"], info["library"]}
+    resume.set()
+    prepared = observations.get(timeout=60)
+    assert prepared == {"probe": "prepared", "path": str(source), "runtime": str(runtime)}, prepared
+    assert source.stat().st_size == published["bytes"] and source.stat().st_nlink == 1
     assert not (data / "assets/blobs").exists() and not command_tasks.list_tasks(data)
     resume.set()
     first = observations.get(timeout=60)
@@ -571,20 +614,20 @@ def test_extract_from_library_and_capsule_approve_deployment_then_recover(publis
     assert task["state"] == "succeeded" and task["receipt_id"], task
     assert len(command_tasks.list_tasks(data)) == 1
     plans = {doc["plan_id"]: doc for doc in list_plans(data)}
-    assert set(plans) == {first["plan"], first["library"]}
-    assert list(plans[first["library"]]["operators"]) == ["tables@1.4.1:table.m49_region"]
-    saved = plans[first["plan"]]
-    assert saved["created_by"]["username"] == "alice" and saved["capsule_id"] == first["capsule"]
+    assert set(plans) == {first["plan"], first["library"], first["copy"]}
+    assert all(plans[key] == doc for key, doc in personal.items())
+    assert list(plans[first["library"]]["operators"]) == ["tables@1.4.2:table.m49_region"]
+    saved = plans[first["copy"]]
+    assert saved["created_by"]["username"] == "owner" and saved["capsule_id"] == first["capsule"]
+    assert saved["asset_request_id"] == first["request"] == info["request"]
     assert prepare_store_plan(saved, data / "assets")["status"] == "plan_ready"
-    for entry, chosen, original in zip(saved["entries"], (runtime, source), plans[first["library"]]["entries"], strict=True):
-        assert entry["sources"][0]["path"] == chosen.relative_to(data / "workspaces/owner").as_posix()
-        assert entry["sources"][1:] == original["sources"] and len(original["sources"]) == 2
+    for entry, chosen, pristine in zip(saved["entries"], (runtime, source), plans[first["library"]]["entries"], strict=True):
+        assert entry["sources"][0]["path"] == str(chosen)
+        assert entry["sources"][1:] == pristine["sources"] and len(pristine["sources"]) == 2
         assert (data / "assets/blobs" / entry["sha256"]).samefile(chosen)
-    workspace = Workspace(data, accounts.list(only="alice")[0])
     with pytest.raises(AnalysisError) as failure:
         workspace.result(first["capsule"], first["failed"])
     assert failure.value.code == "environment_failed" and failure.value.details["failed_step"] is None
-    path = workspace.capsules / first["capsule"] / "runs" / (first["failed"] + ".json")
     failed = json.loads(path.read_bytes())["record"]
     assert failed["status"] == "failed" and not failed.get("result")
     assert failed["error"]["code"] == "environment_failed" and failed["steps"] == []
@@ -598,7 +641,10 @@ def test_extract_from_library_and_capsule_approve_deployment_then_recover(publis
     ]
     assert len(command_tasks.list_tasks(data)) == 1
     record_property("approval_checks", json.dumps(observed["checks"]))
-    listing = verify_exports(tmp_path, accounts, url, observed, wait_for_downloads(tmp_path))
+    assert (original.read_bytes(), path.read_bytes()) == before
+    names = {"chart.svg": "result.svg", "report.txt": "result.txt"}
+    listing = verify_exports(tmp_path, accounts, url, observed, wait_for_downloads(tmp_path, names.values()),
+                             download_names=names)
     capsule, = listing["capsules"]
     assert set(capsule["runs"]) == {first["failed"], observed["run"]}
     record_property("extraction", json.dumps({**first, "prepared": published, "run": observed["run"], "receipt": task["receipt_id"]}))

@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "GM12878 interval annotation: peaks versus gene features",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/gm12878_interval_annotation",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/gm12878_interval_annotation",
     "nodes": [
       {
         "id": "features",
@@ -84,7 +84,7 @@
         "id": "interval_annotate_1",
         "kind": "operator",
         "operator": "interval_annotate",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Annotate intervals by feature class",
         "position": {
@@ -115,7 +115,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -140,7 +140,7 @@
         "id": "interval_coverage_3",
         "kind": "operator",
         "operator": "interval_coverage",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Coverage of feature classes by intervals",
         "position": {
@@ -170,7 +170,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -195,7 +195,7 @@
         "id": "interval_jaccard_5",
         "kind": "operator",
         "operator": "interval_jaccard",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Jaccard similarity of two interval sets",
         "position": {
@@ -222,7 +222,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

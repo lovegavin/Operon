@@ -7,7 +7,7 @@ from historical_capsule import historical_plan
 from scripts.build_operator_runtime import SHA256, runtime_declaration
 from copy import deepcopy
 
-from operon.capsules.frozen import asset_declarations, check_requirements, describe_verified, freeze, verify
+from operonsi.capsules.frozen import asset_declarations, check_requirements, describe_verified, freeze, verify
 
 
 def canonical(value):

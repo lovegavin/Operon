@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import psutil
 
-from operon.engine.coordinator import Coordinator
+from operonsi.engine.coordinator import Coordinator
 
 
 class _Recorder:

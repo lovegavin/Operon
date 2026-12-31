@@ -11,7 +11,7 @@ from ._metric_common import label_series
 
 
 class AdjustedRandStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Adjusted Rand index between two label columns on the same samples."""
     parameters_file = 'adjusted_rand.AdjustedRandStep.parameters.json'
     definition = {
@@ -56,6 +56,8 @@ class AdjustedRandStep(Step):
         samples2, pred = label_series(form, sample_dim, label_dim, ctx.step_params["pred_label"], "adjusted_rand")
         if samples != samples2:
             raise StepError("adjusted_rand: label columns must share sample order")
+        if None in true or None in pred:
+            raise StepError("adjusted_rand: class labels must not be missing")
         if len(samples) < 2:
             raise StepError("adjusted_rand: need at least two samples")
         score = float(adjusted_rand_score(true, pred))

@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Hi-C pair QC and contact binning",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/hic_pair_qc",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/hic_pair_qc",
     "nodes": [
       {
         "id": "pairs",
@@ -51,7 +51,7 @@
         "id": "hic_pair_stats_1",
         "kind": "operator",
         "operator": "hic_pair_stats",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "hic_pair_stats",
         "position": {
@@ -71,7 +71,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -96,7 +96,7 @@
         "id": "hic_contact_matrix_3",
         "kind": "operator",
         "operator": "hic_contact_matrix",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "hic_contact_matrix",
         "position": {
@@ -119,7 +119,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -144,7 +144,7 @@
         "id": "hic_distance_decay_5",
         "kind": "operator",
         "operator": "hic_distance_decay",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "hic_distance_decay",
         "position": {
@@ -167,7 +167,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

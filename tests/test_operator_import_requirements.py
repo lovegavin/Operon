@@ -6,12 +6,12 @@ import sys
 
 import pytest
 
-from operon import analysis
-from operon.capsules import interpreter
-from operon.graphs.bindings import operator_ref
+from operonsi import analysis
+from operonsi.capsules import interpreter
+from operonsi.graphs.bindings import operator_ref
 from runtime_assets import archive, declare
 from test_frozen_wheel_contents import _package, _validate
-from test_frozen_wheel_environments import _ACCOUNT, _declarations, _link, _rate_capsule
+from test_frozen_wheel_environments import _ACCOUNT, _declarations, _environment_failure, _provision, _rate_capsule
 
 
 @pytest.mark.parametrize("code", [
@@ -131,14 +131,14 @@ def test_second_environment_imports_before_first_execution(tmp_path, monkeypatch
         declare(spec, "cpython", "3.12", runtime)
         assert key not in interpreter._APPROVED
         monkeypatch.setitem(interpreter._APPROVED, key, (interpreter._digest(spec), sha256(source.encode()).hexdigest()))
-    g = dict(graph_id="prices", inputs={"value": {"type": "text", "file": "value.txt"}},
+    g = dict(graph_id="prices", inputs={"value": {"type": "text"}},
              nodes=[dict(id="read", operator=operator_ref(first), params={}, inputs={"raw": "input.value"}),
                     dict(id="adjust", operator=operator_ref(second), params={}, inputs={"form": "read.form"})],
              outputs={})
     ws = analysis.Workspace(tmp_path / "workspace", _ACCOUNT)
     valid = mode in ("supplied", "supplied_submodule")
     cap = _rate_capsule(ws, g, catalog, files, monkeypatch, invalid=not valid)
-    _link(ws, cap, catalog, files)
+    _provision(ws, catalog, files)
     before = (ws.capsules / cap / "plan.json").read_bytes()
     calls = []
     run = interpreter._run
@@ -153,7 +153,8 @@ def test_second_environment_imports_before_first_execution(tmp_path, monkeypatch
     else:
         with pytest.raises(analysis.AnalysisError) as exc:
             ws.run(cap)
-        record = ws.result(cap, exc.value.details["run_id"], include_failed=True)["record"]
+        assert exc.value.code == "invalid_plan" and not (exc.value.details or {}).get("run_id")
+        record = _environment_failure(ws, cap, monkeypatch)
     record_property("wheel_imports", json.dumps(dict(mode=mode, calls=calls, record=record, acceptance=False,
                     plan_sha256=sha256(before).hexdigest(), assets={k: sha256(v).hexdigest() for k, (_, v) in files.items()})))
     if valid:

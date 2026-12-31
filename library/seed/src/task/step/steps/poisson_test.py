@@ -37,7 +37,7 @@ def _two_sided(counts, expected):
     return np.clip(p, 0.0, 1.0)
 
 class PoissonTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'poisson_test.PoissonTestStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

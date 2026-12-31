@@ -10,11 +10,11 @@ from scipy import stats
 from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
-from ._matrix_common import grouped
+from ._matrix_common import observed_feature, observed_groups
 
 
 class FriedmanStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'friedman.FriedmanStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -64,7 +64,7 @@ class FriedmanStep(Step):
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         group_dim = ctx.step_params.get("group_dim", "sample")
         group_label = ctx.step_params["group_label"]
-        columns, features, groups = grouped(
+        columns, features, groups = observed_groups(
             data, meta, sample_dim, feature_dim, group_dim, group_label
         )
         if len(groups) < 3:
@@ -73,7 +73,7 @@ class FriedmanStep(Step):
             raise StepError("friedman requires equal paired group sizes")
         rows = []
         for i in range(len(features)):
-            values = [col[:, i] for col in columns]
+            values = observed_feature(columns, i, paired=True)
             try:
                 statistic, pvalue = stats.friedmanchisquare(*values)
             except ValueError:

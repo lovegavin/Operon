@@ -11,7 +11,7 @@ from ._assembly_utils import contig_records, gap_runs
 
 
 class AssemblyGapStatsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "assembly_gap_stats.parameters.json"
     definition = {
         'protocol_revision': '1.0',

@@ -60,7 +60,7 @@ def silhouette(matrix: np.ndarray, labels: np.ndarray) -> float:
 
 
 class EsmEmbeddingKmeansSilhouetteStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "esm_embedding_kmeans_silhouette.EsmEmbeddingKmeansSilhouetteStep.parameters.json"
 
     definition = {

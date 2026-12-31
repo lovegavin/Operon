@@ -16,7 +16,7 @@ from src.reader.readers._table_common import table_form
 
 
 class MafReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """Mutation Annotation Format table reader."""
     parameters_file = 'maf_reader.MafReader.parameters.json'
     definition = {

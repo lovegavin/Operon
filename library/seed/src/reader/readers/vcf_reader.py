@@ -219,7 +219,7 @@ def _read_cyvcf2(path: Path):
 
 class VcfReader(Reader):
     """Reader for .vcf and .vcf.gz files."""
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'vcf_reader.parameters.json'
     definition = {
         'protocol_revision': '1.0',

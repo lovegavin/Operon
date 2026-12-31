@@ -7,11 +7,11 @@ from scipy import stats
 from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
-from ._matrix_common import grouped
+from ._matrix_common import alternative, observed_feature, observed_groups
 
 
 class MoodMedianStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'mood_median.MoodMedianStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -57,8 +57,8 @@ class MoodMedianStep(Step):
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         group_dim = ctx.step_params.get("group_dim", "sample")
-        alternative = ctx.step_params.get("alternative", "two-sided")
-        columns, features, groups = grouped(
+        tail = alternative(ctx.step_params)
+        columns, features, groups = observed_groups(
             data, meta, sample_dim, feature_dim, group_dim,
             ctx.step_params["group_label"],
         )
@@ -66,18 +66,15 @@ class MoodMedianStep(Step):
             raise StepError(f"mood_median needs exactly two groups, got {len(groups)}")
         rows = []
         for i in range(len(features)):
-            x = np.asarray(columns[0][:, i], dtype=np.float64)
-            y = np.asarray(columns[1][:, i], dtype=np.float64)
-            x = x[np.isfinite(x)]
-            y = y[np.isfinite(y)]
-            rows.append(self._test(x, y, alternative))
+            x, y = observed_feature(columns, i)
+            rows.append(self._test(x, y, tail))
         block = np.asarray(rows, dtype=np.float32)
         ctx[ctx.step_params.get("output", self.name)] = Form(
             data=block,
             dims=[feature_dim, "statistic"],
             labels={feature_dim: {name: i for i, name in enumerate(features)},
                     "statistic": {"Z": 0, "p_value": 1, "n_x": 2, "n_y": 3}},
-            info={"missing_code": np.nan, "method": "mood_median"},
+            info={"missing_code": np.nan},
         )
         self._export = {
             "method": "mood_median",
@@ -94,26 +91,17 @@ class MoodMedianStep(Step):
         total = m + n
         if total < 3:
             raise StepError("mood_median: need at least three observations")
-        expected = m * (total * total - 1.0) / 12.0
-        variance = m * n * (total + 1.0) * (total + 2.0) * (total - 2.0) / 180.0
-        pooled = np.concatenate([x, y])
-        uniq = np.unique(pooled)
-        if uniq.size == total:
-            ranks = stats.rankdata(pooled)
-            statistic = float(np.sum((ranks[:m] - (total + 1.0) / 2.0) ** 2))
-        else:
-            counts_x = np.array([np.sum(x == value) for value in uniq], dtype=np.float64)
-            counts_all = np.array([np.sum(pooled == value) for value in uniq], dtype=np.float64)
-            positions = np.arange(1, total + 1, dtype=np.float64)
-            cumulative = np.cumsum((positions - (total + 1.0) / 2.0) ** 2)
-            ends = np.cumsum(counts_all).astype(int)
-            block = np.diff(np.concatenate(([0.0], cumulative[ends - 1])))
-            variance -= (m * n) / (180.0 * total * (total - 1.0)) * float(
-                np.sum(counts_all * (counts_all ** 2 - 1.0)
-                       * (counts_all ** 2 - 4.0 + 15.0 * (total - counts_all) ** 2))
-            )
-            statistic = float(np.sum(counts_x * block / counts_all))
-        if not variance > 0.0:
+        # Mean squared rank score within each tie block. The null distribution
+        # samples m scores without replacement from the pooled population.
+        _, membership, counts = np.unique(np.concatenate([x, y]), return_inverse=True, return_counts=True)
+        start = np.cumsum(counts) - counts
+        positions = np.arange(1, total + 1, dtype=np.float64) - (total + 1.0) / 2.0
+        scores = np.add.reduceat(positions ** 2, start) / counts
+        pooled = scores[membership]
+        expected = m * pooled.mean()
+        variance = m * n / total * np.var(pooled, ddof=1)
+        statistic = pooled[:m].sum()
+        if not variance > 0.0 or np.ptp(scores) == 0:
             raise StepError("mood_median: variance is not positive")
         z = (statistic - expected) / np.sqrt(variance)
         upper = float(stats.norm.sf(z))

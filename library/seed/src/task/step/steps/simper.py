@@ -27,7 +27,7 @@ from ._ecology_common import abundance, group_codes, normalize_group
 class SimperStep(Step):
     """SIMPER decomposition of the Bray-Curtis dissimilarity."""
 
-    provider = 'operon-microbiome'
+    provider = 'operonsi-microbiome'
     parameters_file = 'simper.SimperStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

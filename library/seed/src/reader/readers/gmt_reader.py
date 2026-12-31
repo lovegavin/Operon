@@ -25,7 +25,7 @@ from src.reader.readers._labels import unique_labels
 
 
 class GmtReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """Reader for .gmt gene-set files."""
     parameters_file = 'gmt_reader.GmtReader.parameters.json'
     definition = {

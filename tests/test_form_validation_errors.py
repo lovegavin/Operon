@@ -5,17 +5,17 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from src.core.errors.errors import OperonError, ValidationError
+from src.core.errors.errors import OperonSIError, ValidationError
 from src.core.forms.form import Form
 
 
-def test_operon_error_joins_its_arguments():
+def test_operonsi_error_joins_its_arguments():
     error = ValidationError("Form", "detail text")
     assert str(error) == "Form: detail text"
 
 
 def test_single_argument_errors_keep_their_text():
-    assert str(OperonError("plain message")) == "plain message"
+    assert str(OperonSIError("plain message")) == "plain message"
 
 
 def test_orphan_encoder_column_names_the_column_and_dim():

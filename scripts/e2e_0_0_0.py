@@ -1,7 +1,7 @@
-"""End-to-end check for the Operon 1.0.0 trial build.
+"""End-to-end check for the OperonSI 1.0.0 trial build.
 
 The script creates throwaway roots under the system temp directory and drives
-the real command line through subprocesses.  It never touches ``~/.operon``
+the real command line through subprocesses.  It never touches ``~/.operonsi``
 and prints one ``PASS`` line per verified behaviour; any failure aborts with
 the captured command, exit code and stderr.
 
@@ -28,11 +28,11 @@ FAILED: list[str] = []
 
 
 def cli(root: Path, argv: list[str], stdin_text: str | None = None) -> subprocess.CompletedProcess:
-    command = [PY, "-m", "operon.root_cli", "--root", str(root), *argv]
+    command = [PY, "-m", "operonsi.root_cli", "--root", str(root), *argv]
     environment = dict(os.environ)
     environment["PYTHONIOENCODING"] = "utf-8"
-    environment.pop("OPERON_TOKEN", None)
-    environment.pop("OPERON_TICKET", None)
+    environment.pop("OPERONSI_TOKEN", None)
+    environment.pop("OPERONSI_TICKET", None)
     return subprocess.run(
         command,
         cwd=str(REPO),
@@ -95,7 +95,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--keep", action="store_true", help="keep the temporary roots")
     options = parser.parse_args()
-    base = Path(tempfile.mkdtemp(prefix="operon-e2e-"))
+    base = Path(tempfile.mkdtemp(prefix="operonsi-e2e-"))
     root = base / "root-a"
     peer = base / "root-b"
     root.mkdir()
@@ -218,7 +218,7 @@ def _run(base: Path, root: Path, peer: Path) -> None:
 
     # 6. library product: build, install, list, uninstall
     library_source = _write_library_source(base / "library-src")
-    library_wheel = base / "operon_library-e2e-core-1.0.0-py3-none-any.whl"
+    library_wheel = base / "operonsi_library-e2e-core-1.0.0-py3-none-any.whl"
     ok("library build", cli(root, ["library-build", "build", "--source", str(library_source), "--out", str(library_wheel)]))
     library_token = ticket(root, "library-installer.install", admin_password)
     ok("library install", cli(root, ["library-installer", "install", "--file", str(library_wheel), "--ticket", library_token]))
@@ -272,7 +272,7 @@ def _run(base: Path, root: Path, peer: Path) -> None:
         cli(peer, ["account", "bootstrap", "--user", "admin", "--token-file", str(peer_token_file), "--json"]),
     )
     peer_password = password_from(peer_bootstrap.stderr + peer_bootstrap.stdout)
-    exec_command = '"%s" -m operon.root_cli --root "%s" __remote-exec' % (PY, peer)
+    exec_command = '"%s" -m operonsi.root_cli --root "%s" __remote-exec' % (PY, peer)
     ok(
         "remote add loopback",
         cli(root, ["remote", "add", "--name", "peer", "--channel", "loopback", "--exec", exec_command, "--remote-root", str(peer), "--account", "admin"]),

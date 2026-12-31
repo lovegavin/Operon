@@ -15,7 +15,7 @@ from xml.etree import ElementTree
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "tests/fixtures/observations"
 FIELDS = ("sepal_length", "sepal_width", "petal_length", "petal_width")
-TABLE_RELEASE = "1.4.1"
+TABLE_RELEASE = "1.4.2"
 PREVIOUS_RELEASE = "1.3.0"
 MVP_RELEASE = "1.0.2"
 PORTS = {"groups": "table.group", "svg": "chart.bar", "report": "report.summary"}
@@ -97,8 +97,8 @@ def _check_groups(actual, expected):
             assert abs(Decimal(value) - exact) <= Decimal(math.ulp(float(exact)))
 
 
-def _verify(directory, evidence, *, release=TABLE_RELEASE, runtime=None, installed=None):
-    from operon import analysis, analysis_files
+def _verify(directory, evidence, *, release=TABLE_RELEASE, runtime=None, installed=None, account=None):
+    from operonsi import analysis, analysis_files
 
     spec = json.loads((DATA / "expected.json").read_bytes())["iris"]
     raw = (DATA / "bezdekIris.data").read_bytes()
@@ -114,7 +114,9 @@ def _verify(directory, evidence, *, release=TABLE_RELEASE, runtime=None, install
         svg_comparison=["title", "displayed mean", "width rounded to 0.001 px"],
         analysis_sha256=sha256(Path(analysis.__file__).read_bytes()).hexdigest(),
         platform=sys.platform, python=sys.version.split()[0], checks={})
-    ws = analysis.Workspace(directory / "data", {"username": "iris", "created_at": "test"})
+    if account is None:
+        account = {"username": "iris", "created_at": "test"}
+    ws = analysis.Workspace(directory / "data", account)
     binding = analysis_files.import_csv(ws, "iris.csv", text)
     assert binding == {"path": "iris.csv", "bytes": len(text.encode()), "sha256": _digest(text)}
     graph = _graph(release)
@@ -124,8 +126,8 @@ def _verify(directory, evidence, *, release=TABLE_RELEASE, runtime=None, install
     evidence.update(input=binding, graph=saved["graph"], capsule_id=capsule,
                     plan_sha256=sha256(plan.read_bytes()).hexdigest())
     if release == TABLE_RELEASE:
-        from operon.assets import blob_store
-        from operon.operator_runtime_asset import FILENAME, SHA256, SIZE
+        from operonsi.assets import blob_store
+        from operonsi.operator_runtime_asset import FILENAME, SHA256, SIZE
 
         assert runtime is not None and runtime.name == FILENAME
         assert runtime.stat().st_size == SIZE and sha256(runtime.read_bytes()).hexdigest() == SHA256

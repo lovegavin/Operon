@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.remote import install_linux as installer
+from operonsi.remote import install_linux as installer
 
 
 # Exact failures reported by the 2.2.2 server installer; no biological data.
@@ -57,8 +57,8 @@ def managed_install(tmp_path, monkeypatch):
     monkeypatch.setattr(installer, 'requirements', lambda code: ([], tool_descriptors()))
     monkeypatch.setattr(installer, 'ensure_requirements', lambda *args, **kwargs: None)
     monkeypatch.setattr(installer.metadata, 'distributions', lambda: [])
-    monkeypatch.setattr('operon.dependencies.scope', lambda: set())
-    monkeypatch.setattr('operon.dependencies.probe', lambda entries: tool_results())
+    monkeypatch.setattr('operonsi.dependencies.scope', lambda: set())
+    monkeypatch.setattr('operonsi.dependencies.probe', lambda entries: tool_results())
     commands = []
     def run(command, **kwargs):
         commands.append(command)
@@ -70,21 +70,21 @@ def managed_install(tmp_path, monkeypatch):
 def test_installer_finishes_with_deferred_dependency_status(managed_install, capsys):
     prefix, commands = managed_install
     installer.main()
-    receipt = json.loads((prefix / "operon-ready.json").read_text())
+    receipt = json.loads((prefix / "operonsi-ready.json").read_text())
     readiness = receipt["dependency_readiness"]
     assert readiness["deferred"] is True
     assert readiness["entries"] == {}
     assert receipt["operators_checked"] == 0
     assert ["bwa"] not in commands
     output = capsys.readouterr().out
-    assert "Operon and Hi-C environment ready" in output
+    assert "OperonSI and Hi-C environment ready" in output
 
 
 def test_tool_failure_does_not_block_deferred_install(managed_install, monkeypatch):
     prefix, _ = managed_install
     monkeypatch.setattr(installer.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=99, stdout="", stderr="tool broken"))
     installer.main()
-    receipt = json.loads((prefix / "operon-ready.json").read_text())
+    receipt = json.loads((prefix / "operonsi-ready.json").read_text())
     assert receipt["dependency_readiness"]["deferred"] is True
     assert receipt["dependency_readiness"]["entries"] == {}
 
@@ -93,7 +93,7 @@ def test_partial_model_install_does_not_fake_operator_status(managed_install, mo
     prefix, _ = managed_install
     monkeypatch.setattr(installer, "ensure_requirements", lambda *a, **k: {"model": "package download failed"})
     installer.main()
-    receipt = json.loads((prefix / "operon-ready.json").read_text())
+    receipt = json.loads((prefix / "operonsi-ready.json").read_text())
     assert receipt["dependency_readiness"]["deferred"] is True
     assert receipt["dependency_readiness"]["entries"] == {}
 
@@ -108,7 +108,7 @@ def test_partial_model_install_does_not_fake_operator_status(managed_install, mo
     prefix, _ = managed_install
     monkeypatch.setattr(installer, "ensure_requirements", lambda *a, **k: {"model": "package download failed"})
     installer.main()
-    receipt = json.loads((prefix / "operon-ready.json").read_text())
+    receipt = json.loads((prefix / "operonsi-ready.json").read_text())
     assert receipt["dependency_readiness"]["deferred"] is True
     assert receipt["dependency_readiness"]["entries"] == {}
 
@@ -133,12 +133,12 @@ def test_nested_conda_install_is_portable_and_failure_is_not_reported_ready(tmp_
     mamba = tmp_path / 'tools' / 'micromamba'
     mamba.parent.mkdir()
     mamba.write_text('fixture')
-    monkeypatch.setenv('OPERON_MAMBA', str(mamba))
+    monkeypatch.setenv('OPERONSI_MAMBA', str(mamba))
     monkeypatch.setenv('CONDA_PREFIX', '/unrelated/base')
     monkeypatch.setenv('MAMBA_EXE', '/unrelated/mamba')
-    monkeypatch.setattr('operon.environments.load', lambda: {'model': {'conda_packages': ['native-package']}})
-    monkeypatch.setattr('operon.environments.resolve', lambda name: None)
-    monkeypatch.setattr('operon.environments.probe', lambda name: (True, str(prefix / 'python'), ''))
+    monkeypatch.setattr('operonsi.environments.load', lambda: {'model': {'conda_packages': ['native-package']}})
+    monkeypatch.setattr('operonsi.environments.resolve', lambda name: None)
+    monkeypatch.setattr('operonsi.environments.probe', lambda name: (True, str(prefix / 'python'), ''))
     calls = []
     def run(command, **kwargs):
         calls.append((command, kwargs))

@@ -11,7 +11,7 @@ from ._matrix_common import matrix
 
 
 class OpticsStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Order samples by reachability and extract density clusters with OPTICS."""
     parameters_file = 'optics.OpticsStep.parameters.json'
     definition = {
@@ -76,6 +76,8 @@ class OpticsStep(Step):
         core = np.asarray(model.core_distances_, dtype=np.float64)
         infinite = int(np.isinf(reachability).sum())
         reachability = np.where(np.isinf(reachability), np.nan, reachability)
+        infinite_core = int(np.isinf(core).sum())
+        core = np.where(np.isinf(core), np.nan, core)
         samples = list(sample_names)
         data = np.column_stack([labels.astype(np.float64), reachability, core])
         out_name = ctx.step_params.get("output", self.name)
@@ -100,6 +102,7 @@ class OpticsStep(Step):
             "metric": metric,
             "cluster_method": "xi",
             "infinite_reachability": infinite,
+            "infinite_core_distances": infinite_core,
             "ordering": [int(v) for v in model.ordering_],
         }
         print(f"[optics] {len(samples)} samples -> {n_clusters} clusters, "

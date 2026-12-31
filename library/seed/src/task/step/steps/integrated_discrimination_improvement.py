@@ -12,7 +12,7 @@ from ._ext_common import make_form
 
 
 class IntegratedDiscriminationImprovementStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'integrated_discrimination_improvement.IntegratedDiscriminationImprovementStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

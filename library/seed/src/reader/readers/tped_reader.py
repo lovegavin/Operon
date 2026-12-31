@@ -25,7 +25,7 @@ class TpedReader(Reader):
     records which convention was used.
     """
 
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'tped_reader.TpedReader.parameters.json'
     definition = {
         'protocol_revision': '1.0',

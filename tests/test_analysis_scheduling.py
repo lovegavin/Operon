@@ -5,13 +5,13 @@ import json
 
 import pytest
 
-from operon import analysis
-from operon.analysis_queue import work_once
-from operon.analysis_scheduling import RootSnapshot, ServiceTime, assign_batch, observe_root
-from operon.assets import blob_store
-from operon.capsules.timing import capture_runs
-from operon.operator_runtime_asset import SHA256
-from operon.tree_registry import data_root_id
+from operonsi import analysis
+from operonsi.analysis_queue import work_once
+from operonsi.analysis_scheduling import RootSnapshot, ServiceTime, assign_batch, observe_root
+from operonsi.assets import blob_store
+from operonsi.capsules.timing import capture_runs
+from operonsi.operator_runtime_asset import SHA256
+from operonsi.tree_registry import data_root_id
 from test_analysis_checkpoints import _fail_at
 from test_analysis_delegation import pair
 from test_analysis_queue import build, failure, local, stored

@@ -67,7 +67,7 @@ def residue_graph(
 class StructureContactsStep(Step):
     """Residue-level contact counts and nearest partner distances."""
 
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'structure_contacts.StructureContactsStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

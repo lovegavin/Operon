@@ -7,8 +7,8 @@ import sys
 import time
 from pathlib import Path
 
-from operon import processes
-from operon.tree_registry import TreeRegistry, compute_tree_fp_v3, installed_timestamp, root_fingerprint
+from operonsi import processes
+from operonsi.tree_registry import TreeRegistry, compute_tree_fp_v3, installed_timestamp, root_fingerprint
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = sys.executable
@@ -22,7 +22,7 @@ def _env():
 
 
 def _tree_cli(*arguments):
-    return subprocess.run([PYTHON, "-m", "operon.tree_cli", *[str(item) for item in arguments]],
+    return subprocess.run([PYTHON, "-m", "operonsi.tree_cli", *[str(item) for item in arguments]],
                           cwd=str(ROOT), env=_env(), capture_output=True,
                           text=True, timeout=120)
 
@@ -33,7 +33,7 @@ def _make_tree(root, version="6.0.0", install_uuid_value="install-uuid-processes
     tree_fp = compute_tree_fp_v3(root_fingerprint(root), version, installed_at)
     tree_dir = root / "versions" / (version + "-" + tree_fp)
     tree_dir.mkdir(parents=True)
-    (tree_dir / "Operon Studio.exe").write_bytes(b"MZ-operon-entry")
+    (tree_dir / "OperonSI Studio.exe").write_bytes(b"MZ-operonsi-entry")
     record = TreeRegistry(root).add(version, "0" * 64, install_uuid_value, install_path=tree_dir,
                                     installed_at=installed_at)
     assert record["tree_fp"] == tree_fp
@@ -113,7 +113,7 @@ def test_tree_close_cli_ends_managed_processes(tmp_path):
     child = processes.spawn_managed(SLEEP, kind="job", root=tmp_path, tree_fp=tree_fp)
     try:
         for arguments in (["processes", "--tree", tree_fp], ["close", "--tree", tree_fp], ["list"]):
-            public = subprocess.run([PYTHON, "-m", "operon", "tree", "--root", str(tmp_path), *arguments],
+            public = subprocess.run([PYTHON, "-m", "operonsi", "tree", "--root", str(tmp_path), *arguments],
                                     cwd=ROOT, env=_env(), capture_output=True, text=True, timeout=15)
             assert public.returncode != 0 and "unknown_command" in public.stderr
             assert child.poll() is None

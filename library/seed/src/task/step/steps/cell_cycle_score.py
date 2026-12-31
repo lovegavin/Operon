@@ -11,7 +11,7 @@ from ._ext_common import labels_in_order, make_form, reorder, require_dims
 
 
 class CellCycleScoreStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'cell_cycle_score.CellCycleScoreStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

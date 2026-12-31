@@ -5,7 +5,7 @@ from ._ml_common import _ClassificationBase
 
 
 class DecisionTreeClassifierStep(_ClassificationBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'decision_tree_classifier.DecisionTreeClassifierStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

@@ -11,7 +11,7 @@ from ._matrix_common import matrix
 
 
 class PowerTransformStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'power_transform.PowerTransformStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

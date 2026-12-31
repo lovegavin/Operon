@@ -5,8 +5,8 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from operon import gateway
-from operon.gateway_app import create_gateway_app
+from operonsi import gateway
+from operonsi.gateway_app import create_gateway_app
 
 
 class _FakeProcess:
@@ -39,7 +39,7 @@ def _drop_watchdog(root):
 
 
 def test_gateway_command_defaults_to_builtin_serve(monkeypatch):
-    monkeypatch.delenv("OPERON_GATEWAY_COMMAND", raising=False)
+    monkeypatch.delenv("OPERONSI_GATEWAY_COMMAND", raising=False)
     argv = gateway.gateway_command()
     assert argv, "a root always has a gateway argv"
     assert "gateway" in argv and "serve" in argv
@@ -180,7 +180,7 @@ def test_a_delayed_shutdown_does_not_clear_a_new_instance_reusing_the_pid(tmp_pa
 
 
 def test_refused_listener_registration_never_serves_or_clears_existing_state(tmp_path, monkeypatch):
-    from operon import gateway_serve
+    from operonsi import gateway_serve
     import uvicorn
 
     path = gateway.state_path(tmp_path)

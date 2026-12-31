@@ -7,14 +7,14 @@ from time import perf_counter_ns
 
 import pytest
 
-from operon import analysis
-from operon.analysis_scheduling import observe_root
-from operon.assets import blob_store, plan, saved
-from operon.capsules import interpreter
-from operon.capsules.timing import capture_runs
-from operon.libraries import LibraryError, deploy_assets
-from operon.operator_runtime_asset import FILENAME, SHA256, SIZE
-from operon.table_data import REGION_DIGEST, REGION_FILE, REGION_SIZE
+from operonsi import analysis
+from operonsi.analysis_scheduling import observe_root
+from operonsi.assets import blob_store, plan, saved
+from operonsi.capsules import interpreter
+from operonsi.capsules.timing import capture_runs
+from operonsi.libraries import LibraryError, deploy_assets
+from operonsi.operator_runtime_asset import FILENAME, SHA256, SIZE
+from operonsi.table_data import REGION_DIGEST, REGION_FILE, REGION_SIZE
 from runtime_assets import select_links, stage_runtime
 from test_analysis_queue import build, failure, stored
 from test_asset_file_selection import selection, SOURCE

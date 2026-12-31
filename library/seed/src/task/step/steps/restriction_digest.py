@@ -14,7 +14,7 @@ from src.task.step.steps._restriction_utils import (
 class RestrictionDigestStep(Step):
     """Cut DNA with a panel of restriction enzymes."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "restriction_digest.parameters.json"
     definition = {
         'protocol_revision': '1.0',

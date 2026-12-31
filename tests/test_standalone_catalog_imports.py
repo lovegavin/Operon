@@ -15,11 +15,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def _check(tmp_path, script, *, standalone=True):
     flags = ["-I", "-S"] if standalone else []
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERON_", "PYTHONPATH"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERONSI_", "PYTHONPATH"))}
     code = "import sys\nsys.path.insert(0, sys.argv[1])\n" + dedent(script)
     if standalone:
         code += """
-for name in ('operon.libraries.binding', 'operon.planning.graph_models', 'operon_sdk', 'pydantic'):
+for name in ('operonsi.libraries.binding', 'operonsi.planning.graph_models', 'operonsi_sdk', 'pydantic'):
     assert name not in sys.modules, name
 """
     result = subprocess.run(
@@ -35,7 +35,7 @@ def test_discovery_with_an_empty_data_root(tmp_path, empty_libraries):
         (tmp_path / "libraries").mkdir()
     _check(tmp_path, """
         from pathlib import Path
-        from operon import analysis
+        from operonsi import analysis
 
         found = analysis.discover(data=Path.cwd())
         assert {op['operator_id'] for op in found['operators']} == {
@@ -45,8 +45,10 @@ def test_discovery_with_an_empty_data_root(tmp_path, empty_libraries):
 
 
 def test_installed_operator_can_be_discovered_and_frozen_without_site_packages(tmp_path):
-    from operon.libraries import build_library_wheel, install_library
+    from operonsi.libraries import build_library_wheel, install_library
     from library_fixtures import table_companions
+    from runtime_assets import install
+    from test_iris_table_capsule import TABLE_RELEASE
 
     operator = ROOT / "library/tables/table.group"
     metadata = json.loads((operator / "operator.json").read_bytes())
@@ -61,17 +63,19 @@ def test_installed_operator_can_be_discovered_and_frozen_without_site_packages(t
     }
     (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
     table_companions(folder, "operators/group.py", "table.group")
+    assert release == {"name": "tables", "version": TABLE_RELEASE}
     install_library(tmp_path / "data", build_library_wheel(folder))
 
     _check(tmp_path, r"""
         import json
         from pathlib import Path
-        from operon import analysis
+        from operonsi import analysis
 
         analysis.TABLES = Path.cwd() / "absent"
         data = Path.cwd() / "data"
         found = analysis.discover(data=data)
-        identity = {"library_id": "tables", "library_version": "1.3.0", "operator_id": "table.group"}
+        release = json.loads(Path("table/library.json").read_bytes())["library"]
+        identity = {"library_id": "tables", "library_version": release["version"], "operator_id": "table.group"}
         op, = found["operators"]
         assert {k: op[k] for k in identity} == identity
         assert not found.get("unsupported_operators")
@@ -85,20 +89,34 @@ def test_installed_operator_can_be_discovered_and_frozen_without_site_packages(t
         }
         saved = ws.save(json.dumps(graph))
         built = ws.build(saved["revision"], json.dumps({"csv": "group,value\nA,1\nA,3\n"}))
+        preview = ws.preview(built["capsule_id"], expanded=True)
         assert ws.preview(built["capsule_id"])["operators"] == [identity]
-        run = ws.run(built["capsule_id"])
+        assert preview["asset_requirements"]["requirements"] == preview["operators"][0]["metadata"]["assets"]
+        assert "packaging" not in sys.modules and "operators.group" not in sys.modules
+        Path("frozen-id").write_text(built["capsule_id"], encoding="ascii")
+    """)
+
+    # Execution verifies the environment with the application's declared packaging dependency.
+    install(tmp_path / "data")
+    _check(tmp_path, """
+        from pathlib import Path
+        from operonsi import analysis
+
+        analysis.TABLES = Path.cwd() / "absent"
+        ws = analysis.Workspace(Path.cwd() / "data", {"username": "reader", "created_at": "fixture"})
+        run = ws.run(Path("frozen-id").read_text(encoding="ascii"))
         assert run["result"] == run["file_sha256"] == {} and run["status"] == "succeeded"
         step, = run["steps"]
         assert step["outputs"] == {"groups": [{"group": "A", "count": 2, "sum": 4, "mean": 2}]}
         assert step["port_sha256"].keys() == {"groups", "form"}
         assert "operators.group" not in sys.modules
-    """)
+    """, standalone=False)
 
 
 def test_package_helpers_do_not_load_graph_bindings(tmp_path):
     _check(tmp_path, """
-        from operon import libraries
-        from operon.libraries import LibraryError, install_library, list_operators, read_library_wheel
+        from operonsi import libraries
+        from operonsi.libraries import LibraryError, install_library, list_operators, read_library_wheel
 
         assert set(libraries.__all__) <= set(dir(libraries))
         assert not hasattr(libraries, "unknown_export")
@@ -107,12 +125,12 @@ def test_package_helpers_do_not_load_graph_bindings(tmp_path):
 
 def test_explicit_binding_imports_preserve_exported_objects(tmp_path):
     _check(tmp_path, """
-        from operon import libraries
+        from operonsi import libraries
 
-        assert 'operon.libraries.binding' not in sys.modules
-        from operon.libraries import BindingError, OperatorBinding
-        from operon.libraries import binding
-        from operon.libraries import *
+        assert 'operonsi.libraries.binding' not in sys.modules
+        from operonsi.libraries import BindingError, OperatorBinding
+        from operonsi.libraries import binding
+        from operonsi.libraries import *
 
         assert libraries.binding is binding
         for name in ('BindingError', 'OperatorBinding', 'backfill_graph', 'ensure_bindings_present',

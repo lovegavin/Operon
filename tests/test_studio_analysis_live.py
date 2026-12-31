@@ -5,9 +5,9 @@ import hashlib
 import json
 import os
 import queue
-import shlex
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -22,13 +22,19 @@ import pytest
 import uvicorn
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
+from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-from operon.accounts import Accounts
-from operon.serve import create_gateway
+from operonsi.accounts import Accounts
+from operonsi.serve import create_gateway
 from src.web.v0 import create_app
+
+
+_STUDIO_URLS = {}
+
+
+def _studio_ca(root):
+    return ssl.create_default_context(cafile=str(root / "data/OperonSI-Trust.cer"))
 
 
 @contextmanager
@@ -85,7 +91,7 @@ def studio_chrome(monkeypatch):
                     break
     if not chrome:
         pytest.skip('Chrome or Chromium required for live Studio regression')
-    for name in ('OPERON_DATA', 'OPERON_SECRETS', 'OPERON_ROOT', 'OPERON_DATA_ROOT'):
+    for name in ('OPERONSI_DATA', 'OPERONSI_SECRETS', 'OPERONSI_ROOT', 'OPERONSI_DATA_ROOT'):
         monkeypatch.delenv(name, raising=False)
     return chrome
 
@@ -94,7 +100,7 @@ def studio_chrome(monkeypatch):
 def _drop_studio_replies(url, root, observations):
     """Break Chromium's connection only after the real service has replied."""
     count = exports = deployments = 0
-    assert url.startswith('http://127.0.0.1:')
+    assert url.startswith('https://127.0.0.1:')
     origin = url.removesuffix('/_driver')
 
     class Handler(BaseHTTPRequestHandler):
@@ -118,14 +124,11 @@ def _drop_studio_replies(url, root, observations):
                     if deployments == 1:
                         return
                     truncate = True
-            if command in ('analysis.group', 'analysis.run'):
+            if command == 'analysis.submit':
                 count += 1
-                paths = list((root / 'data/analysis').glob('*/capsules/*/runs/*.json'))
-                record = reply.json()['result'] or {}
-                observations.put({'submission': command, 'args': request['args'], 'count': len(paths),
-                                  'committed': record.get('run_id') if any(
-                                      json.loads(path.read_bytes())['record'] == record for path in paths) else None})
-                if count in (1, 5, 6):
+                result = reply.json().get('result') or {}
+                observations.put({'submission': command, 'args': request['args'], 'run': result.get('run_id')})
+                if count == 1:
                     return
                 truncate = count == 2
             if command == 'analysis.export':
@@ -140,11 +143,16 @@ def _drop_studio_replies(url, root, observations):
 
         do_GET = do_POST = forward
 
-    with httpx.Client(trust_env=False, timeout=20) as local, ThreadingHTTPServer(('127.0.0.1', 0), Handler) as proxy:
+    from operonsi.lan_identity import ensure_identity
+    cert, key, ca = ensure_identity(root, ["127.0.0.1"])
+    with httpx.Client(trust_env=False, timeout=20, verify=ssl.create_default_context(cafile=str(ca))) as local, ThreadingHTTPServer(('127.0.0.1', 0), Handler) as proxy:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+        proxy.socket = context.wrap_socket(proxy.socket, server_side=True)
         worker = threading.Thread(target=proxy.serve_forever, daemon=True)
         worker.start()
         try:
-            yield f'http://127.0.0.1:{proxy.server_port}/_driver'
+            yield f'https://127.0.0.1:{proxy.server_port}/_driver'
         finally:
             proxy.shutdown()
             worker.join(5)
@@ -155,29 +163,28 @@ def live_studio(tmp_path, monkeypatch, request, studio_chrome):
     accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
     setup = request.getfixturevalue('first_password') if request.param == 'await firstLogin()' else None
     if setup is None:
-        accounts.create('owner', 'owner', password='Owner-Test-12345')
-        accounts.create('alice', 'agent', password='Alice-Test-12345')
-        accounts.create('bob', 'agent', password='Bob-Test-12345')
+        accounts.mint_bootstrap_token()
+        first = accounts.bootstrap('owner')
+        accounts.change_password('owner', first['password'], 'Owner-Test-12345')
+        accounts.create('alice', password='Alice-Test-12345')
+        accounts.create('bob', password='Bob-Test-12345')
     if request.param in ('await region()', 'await region(true)'):
         actor = request.getfixturevalue('actor')
         if actor == 'curator':
-            accounts.create('curator', 'admin', password='Curator-Test-12345')
-        source = tmp_path / 'data/workspaces' / actor / '基础数据'
-        source.mkdir(parents=True)
-        from runtime_assets import runtime_path
-        shutil.copyfile(runtime_path(), source / '运行时.zip')
-        (source / '错误.csv').write_bytes(b'incorrect')
-        shutil.copyfile(Path(__file__).parents[1] / 'assets/tables/m49-regions.csv', source / '大区.csv')
-    if request.param in ('await checkPeer()', 'await reviewPeer()'):
-        from operon.root_remote import RemoteAdapter
+            accounts.create('curator', password='Curator-Test-12345')
+            accounts.set_role(first['account'], 'curator', 'admin')
+        from operonsi.assets import official
 
-        peer = tmp_path / 'peer workspace'
-        remote = Accounts(peer / 'data', peer / 'secrets')
-        remote.create('supervisor', 'owner', password='Supervisor-Test-12345')
-        remote.create('worker', 'agent', password='Worker-Test-12345')
-        command = shlex.join([sys.executable, '-B', '-m', 'operon.root_cli', '--root', str(peer), '__remote-exec'])
-        RemoteAdapter(tmp_path, tmp_path / 'data', actor='owner').add('lab', 'loopback', exec=command)
-        RemoteAdapter(tmp_path, tmp_path / 'data', actor='alice').login('lab', 'Worker-Test-12345', username='worker')
+        source = Path(__file__).parents[1] / 'assets/tables/m49-regions.csv'
+        content = source.read_bytes()
+        digest = hashlib.sha256(content).hexdigest()
+
+        def offline_source(client, entry, url, headers):
+            assert entry['sha256'] == digest
+            assert url in [row['url'] for row in official.sources(digest, len(content))]
+            return httpx.Response(200, content=content, request=httpx.Request('GET', url))
+
+        monkeypatch.setattr(official, 'open_response', offline_source)
     downloads = tmp_path / 'Downloads'
     downloads.mkdir()
     profile = tmp_path / 'chrome' / 'Default'
@@ -188,17 +195,41 @@ def live_studio(tmp_path, monkeypatch, request, studio_chrome):
     }), encoding='utf-8')
 
     # The parent frame exchanges observations and test-only responses with pytest.
-    assistant = request.param == 'await assistant()'
+    assistant = request.param in ("await assistant()", "await assistant('https://lab.example.org/cluster/mcp')")
     observations = queue.Queue()
     resume = threading.Event()
 
     scenario = request.param(request) if callable(request.param) else request.param
     user = 'Alice'
 
+    def stage_fixture(data: dict):
+        if "exchange" in data:
+            import base64
+
+            suffix = data["suffix"]
+            assert suffix in (".json", ".opcapsule", ".opgraph", ".whl", ".csv")
+            content = base64.b64decode(data["exchange"], validate=True)
+            name = "exchange-" + hashlib.sha256(content).hexdigest()[:16] + suffix
+            actor = accounts._peer_account(data["actor"])
+            folder = accounts.workspace_directory(accounts.data_root, actor["username"], created_at=actor["created_at"])
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_bytes(content)
+            return {"path": "~/" + name}
+        # Only the pytest driver can prepare test files. The Studio application receives paths only.
+        from operonsi import analysis, analysis_files
+        assert data["suffix"] in (".csv", ".tsv", ".mtx", ".json")
+        content = data["content"].encode("utf-8")
+        name = "test-" + hashlib.sha256(content).hexdigest()[:16] + data["suffix"]
+        ws = analysis.Workspace(accounts.data_root, accounts._peer_account("alice"), root=tmp_path)
+        directory = analysis_files.directory(ws)
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / name).write_bytes(content)
+        return {"name": name}
+
     def driver():
-        landing = '"canvas"' if '/* canvas */' in scenario else '"analysis"'
-        signin = f'await login("{user}", {landing});' if setup is None else ''
-        return '<!doctype html><meta charset="utf-8"><iframe src="/"></iframe>' + DRIVER.replace('/* scenario */', signin + scenario)
+        signin = f'await login("{user}", "canvas");' if setup is None else ''
+        driver_js = DRIVER.replace('/* root */', json.dumps(str(tmp_path))).replace('/* sep */', json.dumps(os.sep))
+        return '<!doctype html><meta charset="utf-8"><iframe src="/"></iframe>' + driver_js.replace('/* scenario */', signin + '{\n' + scenario + '\n}')
 
     def observe(data: dict):
         observations.put(data)
@@ -210,25 +241,43 @@ def live_studio(tmp_path, monkeypatch, request, studio_chrome):
 
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
-        url = f'http://127.0.0.1:{sock.getsockname()[1]}/_driver'
-        if request.param == 'await addService()':
-            user = 'Owner'
-            listener = request.getfixturevalue('offline_service')
-            scenario = f"await addService('HTTPS://127.0.0.1:{listener.getsockname()[1]}')"
+        from operonsi.lan_identity import ensure_identity
+        from cryptography import x509
+        from cryptography.hazmat.primitives import serialization
+        import base64
+        cert, key, trust = ensure_identity(tmp_path, ["127.0.0.1"])
+        pub = x509.load_pem_x509_certificate(cert.read_bytes()).public_key()
+        spki = pub.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        pin = base64.b64encode(hashlib.sha256(spki).digest()).decode("ascii")
+        url = f'https://127.0.0.1:{sock.getsockname()[1]}/_driver'
         if assistant:
-            endpoint = url.removesuffix('_driver') + 'mcp'
-            monkeypatch.setenv('OPERON_MCP_URL', endpoint)
+            # The SSH destination advertises a different port from the forwarded browser.
+            endpoint = ('https://127.0.0.1:8765/mcp' if scenario == 'await assistant()'
+                        else 'https://lab.example.org/cluster/mcp')
+            monkeypatch.setenv('OPERONSI_MCP_URL', endpoint)
             gateway = create_gateway(tmp_path, allow_configured_mcp=True, advertised_endpoint=endpoint)
         else:
-            gateway = create_app(tmp_path)
+            gateway = create_gateway(tmp_path, allow_configured_mcp=True,
+                                     advertised_endpoint=url.removesuffix('/_driver') + '/mcp')
+        monkeypatch.setitem(_STUDIO_URLS, tmp_path, url.removesuffix('/_driver'))
         app = FastAPI(lifespan=gateway.router.lifespan_context)
         app.get('/_driver', response_class=HTMLResponse)(driver)
         app.post('/_observe')(observe)
+        app.post('/_fixture')(stage_fixture)
+
+        @app.get('/_test_input_dir')
+        def test_input_dir():
+            from operonsi import analysis, analysis_files
+            ws = analysis.Workspace(accounts.data_root, accounts._peer_account("alice"), root=tmp_path)
+            from operonsi.file_browse import public_path
+            return {"input_dir": public_path(ws, analysis_files.directory(ws))}
+
         app.mount('/', gateway)
         browser_url = (_drop_studio_replies(url, tmp_path, observations)
                        if scenario.startswith(('await recoverReply(', '/* deploy with lost replies */')) else nullcontext(url))
-        with _serve_studio(app, sock), browser_url as driver_url:
+        with _serve_studio(app, sock, ssl_certfile=cert, ssl_keyfile=key), browser_url as driver_url:
             with subprocess.Popen([studio_chrome, '--headless', '--no-first-run', '--disable-background-networking',
+                                   '--ignore-certificate-errors-spki-list=' + pin,
                                    f'--user-data-dir={tmp_path / "chrome"}', driver_url],
                                   env={**os.environ, 'HOME': str(tmp_path)}) as browser:
                 try:
@@ -246,20 +295,20 @@ def test_studio_first_owner_follows_setup_commands_and_signs_in(live_studio, fir
                                                               record_property):
     observations, _, _, url = live_studio
     setup = observations.get(timeout=30)
-    commands = ['operon account bootstrap-token', 'operon account bootstrap']
+    commands = ['operonsi account bootstrap-token', 'operonsi account bootstrap']
     assert setup.get('commands') == commands, setup
     assert all(word in setup['zh'] for word in ('所有者', '--root', '恢复密钥', 'admin', '默认账户名', '初始密码'))
     assert all(word in setup['en'] for word in ('owner', '--root', 'recovery secret', 'admin', 'default username', 'one-time password'))
     for lang, portable in (('zh', '解压版'), ('en', 'portable')):
         before, _ = setup[lang].split(commands[0], 1)
-        assert all(word in before for word in (portable, 'PATH', 'PowerShell', r'.\operon.cmd', 'Linux', './operon'))
+        assert all(word in before for word in (portable, 'PATH', 'PowerShell', r'.\operonsi.cmd', 'Linux', './operonsi'))
         assert '--root' in before
     assert '即使' in setup['zh'] and 'even if' in setup['en']
     assert all(str(tmp_path) not in setup[lang] for lang in ('zh', 'en'))
     for command in setup['commands']:
-        if username != 'admin' and command == 'operon account bootstrap':
+        if username != 'admin' and command == 'operonsi account bootstrap':
             command += ' --user ' + username
-        proc = subprocess.run([sys.executable, '-B', '-X', 'utf8', '-m', 'operon.entry', '--root', str(tmp_path),
+        proc = subprocess.run([sys.executable, '-B', '-X', 'utf8', '-m', 'operonsi.entry', '--root', str(tmp_path),
                                *command.split()[1:]], capture_output=True, encoding='utf-8', timeout=15, check=True)
     password, = [line.removeprefix('One-time password: ') for line in proc.stdout.splitlines()
                  if line.startswith('One-time password: ')]
@@ -270,12 +319,12 @@ def test_studio_first_owner_follows_setup_commands_and_signs_in(live_studio, fir
     record_property('owner_identity', json.dumps(identities))
     assert seen == {'owner': username, 'language': 'en'}
     assert identities == [[lang, username, username] for lang in ('en', 'zh-CN', 'en')]
-    assert httpx.get(url + '/api/bootstrap', trust_env=False).json()['bootstrap_required'] is False
+    assert httpx.get(url + '/api/bootstrap', trust_env=False, verify=_studio_ca(tmp_path)).json()['bootstrap_required'] is False
 
 
 @pytest.mark.parametrize('live_studio', [
     pytest.param(f"await loginLayout('{page}', {width}, {height})", id=f'{page}-{width}x{height}')
-    for page in ('analysis', 'canvas') for width, height in ((758, 426), (758, 480), (1280, 980))
+    for page in ('profile', 'canvas') for width, height in ((758, 426), (758, 480), (1280, 980))
 ], indirect=True)
 def test_login_visible_after_scrolled_sign_out(live_studio, record_property):
     observations, _, _, _ = live_studio
@@ -293,40 +342,36 @@ def test_login_visible_after_scrolled_sign_out(live_studio, record_property):
     assert {s['lang'] for s in seen['screens']} == {'zh-CN', 'en'}
     if seen['page'] == 'canvas':
         assert seen['navigation'] == [
-            dict(action=action, hash=page, title='Sign in · Operon 1.0.2', cleared=True, requests=[])
-            for action, page in (('back', '#/analysis'), ('forward', '#/canvas'))
+            dict(action=action, hash=page, title='Sign in · OperonSI 1.1.1', cleared=True, requests=[])
+            for action, page in (('back', '#/profile'), ('forward', ''))
         ]
-        assert seen['reopened'] == dict(account='bob', page='#/canvas', title='Canvas · Operon 1.0.2',
+        assert seen['reopened'] == dict(account='bob', page='#/canvas', title='bob · 画布 · OperonSI 1.1.1',
                                         administrator=False)
 
 
 @pytest.mark.parametrize('live_studio', ['await handoff()'], indirect=True, ids=['cli'])
 def test_studio_save_cli_run_studio_lookup(operator_runtime, live_studio, tmp_path, record_property):
     observations, resume, _, _ = live_studio
-
-    def cli(*args, stdin=None):
-        process = subprocess.run([sys.executable, '-m', 'operon.entry', '--root', str(tmp_path), '--json', *args],
-                                 input=stdin, cwd=Path(__file__).resolve().parents[1],
-                                 capture_output=True, encoding='utf-8', timeout=15)
-        assert process.returncode == 0, process.stderr
-        return json.loads(process.stdout)
-
+    cli = _studio_cli(tmp_path, 'alice')
     saved = observations.get(timeout=30)
     assert 'revision' in saved, saved
-    assert cli('login', '--user', 'alice', '--password-stdin', stdin='Alice-Test-12345\n')['logged_in']
-    inputs = json.dumps({'csv': 'team,cost\nA&B,2\nA&B,8\nEast,-4\n'})
-    built = cli('analysis', 'build', '--revision', saved['revision'], '--inputs', inputs)
+    shown = cli('analysis', 'show', revision=saved['revision'], graph_inputs=True)
+    assert shown['files']['source1']['path'] == saved['path']
+    assert saved['path'] not in json.dumps(shown['graph'])
+    built = cli('analysis', 'build-files', revision=saved['revision'], files={}, binding_sha256=shown['binding_sha256'])
     assert built['revision'] == saved['revision']
-    run = cli('analysis', 'run', '--capsule', built['capsule_id'])
-    assert run['status'] == 'succeeded' and run['capsule_id'] == built['capsule_id']
+    job = cli('analysis', 'submit', capsule=built['capsule_id'], request_id='studio_cli_handoff_01')
     resume.set()
-    assert observations.get(timeout=30) == {
+    seen = observations.get(timeout=45)
+    assert 'error' not in seen, seen
+    run = cli('analysis', 'result', capsule=built['capsule_id'], run=job['run_id'])
+    assert run['status'] == 'succeeded' and run['capsule_id'] == built['capsule_id']
+    assert seen == {
         'capsule': run['capsule_id'], 'run': run['run_id'],
         'rows': [['A&B', '2', '10', '5'], ['East', '1', '-4', '-4']],
         'report': run['result']['report'], 'chart': run['result']['chart'],
         'nodes': [step['id'] for step in run['steps']],
-        'first': run['steps'][0]['outputs']['groups'],
-        'calls': ['analysis.export', 'analysis.result'],
+        'groups': run['steps'][0]['outputs']['groups'],
     }
     assert cli('analysis', 'list')['capsules'][0]['runs'] == [run['run_id']]
     record_property('studio_group_steps', json.dumps({
@@ -336,9 +381,9 @@ def test_studio_save_cli_run_studio_lookup(operator_runtime, live_studio, tmp_pa
 
 
 @pytest.mark.parametrize('live_studio', ['await concurrentEditor()'], indirect=True, ids=['conflict'])
-def test_studio_reviews_concurrent_graph_edits_without_losing_csv(live_studio):
+def test_studio_reviews_concurrent_graph_edits_without_losing_csv(live_studio, tmp_path):
     observations, resume, _, url = live_studio
-    with httpx.Client(base_url=url, trust_env=False, timeout=10) as client:
+    with httpx.Client(base_url=url, trust_env=False, timeout=10, verify=_studio_ca(tmp_path)) as client:
         response = client.post('/api/auth/login', json={'account': 'alice', 'password': 'Alice-Test-12345'})
         client.headers['Authorization'] = 'Bearer ' + response.raise_for_status().json()['token']
 
@@ -352,12 +397,14 @@ def test_studio_reviews_concurrent_graph_edits_without_losing_csv(live_studio):
         assert 'revision' in original, original
         previous = original['revision']
         for value in ('应收', '含税'):
-            graph = command('show', revision=previous)['graph']
-            next(node for node in graph['nodes'] if node['id'] == 'grouped')['params']['value'] = value
-            saved = command('save', graph=json.dumps(graph), base_revision=previous)
+            shown = command('show', revision=previous, graph_inputs=True)
+            graph = shown['graph']
+            next(node for node in graph['nodes'] if node['id'] == 'n1')['params']['value'] = value
+            saved = command('save', graph=json.dumps(graph), files=shown['files'],
+                            base_revision=previous, base_binding=shown['binding_sha256'])
             resume.set()
             reviewed = observations.get(timeout=30)
-            assert reviewed.get('revision') == saved['revision'], reviewed
+            assert reviewed.get('revision') == saved['revision'] and reviewed['value'] == value, reviewed
             previous = saved['revision']
         assert len(command('list')['graphs']) == 3
         resume.set()
@@ -367,7 +414,7 @@ def test_studio_reviews_concurrent_graph_edits_without_losing_csv(live_studio):
         assert len(history['graphs']) == 4 and not history['capsules']
         assert [row['revision'] for row in history['graphs'] if row['current']] == [merged['kept']]
         graph = command('show', revision=merged['kept'])['graph']
-        assert next(n for n in graph['nodes'] if n['id'] == 'grouped')['params']['value'] == '实收'
+        assert next(n for n in graph['nodes'] if n['id'] == 'n1')['params']['value'] == '实收'
 
 
 def wait_for_downloads(tmp_path, names=('chart.svg', 'report.txt')):
@@ -407,26 +454,31 @@ def test_studio_revise_recover_download_switch_and_rerun(operator_runtime, live_
 
 
 def _studio_cli(root, account):
-    def cli(*args, stdin=''):
-        command = [sys.executable, '-B', '-X', 'utf8', '-m', 'operon.entry', '--root', str(root), '--json']
-        proc = subprocess.run([*command, *args], input=stdin.encode(), capture_output=True, timeout=20)
-        if proc.returncode:
-            pytest.fail(f"{args[:2]} exited with code {proc.returncode}", pytrace=False)
-        return json.loads(proc.stdout)
-
     password = account.capitalize() + '-Test-12345'
-    login = cli('login', '--user', account, '--password-stdin', stdin=password + '\n')
-    assert login['logged_in'] and login['username'] == account
+
+    def cli(module, verb, *options, **args):
+        assert len(options) % 2 == 0
+        for name, value in zip(options[::2], options[1::2]):
+            key = name.removeprefix('--').replace('-', '_')
+            args[key] = json.loads(value) if key in ('files', 'inputs') else value
+        command = [sys.executable, '-B', '-X', 'utf8', '-m', 'operonsi', '--url', _STUDIO_URLS[root], '--ca-file', str(root / 'data/OperonSI-Trust.cer'),
+                   '--user', account, '--password-stdin', module, verb, '--args', json.dumps(args)]
+        proc = subprocess.run(command, input=(password + '\n').encode(), capture_output=True, timeout=30)
+        assert proc.returncode == 0, (module, verb, proc.stderr.decode())
+        result = json.loads(proc.stdout)
+        assert result['ok'], result
+        return result['result']
+
     return cli
 
 
-def verify_exports(root, accounts, url, observed, files, *, account='alice', verify=True):
+def verify_exports(root, accounts, url, observed, files, *, account='alice', verify=True, download_names=None):
     ids = {'capsule': observed['capsule'], 'run': observed['run']}
     password = account.capitalize() + '-Test-12345'
+    if verify is True and url.startswith("https://"):
+        verify = _studio_ca(root)
     with httpx.Client(base_url=url, trust_env=False, timeout=15, verify=verify) as client:
-        login = client.post('/api/auth/login', json={'account': account, 'password': password})
-        login.raise_for_status()
-        client.headers['Authorization'] = 'Bearer ' + login.json()['token']
+        client.headers['Authorization'] = 'Bearer ' + accounts.issue_api_key(account, scope='@results')['key']
 
         def api(verb, args):
             reply = client.post('/api/execute', json={'command': 'analysis.' + verb, 'args': args})
@@ -446,55 +498,57 @@ def verify_exports(root, accounts, url, observed, files, *, account='alice', ver
         assert record['result'] == dict(chart=observed['chart'], report=observed['report'])
         assert record['result_sha256'] == bundle['result_sha256']
         for name, item in bundle['files'].items():
-            data = (files / name).read_bytes()
+            data = (files / (download_names or {}).get(name, name)).read_bytes()
             assert data == item['content'].encode('utf-8')
             assert item['bytes'] == len(data) and item['sha256'] == hashlib.sha256(data).hexdigest()
 
-        base = ['-B', '-m', 'operon.entry', '--root', str(root)]
         cli = _studio_cli(root, account)
         assert cli('analysis', 'export', '--capsule', ids['capsule'], '--run', ids['run']) == bundle
 
-        async def via_stdio():
+        async def via_mcp():
             key = accounts.issue_mcp_key(account, scope='analysis.export')['key']
-            config = StdioServerParameters(command=sys.executable, args=[*base, 'mcp', 'serve'],
-                                           env={'OPERON_MCP_TOKEN': key})
-            async with stdio_client(config) as streams:
-                async with ClientSession(*streams) as session:
-                    await session.initialize()
-                    assert [tool.name for tool in (await session.list_tools()).tools] == ['analysis__export']
-                    reply = await session.call_tool('analysis__export', ids)
-                    assert not reply.isError and json.loads(reply.content[0].text) == bundle
+            async with httpx.AsyncClient(headers={'Authorization': 'Bearer ' + key}, trust_env=False,
+                                         verify=verify) as connection:
+                async with streamable_http_client(url + '/mcp', http_client=connection) as (read, write, _):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        assert [tool.name for tool in (await session.list_tools()).tools] == ['analysis__export']
+                        reply = await session.call_tool('analysis__export', ids)
+                        assert not reply.isError and json.loads(reply.content[0].text) == bundle
 
-        asyncio.run(asyncio.wait_for(via_stdio(), timeout=30))
+        asyncio.run(asyncio.wait_for(via_mcp(), timeout=30))
         assert api('list', {}) == before
         return before
 
 
 @pytest.mark.parametrize(('live_studio', 'actor'), [('await region()', 'curator'), ('await region(true)', 'owner')],
-                         indirect=['live_studio'], ids=['m49-library-admin', 'm49-capsule-owner'])
+                         indirect=['live_studio'], ids=['m49-library-admin', 'm49-library-owner'])
 def test_studio_m49_search_shared_file_recovery_and_export(operator_runtime, live_studio, actor, tmp_path, record_property):
-    from operon.assets import plan
+    from operonsi.assets import official
+    from operonsi.operator_runtime_asset import SHA256
+
     observations, resume, accounts, url = live_studio
     download = observations.get(timeout=90)
     assert download.get('downloading'), download
-    source = tmp_path / 'data/workspaces' / actor / '基础数据/大区.csv'
+    source = Path(__file__).parents[1] / 'assets/tables/m49-regions.csv'
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
-    assert digest in download['missing'] and digest in download['verified']
-    saved, = plan.list_plans(tmp_path / 'data')
-    assert saved['plan_id'] == download['planID'] and saved['created_by']['username'] == 'alice'
-    assert saved['capsule_id'] == download['capsule'] and saved['source']['type'] == 'capsule'
-    from operon.assets import official
-    from operon.operator_runtime_asset import SHA256
+    assert digest in download['verified']
+    shared, = (tmp_path / 'data/root-workspace/asset-plans').glob('*.json')
+    saved = json.loads(shared.read_bytes())
+    assert saved['plan_id'] == download['planID'] and saved['created_by']['username'] == actor
+    assert not saved.get('capsule_id') and saved['source']['type'] == 'library'
     assert {entry['sha256'] for entry in saved['entries']} == {digest, SHA256}
     for entry in saved['entries']:
         assert entry['sources'] == official.sources(entry['sha256'], entry['size'])
-    assert download['confirmed_requests'] == [{'capsule': saved['capsule_id'], 'save': True}]
-    record_property('capsule_handoff', json.dumps({
-        'actor': actor, 'capsule': saved['capsule_id'], 'plan': saved['plan_id'], 'sha256': digest,
-        'confirmed_requests': download['confirmed_requests'], 'failed': download['failed'],
-        'simulated_unconfirmed': 5 if actor == 'curator' else 0,
-    }))
-    assert source.samefile(tmp_path / 'data/assets/blobs' / digest)
+    assert download['generated'] == [{'library':'tables','version':saved['source']['library_version'],
+                                      'operators':['table.m49_region']}]
+    assert [row['confirm'] for row in download['deployments']] == [False, True]
+    from operonsi.assets.inspection import reference
+    expected = reference(saved)
+    assert all({k: row[k] for k in expected} == expected for row in download['deployments'])
+    record_property('capsule_handoff', json.dumps(download))
+    installed = tmp_path / 'data/assets/blobs' / digest
+    assert not source.samefile(installed) and installed.read_bytes() == source.read_bytes()
     files = wait_for_downloads(tmp_path)
     resume.set()
     observed = observations.get(timeout=30)
@@ -515,21 +569,15 @@ def test_local_file_import_and_cli_identity(operator_runtime, live_studio, tmp_p
     observed = observations.get(timeout=45)
     assert 'error' not in observed, observed
     assert observed['rows'] == [['南店', '2', '12', '6']]
-    data = '\ufeff店名,销售额\r\n南店,5\r\n南店,7\r\n'.encode()
-
-    def cli(*args, stdin=b''):
-        process = subprocess.run([sys.executable, '-B', '-m', 'operon.entry', '--root', str(tmp_path),
-                                  '--json', *args], input=stdin, capture_output=True, timeout=20, check=True)
-        return json.loads(process.stdout)
-
-    cli('login', '--user', 'alice', '--password-stdin', stdin=b'Alice-Test-12345\n')
-    record = cli('analysis', 'result', '--capsule', observed['capsule'], '--run', observed['run'])
+    cli = _studio_cli(tmp_path, 'alice')
+    record = cli('analysis', 'result', capsule=observed['capsule'], run=observed['run'])
     assert record['result']['report'] == observed['report']
-    built = cli('analysis', 'build', '--revision', record['revision'], '--csv-stdin', stdin=data)
-    assert built['capsule_id'] == observed['capsule']
-    edited = cli('analysis', 'build', '--revision', record['revision'], '--csv-stdin',
-                 stdin='店名,销售额\n北店,99\n'.encode())
-    assert edited['capsule_id'] == observed['edited'] != observed['capsule']
+    for file, raw in [('original', '\ufeff店名,销售额\r\n南店,5\r\n南店,7\r\n'), ('edited', '店名,销售额\n北店,99\n')]:
+        item = cli('analysis', 'inspect', path=observed[file + 'Path'], graph_inputs=True)
+        assert item['sha256'] == hashlib.sha256(raw.encode()).hexdigest()
+        built = cli('analysis', 'build-files', revision=record['revision'], files={'source1': item})
+        assert built['capsule_id'] == observed['capsule' if file == 'original' else 'edited']
+    assert observed['edited'] != observed['capsule']
     capsules = cli('analysis', 'list')['capsules']
     assert len(capsules) == 2
     assert {item['capsule_id']: item['runs'] for item in capsules} == {
@@ -542,7 +590,8 @@ def test_local_file_import_and_cli_identity(operator_runtime, live_studio, tmp_p
 @pytest.mark.parametrize('live_studio', ['await dropFile()'], indirect=True, ids=['drop'])
 def test_studio_csv_drop_validation_size_and_session_isolation(operator_runtime, live_studio):
     observations, _, _, _ = live_studio
-    assert observations.get(timeout=45) == {'account': 'bob', 'rows': [['新店', '1', '42', '42']]}
+    seen = observations.get(timeout=45)
+    assert seen == {'account': 'bob', 'rows': [['新店', '1', '42', '42']]}, seen.get('error')
 
 
 def test_studio_csv_real_file_picker_and_browser_drag(studio_chrome, tmp_path):
@@ -553,12 +602,13 @@ def test_studio_csv_real_file_picker_and_browser_drag(studio_chrome, tmp_path):
     from runtime_assets import install
     root = tmp_path / 'workspace'
     install(root / 'data')
-    Accounts(root / 'data', root / 'secrets').create('alice', 'agent', password='Alice-Test-12345')
+    accounts = Accounts(root / 'data', root / 'secrets')
+    accounts.create('alice', password='Alice-Test-12345')
     folder = tmp_path / '本地 12月 #1'
     directory = folder / '目录.csv'
     directory.mkdir(parents=True)
     selected = directory / '销售额 25% & +.CSV'
-    dropped = folder / selected.name
+    dropped = folder / '拖入 12月.csv'
     selected.write_bytes('店名,销售额\n旧店,20\n'.encode())
     dropped.write_bytes('\ufeff店名,销售额\r\n东店,5\r\n东店,11\r\n'.encode())
     profile = tmp_path / 'chrome'
@@ -574,107 +624,98 @@ def test_studio_csv_real_file_picker_and_browser_drag(studio_chrome, tmp_path):
                     completed = subprocess.run([node, driver, url, profile, selected, dropped, directory],
                                                capture_output=True, encoding='utf-8', timeout=60)
                     assert completed.returncode == 0, completed.stderr
+                    for file in (selected, dropped):
+                        assert (root / 'data/workspaces/alice' / file.name).read_bytes() == file.read_bytes()
                 finally:
                     browser.terminate()
 
 
-@pytest.mark.parametrize(('live_studio', 'verb'), [
-    ('await recoverReply("quick")', 'group'), ('await recoverReply("run")', 'run')
-], indirect=['live_studio'], ids=['group', 'run'])
-def test_studio_recovers_committed_runs_after_lost_responses(operator_runtime, live_studio, verb, record_property):
+@pytest.mark.parametrize('live_studio', ['await recoverReply(false)', 'await recoverReply(true)'],
+                         indirect=True, ids=['same-id-retry', 'reload-queue'])
+def test_studio_recovers_committed_runs_after_lost_responses(operator_runtime, live_studio, tmp_path, record_property):
     observations, _, _, _ = live_studio
     attempts = []
-    for _ in range(6):
-        row = observations.get(timeout=30)
-        assert row.get('submission') == 'analysis.' + verb and row['committed'], row
-        attempts.append(row)
-    seen = observations.get(timeout=30)
-    assert 'error' not in seen and 'first' in seen, seen
-    assert [row['count'] for row in attempts] == [1, 1, 1, 2, 3, 4]
-    assert attempts[0] == attempts[1] == attempts[2]
-    unique = attempts[2:]
-    ids = [row['args']['request_id'] for row in unique]
-    assert [ids[0], *ids[2:]] == seen['ids']
-    assert len(set(ids)) == len(set(row['committed'] for row in unique)) == 4
-    assert seen['first'] == unique[0]['committed'] and seen['next'] == unique[1]['committed']
-    assert set(seen['runs']) == {row['committed'] for row in unique}
-    expected = ({'csv': '\ufeffgroup,value\r\nEast-only,7\r\n', 'group': 'group', 'value': 'value'}
-                if verb == 'group' else {'capsule': seen['capsule']})
-    for row in attempts:
-        assert {k: v for k, v in row['args'].items() if k != 'request_id'} == expected
+    while True:
+        seen = observations.get(timeout=45)
+        assert 'error' not in seen, seen
+        if 'submission' not in seen:
+            break
+        assert seen['submission'] == 'analysis.submit' and seen['run'], seen
+        attempts.append(seen)
+    assert len(attempts) == (2 if seen['reload'] else 4)
+    assert attempts[0] == attempts[1]
+    if not seen['reload']:
+        assert attempts[0] == attempts[2]
+        assert attempts[3]['args']['request_id'] != attempts[0]['args']['request_id']
+    assert {row['args']['capsule'] for row in attempts} == {seen['capsule']}
+    assert len({row['run'] for row in attempts}) == (1 if seen['reload'] else 2)
+    assert set(seen['runs']) == {row['run'] for row in attempts}
+    assert all('csv' not in row['args'] for row in attempts)
+    files = list((tmp_path / 'data/analysis').glob('*/capsules/*/runs/*.json'))
+    assert {file.stem for file in files} == set(seen['runs'])
+    for file in files:
+        record = json.loads(file.read_bytes())['record']
+        assert record['steps'][0]['outputs']['groups'] == [dict(group='East-only', count=1, sum=7, mean=7)]
     record_property('writes_and_retries', len(attempts))
     record_property('distinct_runs', len(seen['runs']))
 
 
 @pytest.mark.parametrize('live_studio', ['await unavailableReply()'], indirect=True, ids=['active-and-revoked'])
 def test_studio_unfinished_request_does_not_survive_revocation(operator_runtime, live_studio, tmp_path):
-    from operon.analysis import Workspace, _digest, _worker_lease
+    from operonsi.analysis import Workspace, _digest, _worker_lease
 
     observations, resume, accounts, _ = live_studio
-    workspace = Workspace(tmp_path / 'data', accounts.list(only='alice')[0])
-    for event in ('conflict', 'revoked'):
-        first = observations.get(timeout=30)
-        assert first.get('lease') == event and first.get('id'), first
-        job = workspace.base / 'requests' / _digest([workspace.base.name, first['id']])
-        job.mkdir(parents=True)
-        with _worker_lease(job) as acquired:
-            assert acquired
-            resume.set()
-            assert observations.get(timeout=30) == {'lease': 'active', 'id': first['id']}
-        if event == 'conflict':
-            workspace.group('group,value\nother,3\n', 'group', 'value', request_id=first['id'])
-        else:
-            accounts.disable('alice')
+    workspace = Workspace(tmp_path / 'data', accounts._peer_account('alice'), root=tmp_path)
+    first = observations.get(timeout=30)
+    assert first.get('lease') == 'active' and first.get('id'), first
+    job = workspace.base / 'requests' / _digest([workspace.base.name, first['id']])
+    job.mkdir(parents=True, exist_ok=True)
+    with _worker_lease(job) as acquired:
+        assert acquired
         resume.set()
+        assert observations.get(timeout=30) == {'lease': 'blocked', 'id': first['id']}
+    accounts.disable('alice')
+    resume.set()
     assert observations.get(timeout=30) == {'revoked': True}
-    saved, = workspace.list()['capsules']
-    assert len(saved['runs']) == 1
+    assert not list((workspace.base / 'queue').glob('*.json'))
+    assert not list((workspace.base / 'capsules').glob('*/runs/*.json'))
 
 
 @pytest.mark.parametrize('live_studio', [r"""
-  input('group', '部门'); input('value', '实收');
-  input('csv', '部门,预算,实收\n甲,90,2\n乙,70,3\n甲,60,8\n');
-  await click('quick');
-  const original = await result(), image = field('chart'), link = field('download-chart');
-  const url = link.href, lateError = image.onerror, status = field('status').textContent;
-  const win = doc.defaultView, broken = win.URL.createObjectURL(new win.Blob(['broken'], {type:'image/svg+xml'}));
-  // Fail only the browser preview. The verified download must remain usable.
+  await chartCanvas('部门,预算,实收\n甲,90,2\n乙,70,3\n甲,60,8\n','部门','实收');
+  await saveChart();
+  const original = await runChart();
+  const win = doc.defaultView, card = canvasEl('receipt').querySelector('[data-output="chart"]');
+  const image = card.querySelector('img');
+  await image.decode();
+  const url = image.src, lateError = image.onerror;
+  const broken = win.URL.createObjectURL(new win.Blob(['broken'], {type:'image/svg+xml'}));
   let failed = false;
-  image.addEventListener('error', event => { failed = event.isTrusted; }, {once:true});
+  image.addEventListener('error',event=>{ failed = event.isTrusted; },{once:true});
   try {
     image.srcset = broken;
-    await wait('native image error', () => failed);
+    await wait('browser preview failure',()=>failed && card.querySelector('.canvas-chart-error'));
   } finally {
-    image.removeAttribute('srcset');
     win.URL.revokeObjectURL(broken);
   }
-  const warning = field('chart-error'), messages = {};
-  check(warning?.checkVisibility() && !image.checkVisibility() && !image.hasAttribute('src') &&
-        field('status').textContent === status, 'explain unavailable grouped chart without failing run');
-  for (const [lang, text] of [['en','table above'], ['zh','上方表格']]) {
-    const picker = doc.querySelector('#lang');
-    picker.value = lang; picker.dispatchEvent(new Event('change', {bubbles:true}));
-    messages[lang] = warning.innerText;
-    check(messages[lang].includes(text) && messages[lang].includes('SVG'), 'chart fallback ' + lang);
-  }
-  const rows = Array.from(field('rows').rows, row => Array.from(row.cells, cell => cell.textContent));
-  check(field('rows').checkVisibility() && JSON.stringify(rows) === JSON.stringify(original.rows) &&
-        field('report').textContent === original.report && link.href === url && link.checkVisibility(),
-        'keep table, report and original download');
-  for (const name of ['chart','report']) field('download-' + name).click();
-  await observe({downloading:true});
-  await click('lookup');
-  const restored = await result(), next = link.href;
+  const messages = [card.querySelector('.canvas-chart-error').textContent];
+  check(messages[0].includes('SVG') && !image.isConnected && canvasEl('receipt').dataset.state==='succeeded',
+        'preview failure does not change verified result');
+  card.click();
+  const view = canvasEl('output-view');
+  check(view.querySelector('pre').textContent===original.chart && view.querySelector('.canvas-chart-legend'),
+        'original SVG and labels remain available');
+  const restored = view.querySelector('img');
+  await restored.decode();
   lateError();
-  check(JSON.stringify(restored) === JSON.stringify(original) && warning.hidden && image.checkVisibility() &&
-        image.naturalWidth > 0 && image.src === next && next !== url &&
-        await fetch(url).then(() => false, () => true), 'recover by lookup and ignore old image error');
-  const afterLogout = image.onerror;
+  check(restored.isConnected && restored.naturalWidth>0 && restored.src!==url,
+        'ignore stale image error after fresh render');
+  cPress('close-review');
+  await downloadChart();
   await logout();
-  afterLogout();
-  check(warning.hidden && !image.hasAttribute('src') && !image.onerror &&
-        await fetch(next).then(() => false, () => true), 'clear preview and revoke download on logout');
-  await observe({...original, messages});
+  lateError();
+  check(!canvasEl('receipt').textContent && await fetch(url).then(()=>false,()=>true),'revoke chart on logout');
+  await observe({...original,messages});
 """], indirect=True, ids=['grouped-chart'])
 def test_grouped_chart_error_preserves_verified_export(operator_runtime, live_studio, tmp_path, record_property):
     observations, resume, accounts, url = live_studio
@@ -694,52 +735,71 @@ def test_grouped_chart_error_preserves_verified_export(operator_runtime, live_st
     }))
 
 
-@pytest.mark.parametrize('live_studio', ['await quick()'], indirect=True, ids=['quick'])
-def test_one_click_group_and_recover(operator_runtime, live_studio):
-    observations, _, _, _ = live_studio
-    observed = observations.get(timeout=45)
-    assert 'error' not in observed, observed
-    assert observed['rows'] == [['甲', '2', '8', '4']]
-    assert '甲: 4' in set(ElementTree.fromstring(observed['chart']).itertext())
-    assert '共 1 组，2 个有效值' in observed['report']
+@pytest.mark.parametrize('live_studio', ['await retiredShortcut()'], indirect=True, ids=['retired-shortcut'])
+def test_retired_group_shortcut_is_unavailable_on_studio_and_http(live_studio, tmp_path):
+    observations, _, _, url = live_studio
+    assert observations.get(timeout=30) == {'retired': True}
+    with httpx.Client(base_url=url, trust_env=False, timeout=15, verify=_studio_ca(tmp_path)) as client:
+        auth = client.post('/api/auth/login', json={'account': 'alice', 'password': 'Alice-Test-12345'})
+        client.headers['Authorization'] = 'Bearer ' + auth.raise_for_status().json()['token']
+        response = client.post('/api/execute', json={'command': 'analysis.group',
+                               'args': {'csv': 'x,y\nA,1\n', 'group': 'x', 'value': 'y'}})
+        assert response.status_code in (400, 403, 404, 422) or response.json()['ok'] is False
+        history = client.post('/api/execute', json={'command': 'analysis.list', 'args': {}})
+        assert history.raise_for_status().json()['result'] == {'graphs': [], 'capsules': []}
+
+
+@pytest.mark.parametrize('live_studio', ["await assistant('https://lab.example.org/cluster/mcp')"], indirect=True)
+def test_forwarded_studio_copies_configured_public_mcp_url(live_studio):
+    observations, resume, _, _ = live_studio
+    issued = observations.get(timeout=45)
+    assert 'config' in issued, issued.get('error')
+    config = issued.pop('config')['mcpServers']['operonsi']
+    assert config['url'] == 'https://lab.example.org/cluster/mcp'
+    resume.set()
 
 
 @pytest.mark.parametrize('live_studio', ['await assistant()'], indirect=True, ids=['assistant'])
-def test_studio_assistant_config_group_revoke_and_recover(operator_runtime, live_studio):
+def test_studio_personal_mcp_config_revoke_and_read_history(operator_runtime, live_studio, tmp_path):
+    from operonsi import analysis
+    from test_analysis_history_recovery import _group
+
     observations, resume, accounts, url = live_studio
     issued = observations.get(timeout=45)
     assert 'config' in issued, issued.get('error')
-    config = issued.pop('config')['mcpServers']['operon']
+    config = issued.pop('config')['mcpServers']['operonsi']
     assert config['type'] == 'http' and config['url'] == url + '/mcp'
     row, = accounts.list_mcp_keys()
     assert row['sub'] == 'alice' and row['expires_at']
-    assert set(row['scope'].split(',')) == {'analysis.' + v for v in ('discover', 'group', 'list', 'result', 'export')}
+    assert set(row['scope'].split(',')) == {'analysis.' + v for v in ('discover', 'list', 'result', 'export')}
+    ws = analysis.Workspace(accounts.data_root, accounts._peer_account('alice'), root=tmp_path)
+    run = _group(ws, 'region,sales\nNorth,4\nNorth,8\n', 'region', 'sales')
+    assert run['steps'][0]['outputs']['groups'] == [{'group': 'North', 'count': 2, 'sum': 12, 'mean': 6}]
 
-    async def analyze():
-        async with httpx.AsyncClient(headers=config['headers'], trust_env=False) as client:
+    verify = _studio_ca(tmp_path)
+
+    async def history():
+        async with httpx.AsyncClient(headers=config['headers'], trust_env=False, verify=verify) as client:
             async with streamable_http_client(config['url'], http_client=client) as (read, write, _):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
-                    tools = {t.name: t for t in (await session.list_tools()).tools}
-                    assert set(tools) == {name.replace('.', '__') for name in row['scope'].split(',')}
-                    args = {'csv': 'region,sales\nNorth,4\nNorth,8\n', 'group': 'region', 'value': 'sales'}
-                    assert set(tools['analysis__group'].inputSchema['required']) == args.keys()
-                    reply = await session.call_tool('analysis__group', args)
+                    tools = {t.name for t in (await session.list_tools()).tools}
+                    assert tools == {name.replace('.', '__') for name in row['scope'].split(',')}
+                    assert 'analysis__group' not in tools
+                    reply = await session.call_tool('analysis__list', {})
                     assert not reply.isError
-                    return json.loads(reply.content[0].text)
+                    assert json.loads(reply.content[0].text)['capsules'][0]['capsule_id'] == run['capsule_id']
 
-    run = asyncio.run(asyncio.wait_for(analyze(), timeout=30))
-    assert set(run['result']) == {'chart', 'report'}
-    assert run['steps'][0]['outputs']['groups'] == [{'group': 'North', 'count': 2, 'sum': 12, 'mean': 6}]
+    asyncio.run(asyncio.wait_for(history(), timeout=30))
     resume.set()
     readonly = observations.get(timeout=45)
     assert 'config' in readonly, readonly.get('error')
-    reader = readonly.pop('config')['mcpServers']['operon']
+    reader = readonly.pop('config')['mcpServers']['operonsi']
     assert reader['url'] == config['url']
-    assert httpx.post(config['url'], headers=config['headers'], json={}, trust_env=False).status_code == 401
+    assert httpx.post(config['url'], headers=config['headers'], json={}, trust_env=False, verify=verify).status_code == 401
 
     async def recover():
-        async with httpx.AsyncClient(headers=reader['headers'], trust_env=False) as client:
+        async with httpx.AsyncClient(headers=reader['headers'], trust_env=False, verify=verify) as client:
             async with streamable_http_client(reader['url'], http_client=client) as (read, write, _):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
@@ -757,191 +817,59 @@ def test_studio_assistant_config_group_revoke_and_recover(operator_runtime, live
     resume.set()
     draft = observations.get(timeout=45)
     assert 'config' in draft, draft.get('error')
-    editor = draft.pop('config')['mcpServers']['operon']
+    editor = draft.pop('config')['mcpServers']['operonsi']
     assert editor['url'] == config['url']
     issued, = accounts.list_mcp_keys()
     assert issued['sub'] == 'alice'
     assert set(issued['scope'].split(',')) == {
-        'analysis.' + v for v in ('discover', 'draft', 'show', 'check', 'build', 'preview')}
+        'analysis.' + v for v in ('discover', 'draft', 'show', 'check', 'preview')}
+    resume.set()
+    full = observations.get(timeout=45)
+    assert 'config' in full, full.get('error')
+    client = full.pop('config')['mcpServers']['operonsi']
+    assert client['url'] == config['url']
+    issued, = accounts.list_mcp_keys()
+    assert (issued['sub'], issued['scope']) == ('alice', '@all')
+
+    async def all_tools():
+        async with httpx.AsyncClient(headers=client['headers'], trust_env=False, verify=verify) as http:
+            async with streamable_http_client(client['url'], http_client=http) as (read, write, _):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    tools = {t.name for t in (await session.list_tools()).tools}
+                    assert {'analysis__import_capsule', 'analysis__submit', 'analysis__export_capsule'} <= tools
+                    assert not {'root__update', 'root__uninstall', 'account__reset'} & tools
+
+    asyncio.run(asyncio.wait_for(all_tools(), timeout=30))
     resume.set()
     observed = observations.get(timeout=45)
-    assert observed == {'capsule': run['capsule_id'], 'run': run['run_id'],
-                        'rows': [['North', '2', '12', '6']], 'report': run['result']['report'],
-                        'chart': run['result']['chart']}
+    assert observed == {'revoked': True, 'personal': True}, observed
+    assert httpx.post(client['url'], headers=client['headers'], json={}, trust_env=False, verify=verify).status_code == 401
     assert not accounts.list_mcp_keys()
-    assert httpx.post(reader['url'], headers=reader['headers'], json={}, trust_env=False).status_code == 401
-    assert httpx.post(editor['url'], headers=editor['headers'], json={}, trust_env=False).status_code == 401
+    assert httpx.post(reader['url'], headers=reader['headers'], json={}, trust_env=False, verify=verify).status_code == 401
+    assert httpx.post(editor['url'], headers=editor['headers'], json={}, trust_env=False, verify=verify).status_code == 401
 
 
-@pytest.mark.parametrize('live_studio', ['await allocation()'], indirect=True, ids=['compute-limits'])
-def test_studio_confirm_limits_then_view_real_reservations(operator_runtime, live_studio, tmp_path):
-    from operon import analysis
-    from operon.analysis_delegation import Inbox, Outbox
-    from operon.root_state import root_fingerprint
-
-    observations, resume, accounts, _ = live_studio
-    granted = observations.get(timeout=45)
-    assert granted == {'granted': 'no limits'}, granted
-    root_id = root_fingerprint(tmp_path)
-    worker = Inbox(accounts, root_id, accounts.issue_remote_session('alice')['session_token'])
-    assert worker.usage()['limits'] is None
-    resume.set()
-    configured = observations.get(timeout=45)
-    assert configured == {'granted': 'allocated'}, configured
-    assert worker.usage()['limits'] == dict(max_plan_bytes=131072, max_runs=7, max_running=2, step_budget=13)
-    source = analysis.Workspace(tmp_path / 'source', {'username': 'reader', 'created_at': 'test'})
-    example = analysis.discover()['example']
-    revision = source.save(json.dumps(example['graph']))['revision']
-    capsule = source.build(revision, json.dumps(example['inputs']))['capsule_id']
-    out = Outbox(source)
-    run = out.prepare(capsule, worker.target)
-    request, plan = out.submission(run, worker.target)
-    assert worker.submit(request, plan)['state'] == 'queued'
-    resume.set()
-    result = observations.get(timeout=45)
-    assert 'usage' in result, result
-    assert all(value in result['usage'] for value in
-               ('1 / 7', '0 / 2', '3 / 13', 'Queued runs: 1', 'Check availability and cost', 'Compute locations')), result
-    assert worker.status(request)['state'] == 'queued'
-    assert worker.cancel(request)['state'] == 'cancelled'
-
-
-@pytest.mark.parametrize('live_studio', ['await grants()'], indirect=True, ids=['compute-grants'])
-def test_owner_grants_and_revokes_across_live_studio_and_worker(live_studio, tmp_path):
-    from operon.analysis import AnalysisError
-    from operon.analysis_delegation import Inbox
-    from operon.root_state import root_fingerprint
-
-    observations, resume, accounts, _ = live_studio
-    session = accounts.issue_remote_session('alice')['session_token']
-    assert observations.get(timeout=45) == {'granted': True}
-    root_id = root_fingerprint(tmp_path)
-    worker = Inbox(Accounts(tmp_path / 'data', tmp_path / 'secrets'), root_id, session)
-    assert worker.target['account'] == 'alice'
-    assert accounts.compute_binding('bob', root_id) is None
-    resume.set()
-    assert observations.get(timeout=45) == {'revoked': True}
-    with pytest.raises(AnalysisError) as exc:
-        Inbox(accounts, root_id, session)
-    assert exc.value.code == 'permission_denied'
-    assert accounts.verify_remote_session(session)['sub'] == 'alice'
-
-
-@pytest.mark.parametrize('live_studio', ['await checkPeer()'], indirect=True, ids=['remote-access'])
-def test_check_access_across_studio_and_scoped_stdio(live_studio, tmp_path):
-    from operon.root_remote import RemoteAdapter
-    from operon.root_state import root_fingerprint
-
-    observations, resume, accounts, _ = live_studio
-    peer = tmp_path / 'peer workspace'
-    remote = Accounts(peer / 'data', peer / 'secrets')
-    peer_id = root_fingerprint(peer)
-    adapter = RemoteAdapter(tmp_path, tmp_path / 'data', actor='alice')
-    profile = adapter.profile_path('lab')
-    before = profile.read_bytes()
-    config = StdioServerParameters(
-        command=sys.executable, args=['-B', '-m', 'operon.entry', '--root', str(tmp_path), 'mcp', 'serve'],
-        env={'OPERON_MCP_TOKEN': accounts.issue_mcp_key('alice', scope='remote.check')['key']},
-    )
-
-    async def check():
-        async with stdio_client(config) as streams:
-            async with ClientSession(*streams) as session:
-                await session.initialize()
-                assert [t.name for t in (await session.list_tools()).tools] == ['remote__check']
-                for granted, change in ((False, True), (True, False), (False, None)):
-                    seen = await asyncio.to_thread(observations.get, timeout=25)
-                    assert seen == {'probe': granted}, seen
-                    reply = await session.call_tool('remote__check', {'name': 'lab'})
-                    assert not reply.isError
-                    assert json.loads(reply.content[0].text) == {
-                        'name': 'lab', 'account': 'worker', 'root_id': peer_id, 'signed_in': True,
-                        'compute_granted': granted, 'analysis_submission': False, 'plan_sent': False,
-                        'quota': None, 'cost': None, 'next_action': None,
-                    }
-                    if change is not None:
-                        remote.set_compute_grant('worker', peer_id, granted=change, actor='supervisor')
-                    else:
-                        remote.revoke_remote_session(adapter._session_for(adapter.get('lab')))
-                    resume.set()
-
-    asyncio.run(asyncio.wait_for(check(), timeout=90))
-    assert observations.get(timeout=25) == {'expired': True}
-    assert profile.read_bytes() == before
-    assert not (peer / 'data' / 'incoming').exists()
-
-
-@pytest.mark.parametrize('live_studio', ['await reviewPeer()'], indirect=True, ids=['review'])
-def test_review_plan_across_studio_and_scoped_stdio(operator_runtime, live_studio, tmp_path):
-    from operon.root_remote import RemoteAdapter
-    from operon.root_state import root_fingerprint
-
-    observations, resume, accounts, _ = live_studio
-    peer = tmp_path / 'peer workspace'
-    remote = Accounts(peer / 'data', peer / 'secrets')
-    peer_id = root_fingerprint(peer)
-    adapter = RemoteAdapter(tmp_path, tmp_path / 'data', actor='alice')
-    key = accounts.issue_mcp_key('alice', scope='analysis.review,remote.check')['key']
-    config = StdioServerParameters(
-        command=sys.executable, args=['-B', '-m', 'operon.entry', '--root', str(tmp_path), 'mcp', 'serve'],
-        env={'OPERON_MCP_TOKEN': key},
-    )
-
-    async def review():
-        async with stdio_client(config) as streams:
-            async with ClientSession(*streams) as session:
-                await session.initialize()
-                assert {t.name for t in (await session.list_tools()).tools} == {'analysis__review', 'remote__check'}
-                for granted in (False, True):
-                    seen = await asyncio.to_thread(observations.get, timeout=30)
-                    assert seen.get('review') is granted, seen
-                    args = dict(capsule=seen['capsule'], target='lab', expected_root_id=peer_id, expected_account='worker')
-                    reply = await session.call_tool('analysis__review', args)
-                    assert not reply.isError, reply
-                    data = json.loads(reply.content[0].text)
-                    assert data['compute_granted'] is granted and data['sent'] is False
-                    assert data['analysis_submission'] is False and data['quota'] is data['cost'] is None
-                    assert data['target'] == {'name': 'lab', 'account': 'worker', 'root_id': peer_id}
-                    assert all(s in seen['summary'] for s in (peer_id, data['revision'], str(data['plan_bytes'])))
-                    if not granted:
-                        remote.set_compute_grant('worker', peer_id, granted=True, actor='supervisor')
-                    else:
-                        remote.create('other', 'agent', password='Other-Test-12345')
-                        adapter.login('lab', 'Other-Test-12345', username='other')
-                    resume.set()
-
-    asyncio.run(asyncio.wait_for(review(), timeout=90))
-    assert observations.get(timeout=30) == {'changed': True}
-    assert not (peer / 'data' / 'incoming').exists()
-
-
-@pytest.mark.parametrize('live_studio', ['await addService()'], indirect=True, ids=['https'])
-def test_studio_https_failure_keeps_address_for_retry_without_credentials(live_studio, offline_service, tmp_path):
-    from operon import mcp_server
-
+@pytest.mark.parametrize('live_studio', ['await checkSingleService()'], indirect=True, ids=['one-origin'])
+def test_studio_rejects_delegated_addresses_without_contacting_them(live_studio, offline_service, tmp_path):
     observations, _, accounts, url = live_studio
-    endpoint = f'https://127.0.0.1:{offline_service.getsockname()[1]}/'
     seen = observations.get(timeout=30)
-    assert seen == {'account': 'alice', 'origin': url, 'address': endpoint}, seen
+    assert seen == {'account': 'alice', 'origin': url}, seen
     assert not (tmp_path / 'data/incoming').exists()
     assert not list((tmp_path / 'Downloads').iterdir())
-    with httpx.Client(base_url=url, trust_env=False) as web:
-        login = web.post('/api/auth/login', json={'account': 'alice', 'password': 'Alice-Test-12345'})
-        web.headers['Authorization'] = 'Bearer ' + login.json()['token']
-        history = web.post('/api/execute', json={'command': 'analysis.list', 'args': {}})
-        assert history.json()['result'] == {'graphs': [], 'capsules': []}
-        rows = web.post('/api/execute', json={'command': 'root.targets', 'args': {}}).json()['result']['targets']
-        row, = [r for r in rows if not r['local']]
-        assert row['service_address'] == endpoint and row['state'] == 'unverified'
-        assert 'workspace_url' not in row and row['next_action'] is None
-        assert not row['account'] and not row['accounts'] and row['analysis_submission'] is False
-        assert row['transport_supported'] is True
-        assert not any(row[k] for k in ('selectable', 'logged_in', 'identity_verified'))
-        key = accounts.issue_mcp_key('alice', scope='root.targets')['key']
-        assert row in mcp_server.dispatch_tool(tmp_path, key, 'root.targets', {})['targets']
-        denied = web.post('/api/execute', json={'command': 'remote.remove', 'args': {'name': 'lab'}})
-        assert denied.status_code == 403 or denied.json()['ok'] is False
-        assert row in mcp_server.dispatch_tool(tmp_path, key, 'root.targets', {})['targets']
+    endpoint = f'https://127.0.0.1:{offline_service.getsockname()[1]}/'
+    with httpx.Client(base_url=url, trust_env=False, verify=_studio_ca(tmp_path)) as web:
+        for label in ('Alice', 'Owner'):
+            username = label.lower()
+            login = web.post('/api/auth/login', json={'account': username, 'password': label + '-Test-12345'})
+            web.headers['Authorization'] = 'Bearer ' + login.json()['token']
+            history = web.post('/api/execute', json={'command': 'analysis.list', 'args': {}})
+            assert history.json()['result'] == {'graphs': [], 'capsules': []}
+            for command in ('remote.add', 'remote.connect', 'analysis.delegate'):
+                response = web.post('/api/execute', json={'command': command, 'args': {'url': endpoint}})
+                assert response.status_code in (400, 403, 404)
+                assert response.json()['error']['code']
+            assert not accounts.list_mcp_keys(username=username)
 
 
 DRIVER = r"""<script>
@@ -956,13 +884,114 @@ async function exercise() {
   };
   async function wait(step, ready) {
     const end = Date.now() + 15000;
-    while (!ready() || field('controls').disabled) {
+    while (!ready()) {
       if (!doc.querySelector('#fatal').hidden) throw Error(doc.querySelector('#fatal').textContent);
-      if (Date.now() > end) throw Error(step + ': ' + doc.querySelector('#login-error').textContent + field('status').textContent + doc.querySelector('#account-detail').textContent);
+      if (Date.now() > end) throw Error(step + ': ' + (doc.querySelector('#canvas-inspector')?.innerText || '').slice(0,350) + doc.querySelector('#login-error').textContent + doc.querySelector('#canvas-status').textContent + doc.querySelector('#account-detail').textContent);
       await new Promise(resolve => setTimeout(resolve, 50));
     }
   }
-  const check = (ok, step) => { if (!ok) throw Error(step + ': ' + field('status').textContent); };
+  const check = (ok, step) => { if (!ok) throw Error(step + ': ' + doc.querySelector('#canvas-status').textContent); };
+  function pasteText(area, text) {
+    const w = doc.defaultView;
+    area.focus();
+    area.select();
+    const data = new w.DataTransfer();
+    data.setData('text/plain', text);
+    check(area.dispatchEvent(new w.ClipboardEvent('paste', {clipboardData:data, bubbles:true, cancelable:true})),
+        'pasting text enabled');
+    const options = {bubbles:true, inputType:'insertFromPaste', data:text};
+    area.dispatchEvent(new w.InputEvent('beforeinput', options));
+    area.setRangeText(text, 0, area.value.length, 'end');
+    area.dispatchEvent(new w.InputEvent('input', options));
+    check(area.value === text.replace(/\r\n?/g, '\n'), 'text available for editing');
+  }
+  const testRoot = /* root */, nativeSep = /* sep */;
+  function navigateServer(path) {
+    const modal = doc.querySelector('#server-input-picker[open]');
+    modal.querySelector('[data-address]').value = path;
+    modal.querySelector('[data-navigate]').requestSubmit();
+  }
+  async function selectImport(button, path, list=false) {
+    const modal = () => doc.querySelector('#server-input-picker[open]');
+    const ready = () => modal() && !modal().querySelector('[data-refresh]').disabled;
+    button.click();
+    await wait('server import picker', ready);
+    check(!modal().querySelector('input[type=file]'), 'personal picker has no browser file chooser');
+    if (list) {
+      const index = path.lastIndexOf(nativeSep);
+      const folder = path.slice(0,index), file = path.slice(index+1);
+      navigateServer(folder);
+      await wait('import directory', () => ready() && modal().querySelector('[data-address]').value === folder);
+      const row = [...modal().querySelectorAll('.asset-file-name')].find(el => el.textContent === file);
+      check(row, 'server import file listed ' + file);
+      row.click();
+    } else navigateServer(path);
+    await wait('server file selected ' + path, () => !modal());
+  }
+  async function exchangeFixture(content, suffix) {
+    const buffer = new Uint8Array(await new Blob([content]).arrayBuffer());
+    let binary = '';
+    for (let i = 0; i < buffer.length; i += 32768)
+      binary += String.fromCharCode(...buffer.subarray(i, i+32768));
+    const reply = await fetch('/_fixture', {method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({exchange:btoa(binary), suffix, actor:doc.querySelector("#whoami").textContent})});
+    check(reply.ok, 'prepare file on Studio host');
+    return (await reply.json()).path;
+  }
+  async function fixtureFile(content, suffix='.csv') {
+    const result = await fetch('/_fixture', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({content, suffix})});
+    check(result.ok, 'prepare server test file');
+    return (await result.json()).name;
+  }
+  function fileField(port='') {
+    return doc.querySelector('#canvas-inspector ' + (port ? '[data-reader-port="' + port + '"] ' : '') + '[data-server-path]');
+  }
+  async function bindPath(path, port='') {
+    const field = fileField(port);
+    check(field && !field.disabled, 'path control ' + port);
+    field.value = path;
+    for (const type of ['input','change']) field.dispatchEvent(new doc.defaultView.Event(type, {bubbles:true}));
+    await wait('bound ' + path, () => !field.isConnected && fileField(port)?.value === path &&
+      (!path || fileField(port).title.startsWith('SHA-256 ')));
+    return path;
+  }
+  async function bindFixture(port, text, suffix) {
+    return bindPath(await fixtureFile(text, suffix), port);
+  }
+  function dragInput(from, to, port) {
+    const out = doc.querySelector('.workflow-node[data-node="' + from + '"] .port-out');
+    const target = doc.querySelector('.port-in[data-node="' + to + '"][data-input="' + port + '"]');
+    check(out && target, 'available file edge');
+    for (const [type,el] of [['mousedown',out],['mousemove',target],['mouseup',target]]) {
+      el.dispatchEvent(new doc.defaultView.MouseEvent(type, {bubbles:true,cancelable:true,buttons:type==='mouseup'?0:1}));
+    }
+  }
+  async function goToInputs() {
+    const {input_dir} = await (await fetch('/_test_input_dir')).json();
+    navigateServer(input_dir);
+    await wait('account input directory', () => doc.querySelector('#server-input-picker [data-folder]')?.textContent === '~/data/' &&
+      !doc.querySelector('#server-input-picker [data-refresh]').disabled);
+  }
+  async function selectServer(button, path) {
+    check(button && !button.matches(':disabled'), 'server input available');
+    button.click();
+    const modal = () => doc.querySelector('#server-input-picker[open]');
+    const folder = () => modal()?.querySelector('[data-folder]').textContent;
+    const ready = () => modal() && !modal().querySelector('[data-refresh]').disabled;
+    await wait('server picker', ready);
+    if (folder() !== '~/data/') await goToInputs();
+    const parts = path.split('/');
+    for (const [i, name] of parts.entries()) {
+      const isDirectory = i < parts.length - 1;
+      const row = [...modal().querySelectorAll('.asset-file-name')].find(el =>
+          el.textContent === name + (isDirectory ? '/' : ''));
+      check(row, 'listed server entry ' + name);
+      row.click();
+      if (isDirectory) await wait('browse ' + name, ready);
+    }
+    await wait('selected ' + path, () => !modal());
+  }
   const options = name => Array.from(field(name).options, o => o.value).filter(Boolean);
   async function click(button) {
     if (['preview', 'review'].includes(button) && !field('transfer').open) {
@@ -974,6 +1003,15 @@ async function exercise() {
     await wait(button, () => true);
   }
   async function workspacePage(page) {
+    if (['remotes', 'profile', 'preferences', 'accounts', 'update', 'workspace'].includes(page)) {
+      const link = doc.querySelector('#menu-' + page);
+      if (doc.querySelector('#profile-menu').hidden) doc.querySelector('#profile-menu-toggle').click();
+      check(link?.getClientRects().length && !doc.querySelector('#nav a[href="#/' + page + '"]'),
+        'only in personal menu: ' + page);
+      link.click();
+      await wait('personal ' + page, () => !doc.querySelector('#page-' + page).hidden);
+      return;
+    }
     const menu = doc.querySelector('#workspace-navigation'), toggle = menu.querySelector('summary');
     if (!menu.open) toggle.click();
     const entries = [...menu.querySelectorAll('#nav a')].filter(item => item.getClientRects().length);
@@ -994,26 +1032,22 @@ async function exercise() {
     doc.querySelector('#login-form').requestSubmit();
     await wait('login', () => !doc.querySelector('#app-view').hidden);
     if (profile) {
-      await wait('profile', () => !doc.querySelector('#page-profile').hidden);
+      await workspacePage('profile');
       return;
     }
     if (landing) {
       await wait('canvas', () => doc.querySelector('#page-canvas').getClientRects().length);
-      check(doc.querySelector('#page-overview').hidden && doc.querySelector('#page-analysis').hidden,
+      check(doc.querySelector('#page-overview').hidden && !doc.querySelector('#page-analysis'),
         'only the graph workspace opens on sign-in');
-      if (landing === 'canvas') return;
-      // Exercise the old CSV bookmark explicitly; it is not a workspace action.
-      doc.defaultView.location.hash = '#/analysis';
     }
-    await wait('analysis', () => !doc.querySelector('#page-analysis').hidden && !field('mode').disabled);
   }
   async function logout() {
     doc.querySelector('#profile-menu-toggle').click();
     doc.querySelector('#logout').click();
     await wait('logout', () => !doc.querySelector('#login-view').hidden);
-    check(field('scope').hidden && !field('scope').textContent, 'logout preview cleanup');
-    check(!field('csv').value && !field('report').textContent && field('result').hidden &&
-          !field('download-chart').hasAttribute('href') && !options('saved').length, 'logout cleanup');
+    check(!doc.querySelector('#canvas-inspector [data-input-text]') &&
+          !doc.querySelector('#capsule-inputs [data-server-path]') &&
+          !doc.querySelector('#server-input-picker[open]'), 'logout input cleanup');
   }
   async function save() {
     await click('save');
@@ -1047,8 +1081,8 @@ async function exercise() {
     const {password, username} = await response.json();
     await loginAs(username, password, 'canvas');
     const owner = doc.querySelector('#whoami').textContent;
-    check(!doc.querySelector('#topbar-accounts').hidden && !doc.querySelector('#login-password').value, 'first owner');
-    await workspacePage('profile');
+    check(!doc.querySelector('#menu-accounts').hidden && !doc.querySelector('#login-password').value, 'first owner');
+    await workspacePage('preferences');
     const lang = doc.querySelector('#lang'), identities = [];
     check(lang.getClientRects().length, 'language picker in preferences');
     const toggle = doc.querySelector('#profile-menu-toggle'), menu = doc.querySelector('#menu-identity');
@@ -1058,6 +1092,7 @@ async function exercise() {
       toggle.click();
       await wait('identity menu', () => menu.getClientRects().length);
       await new Promise(resolve => requestAnimationFrame(resolve));
+      await wait('saved language', () => /已保存|Saved/.test(doc.querySelector('#preferences-status').textContent));
       identities.push([doc.documentElement.lang, doc.querySelector('#whoami').textContent, menu.textContent]);
       toggle.click();
     }
@@ -1065,117 +1100,44 @@ async function exercise() {
     check(hint.hidden, 'hide first-time instructions after setup');
     await observe({owner, language:lang.value, identities});
   }
-  async function addService(origin) {
-    const remote = id => doc.getElementById('remote-' + id);
-    const address = () => remote('rows').querySelector('.remote-target');
-    const locations = () => doc.querySelector('a[href="#/remotes"]').click();
-    const checkOnly = () => {
-      check(!remote('rows').querySelector('a, [data-remote-login], [data-remote-check]') &&
-            !doc.querySelector('#credential-dialog').open,
-            'no navigation or remote login');
-      check(!doc.querySelector('#run-target option[value=lab]') && !options('target').includes('lab'), 'no submission or check');
-      check(address().innerText === new URL(origin).href && remote('rows').innerText.includes('尚未验证'),
-            'unverified address');
-    };
-    locations();
-    await wait('owner management', () => !doc.querySelector('#page-remotes').hidden && !remote('management').hidden);
-    check(!remote('channel') && !remote('ssh') && remote('url').getClientRects().length &&
-          remote('management').innerText.includes('HTTPS 主机名') &&
-          doc.querySelector('#page-remotes').innerText.includes('请使用计算根的账号登录。在胶囊页选择运行位置。') &&
-          doc.querySelector('#page-remotes a[href="#/capsules"]').getClientRects().length, 'HTTPS location only');
-    remote('name').value = 'lab';
-    remote('url').value = origin;
-    remote('add').click();
-    await wait('address saved', address);
-    checkOnly();
-    check(doc.querySelector('[data-remote-remove=lab]') && doc.querySelector('[data-remote-connect=lab]') &&
-          remote('status').innerText.includes('未发送密码'), 'owner can retry or remove the address');
-    remote('name').value = 'draft';
-    remote('url').value = 'https://draft.invalid';
-    doc.querySelector('a[href="#/analysis"]').click();
-    await wait('analysis', () => !doc.querySelector('#page-analysis').hidden && !field('mode').disabled);
-    await logout();
-    await login('Alice');
-    locations();
-    await wait('shared address', () => !doc.querySelector('#page-remotes').hidden && address());
-    check(remote('management').hidden && !doc.querySelector('[data-remote-remove=lab], [data-remote-connect=lab]'), 'agent controls');
-    check(!remote('name').value && !remote('url').value, 'reset on account change');
-    checkOnly();
-    await observe({account:doc.querySelector('#whoami').textContent, origin:doc.location.origin, address:address().innerText});
-  }
-  async function checkPeer() {
-    const lang = doc.querySelector('#lang');
-    lang.value = 'en';
-    lang.dispatchEvent(new Event('change', {bubbles:true}));
-    doc.querySelector('a[href="#/remotes"]').click();
-    const button = () => doc.querySelector('[data-remote-check=lab]');
-    await wait('location', () => !doc.querySelector('#page-remotes').hidden && button());
-    check(doc.querySelector('#remote-management').hidden, 'agent controls');
-    const status = () => button().closest('.remote-root-row').querySelector('[data-remote-status]').textContent;
-    async function probe(expected) {
-      const clicked = button();
-      clicked.click();
-      await wait(expected, () => !clicked.disabled || !clicked.isConnected);
-      check(clicked === button(), 'check interrupted by another location refresh');
-      check(status().includes(expected), expected + ': ' + status());
+  async function checkSingleService() {
+    for (const user of ['alice', 'owner', 'alice']) {
+      if (doc.querySelector('#whoami').textContent !== user) {
+        await logout();
+        await login(user[0].toUpperCase() + user.slice(1), true);
+      }
+      await workspacePage('remotes');
+      await wait('single URL', () => doc.querySelector('#studio-url').textContent === doc.location.origin &&
+        doc.querySelector('#mcp-url').textContent === doc.location.origin + '/mcp');
+      check(!doc.querySelector('#remote-add,#remote-name,#remote-url,#run-target option[value=lab]'),
+        'no remote account or delegation controls');
     }
-    for (const granted of [false, true, false]) {
-      await probe(granted ? 'Compute access granted' : 'No compute grant');
-      check(['Signed in as worker', 'submission unavailable', 'No plan sent'].every(t => status().includes(t)), 'scope');
-      await observe({probe:granted});
-    }
-    await probe('Sign-in no longer valid');
-    await observe({expired:true});
+    await observe({account:doc.querySelector('#whoami').textContent, origin:doc.location.origin});
   }
-  async function reviewPeer() {
-    input('group','group'); input('value','value');
-    const lang = doc.querySelector('#lang');
-    lang.value = 'en'; lang.dispatchEvent(new Event('change', {bubbles:true}));
-    input('csv', 'group,value\nlocal-only,42\n');
-    await save(); await click('build');
-    const capsule = field('capsule').value, select = field('target');
-    check(capsule && !field('transfer').open && !select.value && field('review').disabled, 'explicit selection');
-    select.value = 'lab'; select.dispatchEvent(new Event('change', {bubbles:true}));
-    for (const granted of [false, true]) {
-      await click('review');
-      const summary = field('scope').textContent;
-      check(!field('scope').hidden && !summary.includes('local-only') &&
-        ['Signed in as worker', 'submission unavailable', 'Quota and cost unknown', 'No plan sent',
-         granted ? 'Compute access granted' : 'No compute grant'].every(t => summary.includes(t)), 'review: ' + summary);
-      await observe({review:granted, capsule, summary});
-    }
-    await click('review');
-    check(field('scope').hidden && !field('scope').textContent && field('status').textContent.includes('account changed'), 'changed peer');
-    await click('refresh');
-    check(!select.value && select.textContent.includes('other') && field('review').disabled, 'require new selection');
-    check(!field('run-id').value && !options('runs').length && field('capsule').value === capsule, 'no local fallback');
-    await logout();
-    check(!field('transfer').open && !options('target').length && !field('scope').textContent, 'clear peer identity');
-    await observe({changed:true});
-  }
-  async function assistant() {
+  async function assistant(expected = location.origin + '/mcp') {
     const el = id => doc.getElementById(id);
     const openProfile = async () => {
       el('profile-menu-toggle').click(); el('menu-profile').click();
       await wait('profile', () => !el('page-profile').hidden);
     };
     await openProfile();
-    check(el('profile-mcp').hidden, 'agent controls');
-    await logout(); await login('Owner', false, true);
-    await wait('service', () => el('mcp-service-url').textContent === location.origin + '/mcp');
+    await wait('personal service', () => !el('profile-mcp').hidden &&
+      /独立连接|connects independently/.test(el('personal-mcp-status').textContent));
+    check(el('token-account').readOnly && el('token-account').value === 'alice', 'personal control');
     check(el('token-preset').value === 'analysis' && el('token-scope').disabled &&
           el('token-expires').value === '7d', 'restricted default');
-    for (const selected of ['analysis', 'results', 'draft']) {
+    for (const selected of ['analysis', 'results', 'draft', 'all']) {
       if (selected !== 'analysis') {
         const preset = el('token-preset');
         preset.value = 'custom'; preset.dispatchEvent(new Event('change'));
-        const choices = ['analysis','results','draft'];
+        const choices = ['analysis','results','draft','all'];
         check(!el('token-scope').disabled && choices.every(key => el('token-' + key + '-note').hidden), 'custom');
         el('token-scope').value = '*';
         preset.value = selected; preset.dispatchEvent(new Event('change'));
         check(el('token-scope').disabled && choices.every(key =>
           el('token-' + key + '-note').hidden === (key !== selected)), 'only selected note');
-        const translations = selected === 'results' ? [['zh','不能运行分析'], ['en','Cannot run analyses']] :
+        const translations = selected === 'all' ? [['zh','全部可用命令'], ['en','all commands']] :
+          selected === 'results' ? [['zh','不能运行分析'], ['en','Cannot run analyses']] :
           [['zh','不能修改已有图'], ['en','Cannot edit existing graphs']];
         for (const [lang, expected] of translations) {
           el('lang').value = lang; el('lang').dispatchEvent(new Event('change', {bubbles:true}));
@@ -1183,615 +1145,391 @@ async function exercise() {
           check(preset.value === selected, 'language preserves scope');
         }
       }
-      el('token-account').value = 'alice'; el('token-issue').click();
-      const activate = el('token-activate'), text = el('token-client-config-text');
-      await wait('issue', () => !activate.hidden && text.textContent);
-      const config = JSON.parse(text.textContent), id = activate.dataset.keyId;
+      el('token-issue').click();
+      const revoke = () => doc.querySelector('button[data-revoke]'), text = el('token-client-config-text');
+      const status = () => el('personal-mcp-status').textContent;
+      await wait('issue', () => revoke() && text.textContent);
+      const config = JSON.parse(text.textContent), id = revoke().dataset.revoke;
+      const endpoint = el('personal-mcp-endpoint');
+      check(!endpoint.hidden && endpoint.textContent === expected &&
+        config.mcpServers.operonsi.url === endpoint.textContent, 'use the client-facing MCP endpoint');
+      check(!status().includes(id) && !doc.querySelector('[data-select-mcp]'), 'each key works independently');
       check(!doc.querySelector('#token-example,#token-results-example,#token-draft-example') &&
             !el('token-copy-config').disabled, 'copy configuration without tutorial prompts');
-      activate.click();
-      await wait('enable', () => activate.hidden && el('mcp-service-state').textContent.includes(id));
       check(text.textContent && !el('token-client-config').hidden, 'still copyable');
       await observe({config});
       doc.defaultView.confirm = message => message.includes(id);
       doc.querySelector(`[data-revoke="${id}"]`).click();
-      await wait('revoke', () => !doc.querySelector('[data-revoke]') && !el('mcp-service-state').textContent.includes(id));
+      await wait('revoke', () => !doc.querySelector('[data-revoke]') && !status().includes(id));
       check(!text.textContent && el('token-client-config').hidden && !doc.querySelector('.profile-token-badge'), 'clear configuration');
     }
-    await logout(); await login('Alice', false, true);
-    doc.querySelector('a[href="#/analysis"]').click();
-    await wait('recover', () => options('capsules').length);
-    input('group', 'region'); input('value', 'sales'); input('csv', '');
-    await click('find');
-    check(options('matches').length === 1 && !field('run-id').value && field('lookup').disabled, 'no auto-open');
-    field('matches').selectedIndex = 1;
-    field('matches').dispatchEvent(new Event('change', {bubbles:true}));
-    await click('lookup'); await observe(await result());
+    await logout(); await login('Owner', false, true);
+    await wait('owner token list', () => el('token-account').value === 'owner' &&
+      /独立连接|connects independently/.test(el('personal-mcp-status').textContent));
+    check(!el('token-client-config-text').textContent && !el('token-rows').textContent, 'private tokens');
+    await observe({revoked:true, personal:true});
   }
-  async function allocation() {
-    const el = id => doc.getElementById(id);
-    const form = el('compute-limits'), button = () => doc.querySelector('[data-limits-for="alice"]');
-    check(form.hidden && !button(), 'no owner form');
-    await logout(); await login('Owner');
-    el('topbar-accounts').click();
-    const grant = () => doc.querySelector('[data-account-action="grant-compute"][data-account-name="alice"]');
-    await wait('grant', grant);
-    check(!button(), 'no quotas before grant');
-    const ticket = async (action, required) => {
-      action();
-      await wait('confirm ' + (el('account-detail').textContent || ''), () => el('credential-dialog').open);
-      const detail = el('credential-detail').textContent;
-      check(['alice','owner', ...required].every(part => detail.includes(part)), 'confirm target and exact limits: ' + detail);
+  const canvasEl = id => doc.querySelector('#canvas-' + id);
+  const work = selector => doc.querySelector('#page-workspace ' + selector);
+  const cReady = () => !doc.querySelector('#page-canvas').inert && canvasEl('tab-list').querySelector('[aria-selected="true"]');
+  const cRevision = () => canvasEl('revision').textContent.trim();
+  const cCalls = [];
+  const callsOf = verb => cCalls.filter(row => row.command === 'analysis.' + verb);
+  const cParam = key => canvasEl('inspector').querySelector('[data-param="' + key + '"]');
+  const cParams = () => JSON.parse(canvasEl('inspector').querySelector('[data-params-json]').value);
+  let tracing = false;
+  function cTrace() {
+    if (tracing) return;
+    tracing = true;
+    const win = doc.defaultView, send = win.fetch;
+    win.fetch = async function(url, init) {
+      if (url !== '/api/execute') return send.call(win, url, init);
+      const row = JSON.parse(init.body);
+      cCalls.push(row);
+      const response = await send.call(win, url, init);
+      if (response.ok) row.result = (await response.clone().json()).result;
+      return response;
     };
-    const approve = () => {
-      el('credential-input').value = 'Owner-Test-12345';
-      el('credential-form').requestSubmit();
-    };
-    await ticket(() => grant().click(), []); approve();
-    await wait('limits available', button);
-    button().click();
-    const keys = ['max_plan_bytes','max_runs','max_running','step_budget'];
-    const values = ['131072','7','2','13'];
-    const inputs = keys.map(name => form.elements.namedItem(name));
-    check(!form.hidden && inputs.every(input => input.value === ''), 'no implicit budget');
-    inputs.forEach((input,i) => {input.value = values[i];});
-    const language = async value => {
-      const oldButton = button();
-      el('lang').value = value;
-      el('lang').dispatchEvent(new Event('change', {bubbles:true}));
-      const translated = button();
-      check(translated && translated !== oldButton, 'translated owner actions');
-      await wait('refreshed accounts', () => button() && button() !== translated);
-      check(!form.hidden && inputs.every((input,i) => input.value === values[i]), 'retain draft after language switch');
-    };
-    await language('en'); await language('zh');
-    inputs[0].value = '3.5'; form.requestSubmit();
-    check(!el('credential-dialog').open && el('account-detail').textContent.includes('非负整数'), 'fraction blocked');
-    inputs[0].value = values[0];
-    await ticket(() => form.requestSubmit(), values);
-    el('credential-cancel').click();
-    await wait('cancel limits', () => !el('credential-dialog').open && !el('limits-submit').disabled);
-    await observe({granted:'no limits'});
-    doc.querySelector('a[href="#/commands"]').click();
-    const item = () => doc.querySelector('#command-list [data-id="account.set-compute-limits"]');
-    await wait('owner command', () => !el('page-commands').hidden && item());
-    item().click();
-    el('arg-name').value = 'alice';
-    keys.forEach((name,i) => {el('arg-' + name).value = values[i];});
-    await ticket(() => el('command-form').requestSubmit(), values);
-    el('credential-cancel').click();
-    await wait('cancel command', () => !el('credential-dialog').open);
-    el('topbar-accounts').click();
-    await wait('accounts again', () => !el('page-accounts').hidden && button() && form.hidden);
-    button().click();
-    check(inputs.every(input => !input.value), 'no write from cancelled command');
-    inputs.forEach((input,i) => {input.value = values[i];});
-    await ticket(() => form.requestSubmit(), values); approve();
-    await wait('set limits', () => form.hidden && el('account-detail').textContent.includes('131072'));
-    check(!el('credential-input').value, 'credential cleared');
-    button().click();
-    check(inputs.every((input,i) => input.value === values[i]), 'confirmed limits shown on reopen');
-    await observe({granted:'allocated'});
-    el('profile-menu-toggle').click(); el('menu-profile').click();
-    await wait('owner profile', () => !el('page-profile').hidden && el('profile-rows').textContent.includes('owner'));
-    await logout(); await login('Alice', false, true);
-    check(form.hidden && !button() && inputs.every(input => !input.value), 'clear owner inputs');
-    check(!item() && el('command-form').hidden && !el('arg-max_runs'), 'clear owner command form');
-    await wait('profile ready', () => !el('page-profile').hidden && el('profile-rows').textContent.includes('alice'));
-    el('profile-usage').click();
-    const output = el('profile-usage-result');
-    await wait('usage', () => !output.hidden);
-    check(output.textContent.includes('3 / 13') && output.textContent.includes('核对接收状态和费用'), 'reserved steps: ' + output.textContent);
-    el('lang').value = 'en'; el('lang').dispatchEvent(new Event('change', {bubbles:true}));
-    const usage = output.textContent;
-    await logout();
-    check(output.hidden && !output.textContent, 'usage cleared');
-    await observe({usage});
   }
-  async function grants() {
-    check(doc.querySelector('#topbar-accounts').hidden, 'agent cannot grant');
-    await logout();
-    await login('Owner');
-    await workspacePage('accounts');
-    const button = action => doc.querySelector(`[data-account-action="${action}-compute"][data-account-name="alice"]`);
-    const confirm = async (action, next) => {
-      await wait(action, () => button(action));
-      button(action).click();
-      await wait('ticket', () => doc.querySelector('#credential-dialog').open);
-      const detail = doc.querySelector('#credential-detail').textContent;
-      check(detail.includes('alice') && detail.includes('owner'), 'ticket identifies both accounts');
-      doc.querySelector('#credential-input').value = 'Owner-Test-12345';
-      doc.querySelector('#credential-form').requestSubmit();
-      await wait(next, () => button(next));
-      check(!doc.querySelector('#credential-input').value && !button(action), 'clear ticket and refresh');
-    };
-    await confirm('grant', 'revoke');
-    await observe({granted:true});
-    await confirm('revoke', 'grant');
-    await observe({revoked:true});
+  function cPress(id) {
+    const el = canvasEl(id);
+    check(el && !el.hidden && !el.matches(':disabled') && !el.closest('[inert]'), 'canvas ' + id);
+    el.click();
+  }
+  function cEdit(el, value) {
+    check(el && !el.matches(':disabled'), 'edit ' + value);
+    el.value = value;
+    check(el.value === value, 'field supports ' + value);
+    el.dispatchEvent(new doc.defaultView.Event(el.matches('select') ? 'change' : 'input',{bubbles:true}));
+  }
+  function setParams(params) {
+    const field = canvasEl('inspector').querySelector('[data-params-json]');
+    field.closest('details').open = true;
+    cEdit(field, JSON.stringify(params));
+    field.dispatchEvent(new doc.defaultView.Event('change', {bubbles:true}));
+    for (const [key, value] of Object.entries(params)) check(cParams()[key] === value, 'exact parameter ' + key);
+  }
+  function cNode(name='n1') {
+    const node = doc.querySelector('.workflow-node[data-node="' + name + '"]');
+    check(node, 'canvas node ' + name);
+    node.click();
+  }
+  async function chartCanvas(csv, group, value, {regional=false, id='grouped_csv', path=null}={}) {
+    const operator = id => canvasEl('palette').querySelector('[data-operator="' + id + '"]');
+    await wait('current canvas', () => cReady() && operator('table.group'));
+    cTrace();
+    doc.getElementById('canvas-details').click();
+    cEdit(canvasEl('graph-id'), id);
+    doc.getElementById('canvas-details').click();
+    operator(regional ? 'table.m49_region' : 'table.group').click();
+    const file = await bindPath(path || await exchangeFixture(csv,'.csv'), 'csv');
+    check(!doc.querySelector('#page-canvas input[type=file]'), 'file input belongs to workspace');
+    setParams({[regional?'column':'group']:group,value});
+    for (const [op,port,alias] of [['chart.bar','svg','chart'], ['report.summary','report','report']]) {
+      operator(op).click();
+      const field = selector => canvasEl('inspector').querySelector(selector);
+      cEdit(field('[data-connection="groups"]'), 'n1.form');
+      cEdit(field('[data-final="' + port + '"]'), alias);
+    }
+    cNode();
+    return file;
+  }
+  async function saveChart() {
+    const previous = callsOf('save').length;
+    cPress('save');
+    await wait('graph saved', () => callsOf('save').length > previous && cReady());
+    const reply = callsOf('save').at(-1).result;
+    check(reply && reply.revision === cRevision() && !canvasEl('build').disabled,
+      'saved revision and binding ' + canvasEl('result').textContent);
+    return cRevision();
+  }
+  async function openChart(id) {
+    cPress('open');
+    const button = () => doc.querySelector('[data-canvas-graph-load="'+id+'"]');
+    await wait('saved revision', () => button() && cReady());
+    button().click();
+    await wait('open exact revision', () => cReady() && cRevision() === id && !canvasEl('build').disabled);
+    cNode();
+  }
+  async function reviewChart(rerun=false) {
+    const submissions = callsOf('submit').length;
+    cPress(rerun ? 'rerun' : 'build');
+    await wait('preview frozen graph', () => cReady() && canvasEl('review-dialog').open &&
+      canvasEl('review-dialog').dataset.view === 'preview' && !canvasEl('confirm-submit')?.disabled);
+    const capsule = callsOf('preview').at(-1).args.capsule;
+    check(canvasEl('review-dialog').textContent.includes(capsule) && callsOf('submit').length === submissions,
+      'preview before explicit submit');
+    return capsule;
+  }
+  async function readChart(previous='') {
+    const receipt = canvasEl('receipt');
+    await wait('completed run', () => receipt.dataset.run && receipt.dataset.run !== previous &&
+      ['succeeded','failed'].includes(receipt.dataset.state) && canvasEl('rerun'));
+    check(receipt.dataset.state === 'succeeded', 'run success ' + receipt.innerText.slice(0,200));
+    const {capsule,run} = receipt.dataset;
+    const {chart,report} = JSON.parse(canvasEl('outputs').textContent);
+    const steps = Array.from(canvasEl('steps').querySelectorAll('[data-step]'), item => ({
+      id:item.dataset.step, outputs:JSON.parse(item.querySelector('pre').textContent)
+    }));
+    check(steps.length===3 && steps[1].outputs.svg===chart && steps[2].outputs.report===report,
+          'step log agrees with final outputs');
+    const groups = steps[0].outputs.groups;
+    const rows = groups.map(row=>['group','count','sum','mean'].map(key=>String(row[key])));
+    const log = receipt.querySelector('[data-source="n1.groups"]');
+    check(log, 'groups available in step log');
+    log.click();
+    const raw = JSON.parse(canvasEl('output-view').querySelector('pre').textContent);
+    check(JSON.stringify(groups) === JSON.stringify(raw),'full group log');
+    cPress('close-review');
+    return {capsule,run,rows,report,chart,groups,nodes:steps.map(s=>s.id)};
+  }
+  async function runChart(rerun=false) {
+    const previous = canvasEl('receipt').dataset.run;
+    const capsule = await reviewChart(rerun);
+    cPress('confirm-submit');
+    const record = await readChart(previous);
+    check(record.capsule === capsule, 'reviewed capsule ran');
+    return record;
+  }
+  function cHint(name) {
+    const field = cParam(name), hint = field.nextElementSibling;
+    return [field.value, !hint.hidden, hint.textContent];
+  }
+  function cRuns(capsule) {
+    return [...canvasEl('job-list').querySelectorAll('[data-capsule="'+capsule+'"]')].map(row=>row.dataset.run).sort();
+  }
+  async function nextChart() {
+    const old = cReady().dataset.canvasId;
+    cPress('tab-new');
+    await wait('new canvas',()=>cReady() && cReady().dataset.canvasId !== old);
+  }
+  async function restoreChart(run) {
+    await wait('job list active', () => cReady() && !canvasEl('reload-jobs').disabled);
+    cPress('reload-jobs');
+    const entry = () => canvasEl('job-list').querySelector(run ? '[data-run="'+run+'"]':'[data-run]');
+    await wait('persisted run listed', () => !canvasEl('reload-jobs').disabled && entry());
+    entry().click();
+    const restored = await readChart();
+    check(!run || restored.run === run, 'selected persisted run');
+    return restored;
+  }
+  async function downloadChart(info={}) {
+    cPress('extract');
+    const checked = [...canvasEl('extract-files').querySelectorAll('input:checked')].map(e=>e.value);
+    check(checked.sort().join() === 'chart,report', 'only writer outputs can be extracted');
+    cPress('extract-save');
+    const accept = () => doc.querySelector('.personal-picker[open] [data-accept]');
+    await wait('personal destination', () => accept() && !accept().disabled);
+    check(doc.querySelector('.personal-picker code').textContent === '~/data/', 'personal data folder');
+    accept().click();
+    await wait('workspace extraction', () => canvasEl('extracted').querySelectorAll('p').length === 2);
+    const paths = [...canvasEl('extracted').querySelectorAll('p')].map(p=>p.textContent.split(' · ')[0]);
+    cPress('close-review');
+    await workspacePage('workspace');
+    const dir = () => [...doc.querySelectorAll('#page-workspace .ws-dir')].find(el=>el.textContent==='data/');
+    await wait('workspace loaded', () => dir() || work('[data-cwd]')?.textContent === '~/data/');
+    if (dir()) dir().click();
+    for (const path of paths) {
+      const selected = () => work('input[data-select-path="' + path + '"]');
+      await wait('download extracted file ' + path, () => selected() && !work('[data-upload]').disabled);
+      const buttons = [...selected().closest('tr').querySelectorAll('button')];
+      const actions = buttons.filter(button => /^(下载|Download)$/.test(button.textContent.trim()));
+      check(actions.length === 1 && !actions[0].disabled, 'unique enabled download action');
+      const button = actions[0];
+      button.click();
+      await wait('finish download', () => !doc.querySelector('#page-workspace[aria-busy]') && work('[data-transfer]').hidden);
+    }
+    await observe({downloading:true,...info});
+    await workspacePage('canvas');
+    await wait('return to canvas',cReady);
   }
   async function region(ownerScope=false) {
-    async function choose(name, value) {
-      field(name).value = value;
-      field(name).dispatchEvent(new Event('change', {bubbles:true}));
-      await wait(name, () => true);
-    }
-    check(field('mode')?.value === 'standard' && field('link-controls').hidden, 'standard mode and no linking');
+    const q = selector => doc.querySelector(selector), win = doc.defaultView;
     const csv = (ownerScope ? '\ufeff' : '') + '大区,金额\n142,4\n002,3\n142,8\n';
     const raw = ownerScope ? csv.replaceAll('\n','\r\n') : csv;
-    if (ownerScope) {
-      const transfer = new DataTransfer();
-      transfer.items.add(new File([raw], '大区 收入.csv', {type:'text/csv'}));
-      field('file').files = transfer.files;
-      field('file').dispatchEvent(new Event('change', {bubbles:true}));
-      await wait('M49 file', () => true);
-    } else input('csv', csv);
-    input('group', '大区'); input('value', '金额');
-    await click('quick');
-    const plain = await result();
-    check(plain.rows[0][0] === '002', 'raw codes');
-    await click('capsule-files');
-    check(field('file-list').textContent.includes('cpython') && field('link-controls').hidden, 'verified runtime in plain plan');
-    field('library').open = true;
-    input('query', '地区代码'); input('library_id', 'tables'); input('operator_id', 'table.m49_region'); input('library_version', '2.0.0');
-    await click('search');
-    check(!options('operator').length && !field('operator-meta').textContent, 'no exact match');
-    input('library_version', '1.4.1'); await click('search');
-    check(options('operator').length === 1 && field('description').textContent.includes('地区代码') &&
-          field('operator-meta').textContent.includes('m49-regions.csv'), 'operator details');
-    const lang = doc.querySelector('#lang');
-    lang.value = 'en'; lang.dispatchEvent(new Event('change', {bubbles:true}));
-    check(field('description').textContent.includes('three-digit') && field('csv').value === csv &&
-          (await result()).run === plain.run, 'localized metadata without replacing the editor');
-    await choose('mode','m49');
-    check(field('csv').value === csv && field('group').value === '大区' && field('value').value === '金额' &&
-          field('quick').disabled && field('result').hidden && !field('capsule').value, 'choose M49');
-    input('group','临时');
-    const temp = JSON.parse(field('graph').textContent);
-    check(temp.nodes.find(n => n.operator.operator_id === 'table.m49_region').params.column === '临时', 'region binding');
-    input('group','大区');
-    const revision = await save();
-    await click('build');
-    const capsule = field('capsule').value;
-    check(capsule && capsule !== plain.capsule, 'M49 capsule');
-    await click('preview');
-    check(field('scope').textContent.includes('table.m49_region') &&
-      field('scope').textContent.includes('csv: ' + new TextEncoder().encode(raw).length + ' B'), 'frozen user CSV');
-    await click('capsule-files');
-    const missing = field('file-list').textContent;
-    check(missing.includes('asset_not_found') && missing.includes(capsule) &&
-          field('link-controls').hidden && !field('sources').children.length && !field('run-id').value, 'read only check');
-    const frame = doc.defaultView, original = frame.fetch, resolved = [];
-    frame.fetch = async (url, init) => {
-      const req = JSON.parse(init?.body || '{}');
-      if (req.command === 'asset.resolve') resolved.push(req.args);
-      return original.call(frame, url, init);
-    };
-    await click('run');
-    const failed = field('run-id').value;
-    check(failed && field('result').hidden && field('status').textContent.includes('Check capsule files') &&
-          field('status').textContent.includes('asset_not_found'), 'file check after environment failure');
-    await click('capsule-files');
-    check(!field('plan-help').hidden && !field('save-plan').disabled && !resolved.length &&
-          !field('plan-id').textContent, 'explicit action required');
-    const forward = frame.fetch;
-    if (!ownerScope) {
-      for (const problem of ['denied', 'other capsule', 'other owner', 'other file', 'lost reply']) {
-        frame.fetch = async (url, init) => {
-          const req = JSON.parse(init?.body || '{}');
-          if (req.command !== 'asset.resolve') return forward(url, init);
-          if (problem === 'denied') return new Response(JSON.stringify({ok:false,error:{code:'forbidden'}}));
-          const response = await original.call(frame, url, init);
-          if (problem === 'lost reply') throw new TypeError('lost reply');
-          const outcome = await response.json(), plan = outcome.result.plan;
-          if (problem === 'other capsule') plan.capsule_id = plain.capsule;
-          if (problem === 'other owner') plan.created_by.username = 'bob';
-          if (problem === 'other file') plan.entries[0].sha256 = '0'.repeat(64);
-          return new Response(JSON.stringify(outcome));
-        };
-        await click('save-plan');
-        check(!field('plan-id').textContent && !field('save-plan').disabled &&
-              field('status').textContent.includes('Assets') && field('run-id').value === failed,
-              'plan not confirmed ' + problem);
-      }
-      frame.fetch = forward;
+    await chartCanvas(raw, '大区', '金额');
+    await saveChart();
+    const plain = await runChart();
+    check(plain.rows[0][0] === '002','raw region codes');
+    await nextChart();
+    await chartCanvas(raw, '大区','金额',{regional:true,id:'grouped_m49_csv'});
+    const revision = await saveChart(), capsule = await reviewChart();
+    cPress('confirm-submit');
+    const receipt = canvasEl('receipt');
+    await wait('missing asset receipt',()=>receipt.dataset.capsule===capsule &&
+               receipt.dataset.state==='failed' && canvasEl('rerun'));
+    const failed = receipt.dataset.run;
+    const failure = callsOf('result').find(row=>row.args.run===failed)?.result?.record;
+    check(failure?.error?.reason === 'asset_not_found','missing pinned region data');
+    async function assets() {
+      win.location.hash='#/assets';
+      await wait('asset page',()=>!q('#page-assets').hidden);
     }
-    await click('save-plan');
-    const planID = field('plan-id').textContent;
-    check(/^[a-f0-9]{64}$/.test(planID) && field('save-plan').disabled &&
-          field('plan-note').textContent.includes('administrator') && field('run-id').value === failed &&
-          field('csv').value === csv && field('result').hidden, 'saved capsule file plan only');
-    lang.value = 'zh'; lang.dispatchEvent(new Event('change', {bubbles:true}));
-    check(field('plan-note').textContent.includes('管理员') && field('plan-id').textContent === planID,
-          'localize handoff without repeating the save');
-    lang.value = 'en'; lang.dispatchEvent(new Event('change', {bubbles:true}));
-    frame.fetch = original;
-    if (!ownerScope) {
-      input('capsule', plain.capsule);
-      check(field('plan-help').hidden && !field('plan-id').textContent, 'clear plan on capsule change');
-    }
-    await logout(); await login(ownerScope ? 'Owner' : 'Curator');
-    check(field('plan-help').hidden && !field('plan-id').textContent, 'clear plan on logout');
-    check(!field('file-list').textContent && !field('query').value && !options('capsules').length, 'isolated admin');
-    if (ownerScope) {
-      input('capsule', capsule);
-      await click('capsule-files');
-      check(field('link-controls').hidden && field('file-list').hidden && field('status').textContent.includes('No such'),
-            'owner cannot inspect another account’s capsule');
-      await choose('mode','m49');
-      input('group','region'); input('value','value');
-      input('csv','region,value\n002,1\n142,4\n002,3\n');
-      await save();
-      await click('build');
-      await click('capsule-files');
-      const own = field('capsule').value;
-      check(own && own !== capsule && field('file-list').textContent.includes(own), 'owner capsule requirements');
-    } else {
-      await click('library-files');
-    }
-    check(!field('link-controls').hidden && field('link').disabled, 'administrator link action');
-    const source = field('sources').querySelector('input[placeholder="m49-regions.csv"]');
-    const runtime = field('sources').querySelector('input[placeholder^="cpython-"]');
-    check(source && runtime && !source.value && !runtime.value, 'explicit workspace paths');
-    runtime.value = '基础数据/运行时.zip';
-    runtime.dispatchEvent(new Event('input', {bubbles:true}));
-    const win = doc.defaultView, send = win.fetch;
-    for (const text of ['基础数据/错误.csv','基础数据/大区.csv']) {
-      source.value = text;
-      source.dispatchEvent(new Event('input', {bubbles:true}));
-      if (ownerScope && text.includes('大区')) {
-        win.fetch = async (url, options) => {
-          if (url === '/api/execute' && JSON.parse(options.body).command === 'analysis.assets') {
-            throw new TypeError('Lost connection during recheck');
-          }
-          return send.call(win, url, options);
-        };
-      }
-      await click('link');
-      if (text.includes('错误')) check(field('status').textContent.includes('asset_mismatch') &&
-        field('file-list').textContent.includes('asset_not_found'), 'digest mismatch');
-    }
-    if (ownerScope) {
-      win.fetch = send;
-      check(field('status').textContent.includes('Files were linked') && field('file-list').hidden &&
-        field('link-controls').hidden, 'link receipt survives verification outage');
-      await click('capsule-files');
-    }
-    check(field('file-list').textContent.includes('Verified') && options('capsules').length === Number(ownerScope) &&
-      !field('run-id').value && !options('runs').length && !field('sources').children.length, 'link and recheck without running');
-    await logout(); await login('Alice');
-    check(field('link-controls').hidden && !field('sources').children.length, 'clear admin paths');
-    const newCSV = '大区,金额\n019,15\n';
-    input('csv', newCSV); input('group','大区'); input('value','金额');
-    await click('find');
-    check(options('matches').length === 2, 'both graph types in history');
-    await choose('matches', failed);
-    check(field('matches').selectedOptions[0].text.includes('M49'), 'identify region run');
-    await click('open-match');
-    check(field('mode').value === 'm49' && field('quick').disabled && field('csv').value === newCSV &&
-          field('revision').textContent === revision && field('capsule').value === capsule &&
-          field('run-id').value === failed, 'resume M49 without replacing user data');
-    await click('capsule-files');
-    const verified = field('file-list').textContent;
-    check(verified.includes('Verified') && !verified.includes('asset_not_found'), 'now available');
-    await click('run');
-    const success = await result();
-    check(success.capsule === capsule && success.run !== failed && options('runs').length === 2, 'same plan rerun');
-    for (const kind of ['chart','report']) field('download-' + kind).click();
-    check(field('plan-help').hidden && !field('plan-id').textContent, 'clear plan when verified');
-    await observe({downloading:true, missing, verified, revision, failed, capsule, confirmed_requests:resolved, planID});
-    await choose('mode', 'standard');
-    check(!field('quick').disabled && field('csv').value === newCSV && !field('file-list').textContent, 'back to standard');
-    await choose('saved', revision); await click('open');
-    check(field('mode').value === 'm49' && field('quick').disabled && field('csv').value === newCSV, 'reopen saved M49');
-    check(!field('example') && field('csv').value === newCSV, 'no example replaces local data');
-    await observe(success);
+    await assets();
+    check(q('#asset-authoring').hidden && q('#asset-inventory').hidden, 'no plan creation for ordinary account');
+    await logout();
+    await login(ownerScope?'Owner':'Curator',true);
+    await assets();
+    const select = () => q('[data-asset-operator][value="table.m49_region"]');
+    await wait('installed operator selector',()=>select() && !select().disabled);
+    select().click();
+    q('#asset-resolve-library').click();
+    await wait('managed library plan',()=>q('[data-review-plan]'));
+    q('[data-review-plan]').click();
+    await wait('asset preview',()=>!q('#asset-plan-run').disabled);
+    const verified = q('#asset-preview-items').textContent;
+    check(q('#asset-preview-path').textContent.startsWith('@root/asset-plans/') &&
+      !q('#asset-resolve-capsule') && !q('#asset-upload-submit') && !q('#asset-plan-save'),
+      'shared managed plan only');
+    q('#asset-plan-run').click();
+    await wait('confirmed deployment',()=>q('#asset-deployment').hidden && !q('#asset-saved-refresh').disabled);
+    check(!q('#asset-status').classList.contains('error'),'asset deployment '+q('#asset-status').textContent);
+    const generated = cCalls.filter(c=>c.command==='asset.generate').map(c=>c.args);
+    const deployments = cCalls.filter(c=>c.command==='asset.deploy').map(c=>c.args);
+    const planID = deployments.at(-1).plan_id;
+    await logout();
+    await login('Alice',true);
+    const old = () => q('#canvas-job-list [data-run="'+failed+'"]');
+    await wait('return to original failed run',()=>cReady() && old());
+    old().click();
+    await wait('failure remains available',()=>receipt.dataset.run===failed && canvasEl('rerun'));
+    const result = await runChart(true);
+    check(result.capsule === capsule && result.run !== failed,'same capsule after verified deployment');
+    await downloadChart({capsule,failed,revision,verified,generated,deployments,planID});
+    await observe(result);
   }
   async function importFile() {
-    const picker = field('file'), win = doc.defaultView;
-    const csv = '\ufeff店名,销售额\r\n南店,5\r\n南店,7\r\n';
-    async function choose(data) {
-      check(!picker.matches(':disabled'), 'picker disabled');
-      const transfer = new DataTransfer();
-      transfer.items.add(new File([data], '门店 12月.csv', {type:'text/csv'}));
-      picker.files = transfer.files;
-      picker.dispatchEvent(new Event('change', {bubbles:true}));
-      await wait('reading file', () => true);
-    }
-    const fetch = win.fetch;
-    let requests = 0;
-    win.fetch = (...args) => { requests++; return fetch.apply(win, args); };
-    for (const data of ['', new Uint8Array([255]), 'a\0b', 'a'.repeat(1048577), '"'.repeat(530000)]) {
-      input('csv','group,value\nA,4\n');
-      await choose(data);
-      check(!picker.value && !field('csv').value && field('quick').disabled && field('build').disabled &&
-        field('status').textContent, 'rejected file clears sample');
-    }
-    await choose(csv);
-    check(!requests && picker.files.length && field('csv').value === csv.replaceAll('\r\n','\n'), 'local preview');
-    win.fetch = fetch;
-    input('group','店名'); input('value','销售额');
-    await save(); await click('build');
-    const capsule = field('capsule').value;
-    await click('quick');
-    const original = await result();
-    check(capsule && original.capsule === capsule, 'same raw file across both paths');
-    await choose(new Uint8Array([255]));
-    check(field('quick').disabled && field('build').disabled && field('run').disabled &&
-      !field('run-id').value && field('result').hidden, 'invalid replacement clears result');
-    await choose(csv); input('csv', '店名,销售额\n北店,99\n');
-    check(!picker.value, 'editing clears file');
-    await click('build');
-    original.edited = field('capsule').value;
-    check(original.edited && original.edited !== capsule, 'edited text wins');
-    await choose(csv); await logout();
-    check(!picker.value, 'file cleared at logout');
-    await observe(original);
+    const originalPath = await chartCanvas('\ufeff店名,销售额\r\n南店,5\r\n南店,7\r\n','店名','销售额');
+    const revision = await saveChart();
+    const record = await runChart();
+    cNode();
+    const editedPath = await bindPath(await exchangeFixture('店名,销售额\n北店,99\n','.csv'), 'csv');
+    check((await saveChart()) === revision,'binding changes leave graph identity unchanged');
+    const edited = await reviewChart();
+    check(edited !== record.capsule && callsOf('submit').length === 1, 'new frozen source, no implicit run');
+    await observe({...record,originalPath,editedPath,edited});
   }
   async function dropFile() {
-    const zone = field('drop'), picker = field('file'), win = doc.defaultView;
-    check(zone && zone.contains(picker) && zone.innerText.includes('拖'), 'CSV drop area');
-    const csv = '店名,销售额\r\n旧店,9\r\n';
-    function file(text, name='季度报表 1.CSV') {
-      return new win.File([text], name, {type:'application/vnd.ms-excel'});
+    const win = doc.defaultView, page = doc.querySelector('#page-workspace');
+    async function drop(name, text) {
+      const dataTransfer = new win.DataTransfer();
+      dataTransfer.items.add(new win.File([text], name, {type:'text/csv'}));
+      await wait('workspace ready', () => work('[data-cwd]')?.textContent==='~/' && !page.hasAttribute('aria-busy'));
+      page.dispatchEvent(new win.DragEvent('drop', {bubbles:true,cancelable:true,dataTransfer}));
+      await wait('transfer completed',()=>!page.hasAttribute('aria-busy'));
     }
-    function drop(...items) {
-      const transfer = new win.DataTransfer();
-      for (const item of items) {
-        if (typeof item === 'string') transfer.setData('text/uri-list', item);
-        else transfer.items.add(item);
-      }
-      for (const type of ['dragover','drop']) {
-        const event = new win.DragEvent(type, {dataTransfer:transfer, bubbles:true, cancelable:true});
-        check(!zone.dispatchEvent(event), type + ' prevented');
-      }
-    }
-    function empty() {
-      check(!picker.value && !field('csv').value && field('quick').disabled && field('build').disabled &&
-        !field('capsule').value && !field('run-id').value && field('result').hidden && field('scope').hidden &&
-        !field('download-chart').hasAttribute('href') && field('status').textContent, 'clear invalid replacement');
-    }
-    input('csv',csv); input('group','店名'); input('value','销售额');
-    await click('quick'); await click('preview');
-    check(!field('scope').hidden && !field('result').hidden, 'initial result');
-    const originalFetch = win.fetch;
-    let requests = 0;
-    win.fetch = (...args) => { requests++; return originalFetch.apply(win, args); };
-    drop(file(csv), file(csv));
-    await wait('reject multiple', () => true);
-    empty();
-    drop(file(csv));
-    await wait('recover from multiple', () => true);
-    check(picker.files.length === 1 && field('csv').value.includes('旧店'), 'loaded before URL drop');
-    drop('file:///C:/private/table.csv');
-    await wait('reject URL', () => true);
-    empty();
-    check(field('status').textContent.includes('链接'), 'link feedback');
-    const encoder = new TextEncoder();
-    const prefix = '\ufeff店名,销售额,备注\r\n' + ('南店,9,' + 'x'.repeat(1000) + '\r\n').repeat(1000) + '南店,9,';
-    const boundary = prefix + 'x'.repeat(1048576 - encoder.encode(JSON.stringify({csv:prefix})).length);
-    drop(file(boundary));
-    await wait('exact JSON limit', () => true);
-    check(!requests && field('csv').value === boundary.replaceAll('\r\n','\n'), 'exact limit');
-    input('group','店名'); input('value','销售额');
-    await click('quick');
-    check((await result()).rows[0].join() === '南店,1001,9009,9', 'run at exact JSON limit');
-    requests = 0;
-    drop(file(boundary + ' '));
-    await wait('JSON over limit', () => true);
-    empty();
-    check(field('status').textContent.includes('1 MiB'), 'limit feedback');
-    const unreadable = file(csv);
-    unreadable.arrayBuffer = async () => { throw Error('file removed'); };
-    drop(unreadable);
-    await wait('read error', () => true);
-    empty();
-    check(field('status').textContent.includes('UTF-8') && !field('status').textContent.includes('file removed'),
-      'local error details');
-    function pendingDrop() {
-      const slow = file(csv);
-      let resolve;
-      slow.arrayBuffer = () => new Promise(done => { resolve = done; });
-      drop(slow);
-      check(resolve && field('controls').disabled, 'slow read started');
-      return async () => {
-        resolve(encoder.encode(csv).buffer);
-        await new Promise(done => setTimeout(done, 0));
-      };
-    }
-    const releaseFirst = pendingDrop();
-    const next = '店名,销售额\n新店,42\n';
-    drop(file(next));
-    await wait('newer drop', () => true);
-    await releaseFirst();
-    check(field('csv').value === next && !requests, 'last local file wins');
-    win.fetch = originalFetch;
-    const releaseSecond = pendingDrop();
+    const name = '门店.csv';
+    await workspacePage('workspace');
+    await drop(name,'店名,销售额\n私有店,10\n');
+    check(work('input[data-select-path="~/门店.csv"]'), 'private file uploaded');
+    await drop(name,'店名,销售额\n别的,17\n');
+    check(work('[data-note]').classList.contains('error'), 'upload refuses existing name');
+    await drop('notes.txt','text');
     await logout();
-    await login('Bob');
-    const sample = field('csv').value;
-    await releaseSecond();
-    check(!picker.value && !sample && !field('csv').value && !options('saved').length, 'discard previous session read');
-    drop(file(next));
-    await wait('read after login', () => true);
-    input('group','店名'); input('value','销售额');
-    await click('quick');
-    await observe({account:doc.querySelector('#whoami').textContent, rows:(await result()).rows});
+    await login('Bob',true);
+    await workspacePage('workspace');
+    await wait('second account',()=>work('[data-cwd]')?.textContent==='~/');
+    check(!work('input[data-select-path="~/门店.csv"]') && !work('input[data-select-path="~/notes.txt"]'),
+          'private workspace isolation');
+    await drop(name,'店名,销售额\n新店,42\n');
+    await workspacePage('canvas');
+    await wait('ready canvas', cReady);
+    const tab = cReady().dataset.canvasId;
+    cPress('tab-new');
+    await wait('fresh canvas', () => cReady() && cReady().dataset.canvasId!==tab);
+    await chartCanvas('','店名','销售额',{path:'~/门店.csv'});
+    await saveChart();
+    const {rows} = await runChart();
+    await observe({account:doc.querySelector('#whoami').textContent, rows});
   }
   async function unavailableReply() {
-    input('group','group'); input('value','value');
+    await chartCanvas('group,value\nmy-data,12\n','group','value');
+    await saveChart();
+    await reviewChart();
     const win = doc.defaultView, send = win.fetch;
-    const lang = doc.getElementById('lang');
-    lang.value = 'en'; lang.dispatchEvent(new Event('change', {bubbles:true}));
-    input('csv', 'group,value\nmy-data,12\n');
-    for (const lease of ['conflict','revoked']) {
-      let id;
-      win.fetch = async (url, options) => {
-        const body = JSON.parse(options?.body || '{}');
-        if (body.command === 'analysis.group' && !id) {
-          id = body.args.request_id;
-          await observe({lease, id});
+    let id;
+    win.fetch = async (url, init) => {
+      if (url === '/api/execute') {
+        const {command,args} = JSON.parse(init.body);
+        if (command === 'analysis.submit' && !id) {
+          id = args.request_id;
+          await observe({lease:'active',id});
         }
-        return send.call(win, url, options);
-      };
-      await click('quick');
-      check(field('pending').textContent.includes('still processing') && !field('retry').disabled &&
-        field('request-id').textContent === id, 'active request');
-      await observe({lease:'active', id});
-      await click('retry');
-      check(field('recovery').hidden && !field('request-id').textContent && !field('run-id').value, lease);
-      if (lease === 'conflict') check(field('status').textContent.includes('different inputs'), 'conflict advice');
-    }
+      }
+      return send.call(win,url,init);
+    };
+    cPress('confirm-submit');
+    await wait('request blocked',()=>id && canvasEl('refresh') && !canvasEl('refresh').disabled);
+    check(canvasEl('receipt').textContent.includes(id) && !canvasEl('receipt').dataset.run, 'retry original submission');
+    const refresh = canvasEl('refresh');
+    await observe({lease:'blocked',id});
+    // A concurrent canvas or receipt poll can observe the revocation first.
+    if (refresh.isConnected && !refresh.disabled && doc.getElementById('login-view').hidden) refresh.click();
     await wait('revoked session', () => !doc.getElementById('login-view').hidden);
-    check(!field('csv').value && field('retry').disabled && !win.sessionStorage.getItem('operon.token'), 'cleared');
+    check(!canvasEl('receipt').textContent && !canvasEl('job-list').textContent &&
+          !fileField('csv') && !win.sessionStorage.getItem('operonsi.token'),'private data cleared');
     await observe({revoked:true});
   }
-  async function recoverReply(button) {
-    input('group','group'); input('value','value');
-    const win = doc.defaultView;
-    const csv = '\ufeffgroup,value\r\nEast-only,7\r\n';
-    const transfer = new win.DataTransfer();
-    transfer.items.add(new win.File([csv], 'store.csv', {type:'text/csv'}));
-    field('file').files = transfer.files;
-    field('file').dispatchEvent(new Event('change', {bubbles:true}));
-    await wait('local file', () => field('csv').value.includes('East-only'));
-    if (button === 'run') { await save(); await click('build'); }
-    const lang = locale => {
-      doc.getElementById('lang').value = locale;
-      doc.getElementById('lang').dispatchEvent(new Event('change', {bubbles:true}));
-    };
-    const requestId = () => field('request-id').textContent;
-    const uncertain = () => {
-      check(!field('recovery').hidden && !field('retry').disabled &&
-        field('quick').disabled && field('run').disabled && field('result').hidden &&
-        !field('run-id').value && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(requestId()), 'unconfirmed');
-      for (const store of [win.sessionStorage, win.localStorage]) {
-        check(!JSON.stringify(store).includes('East-only') && !JSON.stringify(store).includes(requestId()), 'memory only');
-      }
-      return requestId();
-    };
-    await click(button);
-    const id = uncertain();
-    lang('en');
-    check(field('pending').textContent.includes('unconfirmed') &&
-      field('retry').textContent === 'Retry with the same ID', 'English retry');
-    lang('zh');
-    check(field('pending').textContent.includes('尚未确认') && field('retry').textContent.includes('原请求号'),
-      'Chinese retry');
-    await click('refresh');
-    check(uncertain() === id && options('capsules').length === 1, 'history without replay');
-    const key = button === 'run' ? 'capsule' : 'value', original = field(key).value;
-    input(key, original + '2');
-    check(field('retry').disabled && !field('changed').hidden && field('quick').disabled &&
-      field('run').disabled, 'changed parameters');
-    field('retry').click();
-    input(key, original);
-    check(uncertain() === id && field('changed').hidden, 'restored parameters');
-    await click('retry');
-    check(uncertain() === id, 'truncated retry');
-    lang('en');
-    await click('retry');
-    const first = field('run-id').value, capsule = field('capsule').value;
-    check(first && capsule && field('recovery').hidden && !requestId() && !field('lookup').disabled &&
-      field('result').hidden && field('status').textContent.includes('Look up result'), 'recover failed export');
-    lang('zh');
-    check(field('status').textContent.includes('查询结果'), 'localized lookup advice');
-    await click('lookup');
-    check((await result()).rows[0].join() === 'East-only,1,7,7' && field('run-id').value === first, 'lookup');
-    await click(button);
-    const next = (await result()).run;
-    check(next !== first && options('runs').length === 2, 'intentional new run');
-    await click(button);
-    const abandoned = uncertain();
-    await click('dismiss');
-    check(field('recovery').hidden && !requestId() && !field(button).disabled, 'dismiss without resubmitting');
-    await click(button);
-    const finalId = uncertain();
-    await logout();
-    check(field('recovery').hidden && !requestId() && !field('pending').textContent, 'logout clears retry');
-    await login('Bob');
-    check(field('recovery').hidden && !requestId() && field('retry').disabled &&
-      !field('csv').value.includes('East-only') && !options('capsules').length, 'account isolation');
-    await logout();
-    await login('Alice');
-    check(field('recovery').hidden && !requestId() && field('retry').disabled, 'no retry after login');
-    input('capsule', capsule);
-    await observe({first, next, capsule, ids:[id, abandoned, finalId], runs:options('runs')});
+  async function recoverReply(reload) {
+    await chartCanvas('\ufeffgroup,value\r\nEast-only,7\r\n','group','value');
+    await saveChart();
+    const capsule = await reviewChart();
+    cPress('confirm-submit');
+    let original;
+    for (const count of [1,2]) {
+      await wait('response interrupted',()=>callsOf('submit').length===count &&
+                 canvasEl('refresh') && !canvasEl('refresh').disabled);
+      const id = callsOf('submit').at(-1).args.request_id;
+      if (!original) original = id;
+      check(id===original && canvasEl('receipt').textContent.includes(id) && !canvasEl('receipt').dataset.run,
+            'lost reply retains a retryable request ID');
+      if (count===1 || !reload) cPress('refresh');
+    }
+    let first;
+    if (reload) {
+      await logout();
+      await login('Alice',true);
+      first = await restoreChart();
+    } else first = await readChart();
+    check(first.capsule===capsule,'same committed job');
+    const runs = [first.run];
+    if (!reload) runs.push((await runChart(true)).run);
+    await observe({capsule,runs,reload});
   }
-  async function quick() {
-    input('group', '店名'); input('value', '金额'); input('csv', '');
-    check(field('quick').disabled, 'empty CSV');
-    input('csv', '店名,金额\n甲,错\n');
-    await click('quick');
-    const failed = field('run-id').value, revision = field('revision').textContent;
-    check(failed && field('capsule').value && field('result').hidden &&
-          field('status').textContent.includes('CSV line 2'), 'failure');
-    await click('lookup');
-    check(field('result').hidden && field('status').textContent.includes('CSV line 2'), 'failure lookup');
-    input('csv', '店名,金额\n甲,2\n乙,\n甲,6\n');
-    await click('quick');
-    const original = await result();
-    check(original.run !== failed && field('saved').value === revision && options('capsules').length === 2 &&
-          options('runs').length === 1 && options('runs')[0] === original.run, 'quick history');
-    await click('lookup');
-    check(JSON.stringify(await result()) === JSON.stringify(original), 'quick lookup');
-    await click('find');
-    const matches = field('matches');
-    check(!field('history').hidden && !matches.value && options('matches').length === 2 &&
-          !field('capsule').value && field('result').hidden, 'choose between runs');
-    for (const [run, status] of [[failed, 'failed'], [original.run, 'succeeded']]) {
-      matches.value = run; matches.dispatchEvent(new Event('change', {bubbles:true}));
-      check(matches.selectedOptions[0].dataset.status === status && field('run-id').value === run &&
-            !field('lookup').disabled && field('result').hidden, 'select ' + status);
+  async function retiredShortcut() {
+    for (const lang of ['zh', 'en']) {
+      await workspacePage('profile');
+      const picker = doc.querySelector('#lang');
+      picker.value = lang;
+      picker.dispatchEvent(new Event('change', {bubbles:true}));
+      doc.defaultView.location.hash = '#/analysis';
+      await wait('old bookmark', () => doc.defaultView.location.hash === '#/canvas' && !doc.querySelector('#page-canvas').hidden);
+      check(!doc.querySelector('#page-analysis, #analysis-quick, a[href="#/analysis"]'), 'retired CSV route and controls');
     }
-    const lang = doc.querySelector('#lang');
-    for (const [locale, text] of [['en', 'Succeeded'], ['zh', '成功']]) {
-      lang.value = locale; lang.dispatchEvent(new Event('change', {bubbles:true}));
-      check(matches.value === original.run && matches.selectedOptions[0].text.startsWith(text), 'translated selection');
-    }
-    await click('lookup');
-    check(JSON.stringify(await result()) === JSON.stringify(original), 'filtered lookup');
-    input('value', '不存在');
-    check(field('history').hidden && !matches.options.length && !field('run-id').value, 'clear matches');
-    await click('find');
-    check(field('history').hidden && !field('capsule').value, 'no match');
-    await click('quick');
-    check(!field('capsule').value && !field('run-id').value && field('result').hidden &&
-          !field('download-chart').hasAttribute('href'), 'invalid header clears output');
-    await observe(original);
+    await observe({retired:true});
   }
   async function concurrentEditor() {
-    const csv = '店名,预算,应收,含税,实收\n华东,12,10,11,9\n';
-    input('csv', csv); input('group', '店名'); input('value', '预算');
-    const first = await save();
-    input('value', '实收');
+    const path = await chartCanvas('部门,预算,应收,含税,实收\n甲,9,8,7,6\n','部门','预算');
+    const first = await saveChart();
+    cNode();
+    cEdit(cParam('value'),'实收');
     await observe({revision:first});
-    for (const column of ['应收','含税']) {
-      await click(column === '应收' ? 'save' : 'keep');
-      check(!field('conflict').hidden && field('comparison').hidden && field('keep').disabled &&
-        field('save').disabled && field('build').disabled && field('quick').disabled, 'review before retry');
-      check(field('value').value === '实收' && field('csv').value === csv, 'draft retained');
-      await click('compare');
-      const other = JSON.parse(field('comparison').textContent);
-      check(other.nodes.find(n => n.id === 'grouped').params.value === column, 'review current graph');
-      check(field('value').value === '实收' && field('csv').value === csv, 'compare leaves draft intact');
-      await observe({revision:field('newer').textContent});
+    for (const action of ['save','keep']) {
+      cPress(action);
+      await wait('newer revision',()=>cReady() && !canvasEl('compare').hidden);
+      check(canvasEl('keep').hidden, 'new conflict must be reviewed again');
+      cPress('compare');
+      await wait('compare saved and local bindings',()=>cReady() && !canvasEl('keep').hidden);
+      const {revision,graph} = callsOf('show').at(-1).result;
+      const review = JSON.parse(canvasEl('result').textContent);
+      check(review.current_bindings.source1.path===path && review.pending_bindings.source1.path===path &&
+        cParams().value==='实收', 'keep draft and binding through conflicts');
+      await observe({revision,value:graph.nodes.find(n=>n.id==='n1').params.value});
     }
-    await click('keep');
-    const kept = field('revision').textContent;
-    check(field('conflict').hidden && !field('comparison').textContent && !field('build').disabled &&
-      options('saved').length === 4 && kept !== first && field('csv').value === csv, 'save draft');
-    check(field('saved').querySelectorAll('[data-current]').length === 1 &&
-      field('saved').selectedOptions[0].text.includes('最新保存'), 'identify latest save');
-    field('saved').value = first;
-    field('saved').dispatchEvent(new Event('change', {bubbles:true}));
-    await click('open'); input('value', '另一个口径'); await click('save');
-    await click('compare'); await click('adopt');
-    check(field('conflict').hidden && field('revision').textContent === kept && field('csv').value === csv &&
-      field('value').value === '实收' && field('saved').value === kept, 'adopt saved graph');
-    await logout();
-    check(field('conflict').hidden && !field('comparison').textContent && !field('newer').textContent, 'clear on logout');
-    await observe({kept});
+    cPress('keep');
+    await wait('apply reviewed edit',()=>cReady() && cRevision() && cRevision()!==first);
+    check(fileField('csv').value === path, 'same workspace file after review');
+    await observe({kept:cRevision()});
   }
   async function loginLayout(page, width, height) {
     const win = doc.defaultView, frame = win.frameElement, q = sel => doc.querySelector(sel);
@@ -1799,6 +1537,7 @@ async function exercise() {
     const canvas = () => doc.body.classList.contains('canvas-mode');
     const ready = () => !q('#app-view').hidden && !q('#page-canvas').hidden && canvas() &&
       q('#canvas-palette [data-operator="table.group"]');
+    await workspacePage('profile');
     if (page === 'canvas') {
       await workspacePage('canvas');
       await wait('open canvas', ready);
@@ -1829,7 +1568,7 @@ async function exercise() {
         row.status = response.status;
         return response;
       };
-      for (const [action, target] of [['back', '#/analysis'], ['forward', '#/canvas']]) {
+      for (const [action, target] of [['back', '#/profile'], ['forward', '']]) {
         const start = requests.length;
         win.history[action]();
         await wait('signed-out ' + action, () => win.location.hash === target);
@@ -1838,126 +1577,53 @@ async function exercise() {
         navigation.push({action, hash:win.location.hash, title:doc.title,
           cleared:!q('#login-view').hidden && q('#app-view').hidden && !canvas() &&
             !q('#whoami').textContent && !q('#menu-identity').textContent && !q('#login-password').value &&
-            !win.sessionStorage.getItem('operon.token') && !field('download-chart').hasAttribute('href'),
+            !win.sessionStorage.getItem('operonsi.token') && !q('#canvas-downloads a[download]'),
           requests:requests.slice(start)});
       }
       win.fetch = send;
       q('#login-account').value = 'bob';
       q('#login-password').value = 'Bob-Test-12345';
       q('#login-form').requestSubmit();
-      await wait('reopen canvas', () => ready() && doc.title === 'Canvas · Operon 1.0.2');
+      await wait('reopen canvas', () => ready() && doc.title === 'bob · 画布 · OperonSI 1.1.1');
       const restricted = ['root-audit-panel','library-installer','library-actions','topbar-accounts','menu-accounts'];
       reopened = {account:q('#whoami').textContent, page:win.location.hash, title:doc.title,
-        administrator:restricted.some(id => q('#' + id)?.hidden !== true)};
+        administrator:restricted.some(id => !!q('#' + id) && !q('#' + id).hidden)};
     }
     await observe({page, width:win.innerWidth, height:win.innerHeight, maxScroll, before, screens, navigation, reopened});
   }
   async function handoff() {
-    input('group', 'team'); input('value', 'cost');
-    await observe({revision:await save()});
-    await click('refresh');
-    check(options('capsules').length === 1, 'history');
-    input('capsule', options('capsules')[0]);
-    input('run-id', options('runs')[0]);
-    const win = doc.defaultView, send = win.fetch, calls = [];
-    win.fetch = (url, init) => {
-      const body = JSON.parse(init?.body || '{}');
-      if (body.command?.startsWith('analysis.')) calls.push(body.command);
-      return send.call(win, url, init);
-    };
-    await click('lookup');
-    const view = await result();
-    check(!field('steps').hidden && field('step-detail').hidden && calls.join() === 'analysis.export,analysis.result',
-      'load the verified log with grouped results and defer rendering details');
-    field('load-steps').click();
-    await wait('grouped steps', () => !field('load-steps').disabled);
-    check(!field('step-detail').hidden && field('step-operator').textContent === 'table.group', 'group step');
-    const first = JSON.parse(field('step-value').textContent), nodes = options('step');
-    const final = field('download-chart').href;
-    field('step').value = 'chart';
-    field('step').dispatchEvent(new Event('change', {bubbles:true}));
-    const preview = field('step-chart'), source = field('step-source'), raw = field('step-value');
-    check(preview && source && !source.open && source.contains(raw), 'chart with collapsed source');
-    await preview.decode();
-    const url = preview.src;
-    check(field('step-labels').textContent === 'A&B: 5 · East: -4', 'readable labels from recorded chart');
-    check(url.startsWith('blob:') && url !== final && preview.naturalWidth > 0 && preview.getClientRects().length &&
-          raw.textContent === view.chart && !raw.childElementCount && (await (await fetch(url)).text()) === view.chart,
-          'static chart matches export');
-    source.querySelector('summary').click();
-    check(source.open && raw.getClientRects().length, 'show original SVG');
-    field('load-steps').click();
-    check(!source.open && source.hidden && !preview.hasAttribute('src') && !raw.textContent &&
-          !field('step-labels').textContent &&
-          await fetch(url).then(() => false, () => true) && field('download-chart').href === final &&
-          (await (await fetch(final)).text()) === view.chart, 'revoke only the step preview');
-    await observe({...view, nodes, first, calls});
+    const path = await chartCanvas('team,cost\nA&B,2\nA&B,8\nEast,-4\n','team','cost');
+    await observe({revision:await saveChart(),path});
+    const record = await restoreChart();
+    check(!callsOf('submit').length && callsOf('result').some(c => c.args.run === record.run),
+      'Studio loaded the CLI receipt without submitting again');
+    await observe(record);
   }
   async function roundTrip() {
-    const csv = '地区,预算,实收\n华东,100,4\n华西,50,-3\n华东,200,错误\n华西,50,\n';
-    input('csv', csv); input('group','地区'); input('value','预算');
-    const first = await save();
-    input('value','实收');
-    check(field('build').disabled, 'unsaved edits');
-    const edited = await save();
-    check(first !== edited && options('saved').length === 2, 'two revisions');
-    for (const [rev, column] of [[first, '预算'], [edited, '实收']]) {
-      field('saved').value = rev;
-      field('saved').dispatchEvent(new Event('change', {bubbles:true}));
-      await click('open');
-      check(field('value').value === column && field('csv').value === csv, 'reopen ' + column);
-    }
-    await click('build');
-    const bad = field('capsule').value;
-    check(!field('transfer').open, 'remote checks start collapsed');
-    await click('preview');
-    const scope = field('scope').textContent;
-    check(!field('scope').hidden && scope.includes(edited) && scope.includes('table.group') &&
-          scope.includes('csv: ' + new TextEncoder().encode(csv).length + ' B') &&
-          !scope.includes('华东') && !field('run-id').value && !options('runs').length, 'local preview');
-    await click('run');
-    const failed = field('run-id').value;
-    const invalidNumber = () => /CSV line 4: expected a number.*实收/.test(field('status').textContent);
-    check(bad && failed && field('result').hidden && invalidNumber() &&
-          !field('download-groups').hasAttribute('href'), 'failed run');
-    input('csv', csv.replace('错误','8'));
-    check(field('run').disabled && !field('run-id').value, 'corrected input');
-    check(field('preview').disabled && field('scope').hidden && !field('scope').textContent, 'invalidate preview');
-    await click('build');
-    const capsule = field('capsule').value;
-    check(capsule && capsule !== bad && field('revision').textContent === edited, 'rebuilt capsule');
-    await click('run');
-    const original = await result();
-    check(original.run && original.run !== failed, 'new success');
-    for (const kind of ['chart','report']) field('download-' + kind).click();
-    await click('preview');
-    check(!field('scope').hidden && !field('result').hidden && field('run-id').value === original.run, 'preview after run');
-    await observe({downloading:true});
+    await chartCanvas('地区,预算,金额\n华东,50,5\n华东,70,7\n华西,100,-3\n','地区','预算');
+    const first = await saveChart();
+    cNode();
+    cEdit(cParam('value'),'金额');
+    const second = await saveChart();
+    check(first !== second, 'changed graph creates a revision');
+    await openChart(first);
+    check(cParams().value === '预算', 'old revision readable');
+    await openChart(second);
+    check(cParams().value === '金额', 'current revision readable');
+    const original = await runChart();
+    await downloadChart();
     await logout();
-    await login('Bob');
-    check(!options('saved').length && !options('capsules').length && !field('csv').value.includes('华东'), 'Bob history');
-    input('capsule', capsule); input('run-id', original.run);
-    await click('preview');
-    check(field('scope').hidden && /No such analysis record/.test(field('status').textContent), 'Bob preview');
-    await click('lookup');
-    check(field('result').hidden && !field('report').textContent &&
-          field('status').textContent.includes('当前账户找不到这条记录'), 'Bob lookup');
+    await login('Bob',true);
+    await wait('private queue loaded', () => cReady() && !canvasEl('reload-jobs').disabled);
+    check(!canvasEl('job-list').querySelector('[data-run]') && !doc.body.innerText.includes(original.run),
+          'other account cannot see receipt');
     await logout();
-    await login('Alice');
-    check(options('saved').includes(edited) && options('capsules').includes(capsule), 'restored history');
-    input('capsule', bad);
-    check(options('runs').includes(failed), 'failed record retained');
-    input('run-id', failed); await click('lookup');
-    check(field('result').hidden && invalidNumber(), 'failed record lookup');
-    input('capsule', capsule);
-    check(options('runs').includes(original.run), 'success retained');
-    input('run-id', original.run); await click('lookup');
-    check(JSON.stringify(await result()) === JSON.stringify(original), 'restored output');
-    await click('run');
-    const again = await result();
-    check(again.run && again.run !== original.run && options('runs').length === 2 &&
-          options('runs').includes(original.run) && options('runs').includes(again.run), 'rerun appended');
-    check(JSON.stringify({...again,run:original.run}) === JSON.stringify(original), 'repeatability');
+    await login('Alice',true);
+    const restored = await restoreChart(original.run);
+    check(JSON.stringify(restored)===JSON.stringify(original), 'persisted output');
+    const again = await runChart(true);
+    check(again.run!==original.run && JSON.stringify({...again,run:original.run})===JSON.stringify(original),
+          'same frozen result, distinct run');
     await observe(original);
   }
   /* scenario */
@@ -1967,74 +1633,46 @@ window.onload = () => exercise().catch(error => observe({error:String(error), st
 
 
 @pytest.mark.parametrize('live_studio', [r"""
-  const win = doc.defaultView, q = s => doc.querySelector(s), send = win.fetch, writes = [];
   const csv = '\ufeff部门,团队,"实\r\n收","实\n收","实\r收",实收,实\\n收\r\nA,B,8,6,9,4,2\r\n';
-  win.fetch = (url, init) => {
-    if (url === '/api/execute') {
-      const {command} = JSON.parse(init.body);
-      if (/^analysis\.(save|build|submit|run|group|delegate)$/.test(command)) writes.push(command.slice(9));
-    }
-    return send.call(win, url, init);
-  };
-  input('group','group'); input('value','value');
-  const seed = await save(), current = () => q('#canvas-revision').textContent;
-  q('#nav a[href="#/canvas"]').click();
-  const load = () => q('[data-canvas-graph-load="' + seed + '"]');
-  await wait('canvas', () => load() && q('#canvas-palette [data-operator="table.group"]'));
-  load().click();
-  await wait('load seed', () => current() === seed && !q('#page-canvas').inert);
-  q('.workflow-node[data-node="grouped"]').click();
-  q('.canvas-advanced summary').click();
-  const editor = q('[data-params-json]');
-  editor.value = JSON.stringify({group:'部门', value:'实\r\n收'});
-  for (const type of ['input','change']) editor.dispatchEvent(new win.Event(type, {bubbles:true}));
-  const inspector = q('#canvas-inspector [data-param="value"]').value;
-  q('#canvas-save').click();
-  await wait('save header', () => current() && current() !== seed && !q('#page-canvas').inert);
-  const first = current();
-  q('#nav a[href="#/analysis"]').click();
-  await wait('revision list', () => options('saved').includes(first));
-  const params = () => JSON.parse(field('graph').textContent).nodes.find(n => n.id === 'grouped').params;
-  async function reopen(id) {
-    field('saved').value = id;
-    field('saved').dispatchEvent(new win.Event('change', {bubbles:true}));
-    await click('open');
-    return {id:field('revision').textContent, params:params()};
+  await chartCanvas(csv,'部门','实\r\n收');
+  const inspector = cHint('value')[2];
+  async function read(rerun=false) {
+    cNode();
+    const id = cRevision(), params = cParams(), shown = cHint('value')[2];
+    const {capsule,run,rows,groups} = await runChart(rerun);
+    return {id,params,shown,capsule,run,rows,groups};
   }
-  await reopen(first);
-  const transfer = new win.DataTransfer();
-  transfer.items.add(new win.File([csv], '部门.csv', {type:'text/csv'}));
-  field('file').files = transfer.files;
-  field('file').dispatchEvent(new win.Event('change', {bubbles:true}));
-  await wait('read file', () => field('csv').value.includes('A,B,8'));
-  async function analyze(fast=false) {
-    if (fast) await click('quick');
-    else { await click('build'); await click('run'); }
-    const {capsule,run,rows} = await result();
-    const groups = await groupLog();
-    return {capsule,run,rows,groups,params:params(),id:field('revision').textContent,shown:field('value').value};
+  const first = await saveChart(), before = await read();
+  cNode();
+  cEdit(cParam('group'),'团队');
+  check(cParams().value==='实\r\n收','editing group must preserve CRLF in the other column');
+  const second = await saveChart(), after = await read(), fast = await read(true);
+  const matches = cRuns(after.capsule);
+  const reopened = [];
+  for (const id of [first,second]) {
+    await openChart(id);
+    reopened.push({id:cRevision(),params:cParams()});
   }
-  const before = await analyze();
-  input('group', '团队');
-  const second = await save(), after = await analyze(), fast = await analyze(true);
-  await click('find');
-  const matches = options('matches'), reopened = [await reopen(first), await reopen(second)];
-  await observe({csv,inspector,writes,first,second,before,after,fast,matches,reopened});
+  const writes = cCalls.filter(row=>/^analysis\.(save|build-files|build|submit|run|group)$/.test(row.command))
+                       .map(row=>row.command.slice(9));
+  await observe({csv,inspector,first,second,before,after,fast,matches,reopened,writes});
 """], indirect=True, ids=['quoted-headers'])
 def test_studio_edit_one_column_keeps_the_other_quoted_header(operator_runtime, live_studio, tmp_path, record_property):
     seen = live_studio[0].get(timeout=60)
     assert 'error' not in seen, seen
     before, after, fast = (seen[k] for k in ('before', 'after', 'fast'))
-    key = 'inputs/' + hashlib.sha256(b'csv').hexdigest() + '.txt'
+    key = 'inputs/' + hashlib.sha256(b'source1').hexdigest() + '.txt'
     frozen = {p.parent.name: hashlib.sha256(json.loads(p.read_bytes())['files'][key].encode()).hexdigest()
               for p in (tmp_path / 'data/analysis').glob('*/capsules/*/plan.json')}
     record_property('quoted_headers', json.dumps(dict(seen, frozen=frozen, synthetic=True, acceptance=False)))
-    assert seen['writes'] == ['save', 'save', 'build', 'run', 'save', 'build', 'run', 'group']
+    assert seen['writes'] == ['save', 'build-files', 'submit', 'save', 'build-files', 'submit', 'submit']
     assert [r['id'] for r in (before, after, fast)] == [seen['first'], seen['second'], seen['second']]
     assert len({r['run'] for r in (before, after, fast)}) == 3
     assert before['capsule'] != after['capsule'] == fast['capsule']
     assert frozen == dict.fromkeys([before['capsule'], after['capsule']], hashlib.sha256(seen['csv'].encode()).hexdigest())
     assert sorted(seen['matches']) == sorted([after['run'], fast['run']])
+    matches = _studio_cli(tmp_path, 'alice')('analysis', 'list', group='团队', value='实\r\n收')['matches']
+    assert sorted(item['run_id'] for item in matches) == seen['matches']
     assert seen['reopened'] == [{k: r[k] for k in ('id', 'params')} for r in (before, after)]
     for record, column, label in ((before, '部门', 'A'), (after, '团队', 'B'), (fast, '团队', 'B')):
         assert record['rows'] == [[label, '1', '8', '8']], seen
@@ -2044,77 +1682,34 @@ def test_studio_edit_one_column_keeps_the_other_quoted_header(operator_runtime, 
 
 
 @pytest.mark.parametrize('live_studio', [r"""
-  const q = s => doc.querySelector(s), win = doc.defaultView;
-  input('group','group'); input('value','value');
-  const seed = await save(), current = () => q('#canvas-revision').textContent;
-  q('#nav a[href="#/canvas"]').click();
-  const load = () => q('[data-canvas-graph-load="' + seed + '"]');
-  await wait('canvas', () => load() && q('#canvas-palette [data-operator="table.group"]'));
-  load().click();
-  await wait('load', () => current() === seed && !q('#page-canvas').inert);
-  q('.workflow-node[data-node="grouped"]').click();
-  q('.canvas-advanced summary').click();
-  const inspect = name => q('#canvas-inspector [data-param="' + name + '"]');
-  const edit = () => q('[data-params-json]');
-  const visible = el => !!el.getClientRects().length && win.getComputedStyle(el).visibility === 'visible';
-  function shown(el, raw) {
-    const hint = el.nextElementSibling, multiline = /[\r\n]/.test(raw);
-    check(visible(el) && el.value === raw.replace(/\r\n?/g,'\n'), 'field');
-    check(visible(hint) === multiline && hint.textContent === (multiline ? JSON.stringify(raw) : ''), 'exact value');
-    return hint.textContent;
-  }
+  const csv = '"团\r队","团\n队",团队,null\r\nB,C,A,8\r\n';
+  await chartCanvas(csv,'团队','null');
   const typed = [];
   for (const text of ['123','true','null','实\\n收','实\n收','实收']) {
-    const el = inspect('value');
-    el.value = text;
-    el.dispatchEvent(new win.Event('input', {bubbles:true}));
-    shown(el, text);
-    typed.push(JSON.parse(edit().value).value);
+    cEdit(cParam('value'),text);
+    typed.push(cParams().value);
   }
-  const group = '团\r队', value = '实\r\n收';
-  edit().value = JSON.stringify({group,value});
-  for (const type of ['input','change']) edit().dispatchEvent(new win.Event(type, {bubbles:true}));
-  const hints = [shown(inspect('group'),group), shown(inspect('value'),value)];
-  q('#canvas-save').click();
-  await wait('save', () => current() && current() !== seed && !q('#page-canvas').inert);
-  const saved = current();
-  q('#nav a[href="#/analysis"]').click();
-  await wait('saved graph', () => options('saved').includes(saved));
-  async function choose(name, id) {
-    field(name).value = id;
-    field(name).dispatchEvent(new win.Event('change', {bubbles:true}));
-    await wait(name, () => true);
-  }
-  await choose('saved',saved); await click('open');
-  hints.push(shown(field('group'),group), shown(field('value'),value));
-  input('value','null');
-  const views = [];
-  function capture() {
-    shown(field('group'),group); shown(field('value'),'null');
-    const nodes = JSON.parse(field('graph').textContent).nodes;
-    const params = name => nodes.find(n => n.operator.operator_id === name)?.params;
-    views.push({columns:params('table.group'), region:params('table.m49_region')});
-  }
-  capture();
-  await choose('mode','m49'); capture();
-  const regional = await save();
-  await choose('mode','standard');
-  await choose('saved',regional); await click('open'); capture();
-  await choose('mode','standard'); capture();
-  const csv = '"团\r队","团\n队",团队,null\r\nB,C,A,8\r\n';
-  const transfer = new win.DataTransfer();
-  transfer.items.add(new win.File([csv], '团队.csv', {type:'text/csv'}));
-  field('file').files = transfer.files;
-  field('file').dispatchEvent(new win.Event('change', {bubbles:true}));
-  await wait('CSV', () => field('csv').value.includes('B,C,A'));
-  await click('quick'); capture();
-  const {capsule,run,rows} = await result(), graph = JSON.parse(field('graph').textContent);
-  await logout();
-  for (const name of ['group','value']) {
-    const el = field(name);
-    check(!el.value && !el.nextElementSibling.textContent, 'cleared after logout');
-  }
-  await observe({typed,hints,views,csv,capsule,run,rows,graph,regional});
+  const group='团\r队', value='实\r\n收';
+  setParams({group,value});
+  const hints = [cHint('group')[2],cHint('value')[2]];
+  const quoted = await saveChart();
+  await openChart(quoted);
+  hints.push(cHint('group')[2],cHint('value')[2]);
+  cEdit(cParam('value'),'null');
+  const standard = await saveChart();
+  const views = [{columns:cParams()}];
+  await nextChart();
+  await chartCanvas(csv,group,'null',{id:'grouped_m49_csv',regional:true});
+  const regional = await saveChart();
+  views.push({region:cParams()});
+  await openChart(regional);
+  views.push({region:cParams()});
+  await openChart(standard);
+  views.push({columns:cParams()});
+  const {rows,capsule,run} = await runChart();
+  cNode();
+  views.push({columns:cParams()});
+  await observe({typed,hints,views,csv,capsule,run,rows,regional});
 """], indirect=True, ids=['quoted-group'])
 def test_studio_string_parameters_and_exact_group_across_templates(operator_runtime, live_studio, tmp_path, record_property):
     seen = live_studio[0].get(timeout=60)
@@ -2136,81 +1731,45 @@ def test_studio_string_parameters_and_exact_group_across_templates(operator_runt
 
 
 @pytest.mark.parametrize('live_studio', [r"""
-  const win = doc.defaultView, q = s => doc.querySelector(s);
   const csv = '\ufeff部门,\ufeff部门,\ufeff实收,实收,\\ufeff实收\r\nA,B,8,4,2\r\n';
-  const exact = '\ufeff实收', literal = '\\ufeff实收';
-  function shown(el) {
-    const hint = el.nextElementSibling;
-    const visible = e => !!e.getClientRects().length && win.getComputedStyle(e).visibility === 'visible';
-    check(visible(el), 'column field');
-    return [el.value, visible(hint), hint.textContent];
+  const exact = '\ufeff实收', literal = '\\ufeff实收', other = '\ufeff部门';
+  await chartCanvas(csv,'部门',exact);
+  const hints = [];
+  for (const value of [literal,'实收',exact]) {
+    cEdit(cParam('value'),value);
+    hints.push(cHint('value'));
   }
-  input('group','group'); input('value','value');
-  const seed = await save(), current = () => q('#canvas-revision').textContent;
-  q('#nav a[href="#/canvas"]').click();
-  const load = () => q('[data-canvas-graph-load="' + seed + '"]');
-  await wait('canvas', () => load() && q('#canvas-palette [data-operator="table.group"]'));
-  load().click();
-  await wait('load', () => current() === seed && !q('#page-canvas').inert);
-  q('.workflow-node[data-node="grouped"]').click();
-  function type(name, text) {
-    const el = q('#canvas-inspector [data-param="' + name + '"]');
-    el.value = text;
-    el.dispatchEvent(new win.Event('input', {bubbles:true}));
-    return shown(el);
+  const saved = await saveChart();
+  async function read(rerun=false) {
+    cNode();
+    const columns = [cHint('group'),cHint('value')], id = cRevision();
+    const {capsule,run,rows,groups,chart,report} = await runChart(rerun);
+    const preview = callsOf('preview').at(-1).result;
+    const job = callsOf('submit').at(-1).result;
+    const record = callsOf('result').find(row=>row.args.run===run).result;
+    const receipt = [record.revision,job.capsule_id,job.run_id];
+    return {id,capsule,run,columns,receipt,rows,groups,chart,report,graph:preview.graph};
   }
-  type('group','部门');
-  const hints = [type('value',literal), type('value','实收'), type('value',exact)];
-  q('#canvas-save').click();
-  await wait('save canvas', () => current() && current() !== seed && !q('#page-canvas').inert);
-  const saved = current();
-  q('#nav a[href="#/analysis"]').click();
-  await wait('saved graph', () => options('saved').includes(saved));
-  async function choose(name, value) {
-    field(name).value = value;
-    field(name).dispatchEvent(new win.Event('change', {bubbles:true}));
-    await wait(name, () => true);
+  const original = await read(), first = cRuns(original.capsule), fast = await read(true);
+  await downloadChart();
+  await openChart(saved);
+  const edited = await read();
+  const matches = cRuns(edited.capsule);
+  async function change(group,value) {
+    cNode();
+    setParams({group,value});
+    await saveChart();
+    return read();
   }
-  await choose('saved',saved); await click('open');
-  const transfer = new win.DataTransfer();
-  transfer.items.add(new win.File([csv], '部门.csv', {type:'text/csv'}));
-  field('file').files = transfer.files;
-  field('file').dispatchEvent(new win.Event('change', {bubbles:true}));
-  await wait('read CSV', () => field('csv').value.includes('A,B,8,4,2'));
-  const graph = () => JSON.parse(field('graph').textContent);
-  const columns = () => [shown(field('group')), shown(field('value'))];
-  async function analyze(quick) {
-    if (quick) await click('quick');
-    else { await click('build'); await click('run'); }
-    const out = await result(), id = field('revision').textContent;
-    const receipt = ['revision','capsule','run'].map(k => field('result-' + k).textContent);
-    const groups = await groupLog();
-    return {...out, groups, id, receipt, graph:graph(), columns:columns()};
-  }
-  async function find() {
-    await click('find');
-    return options('matches').sort();
-  }
-  const original = await analyze(false), first = await find(), fast = await analyze(true);
-  for (const name of ['chart','report']) field('download-' + name).click();
-  await observe({downloading:true});
-  input('value','实收');
-  const plain = await analyze(true);
-  input('value',literal);
-  const escaped = await analyze(true);
-  input('value',exact);
-  await save();
-  const edited = await analyze(false), matches = await find();
-  input('group','\ufeff部门');
-  await choose('mode','m49');
-  const regional = graph().nodes.map(n => n.params);
-  await choose('mode','standard');
-  const reverse = await analyze(true), byGroup = await find();
-  input('group','部门'); input('value','实收');
-  const byPlain = await find();
-  input('value',literal);
-  const byLiteral = await find();
-  await observe({csv,saved,hints,original,fast,plain,escaped,edited,reverse,regional,first,matches,byGroup,byPlain,byLiteral});
+  const plain = await change('部门','实收'), escaped = await change('部门',literal);
+  const reverse = await change(other,exact);
+  const byPlain = cRuns(plain.capsule), byLiteral = cRuns(escaped.capsule), byGroup = cRuns(reverse.capsule);
+  await nextChart();
+  await chartCanvas(csv,other,exact,{id:'grouped_m49_csv',regional:true});
+  const region = await saveChart();
+  await openChart(region);
+  const regional = callsOf('show').at(-1).result.graph.nodes.map(n=>n.params);
+  await observe({csv,saved,hints,original,fast,edited,plain,escaped,reverse,first,matches,byPlain,byLiteral,byGroup,regional});
 """], indirect=True, ids=['interior-feff'])
 def test_studio_exact_column_after_csv_bom(operator_runtime, live_studio, tmp_path, record_property):
     observations, resume, _, _ = live_studio
@@ -2225,7 +1784,7 @@ def test_studio_exact_column_after_csv_bom(operator_runtime, live_studio, tmp_pa
     plans = {p.parent.name: json.loads(p.read_bytes()) for p in base.glob('*/capsules/*/plan.json')}
     records = {p.stem: json.loads(p.read_bytes()) for p in base.glob('*/capsules/*/runs/*.json')}
     digests = {k: hashlib.sha256(v).hexdigest() for k, v in downloads.items()}
-    key = 'inputs/' + hashlib.sha256(b'csv').hexdigest() + '.txt'
+    key = 'inputs/' + hashlib.sha256(b'source1').hexdigest() + '.txt'
     frozen = {k: p['manifest'][key] for k, p in plans.items()}
     record_property('interior_feff', json.dumps(dict(seen, records=records, downloads=digests, frozen=frozen,
                                                        synthetic=True, acceptance=False)))
@@ -2245,6 +1804,11 @@ def test_studio_exact_column_after_csv_bom(operator_runtime, live_studio, tmp_pa
     assert seen['matches'] == sorted(seen[k]['run'] for k in ('original', 'fast', 'edited'))
     for lookup, case in (('byGroup', 'reverse'), ('byPlain', 'plain'), ('byLiteral', 'escaped')):
         assert seen[lookup] == [seen[case]['run']]
+    cli = _studio_cli(tmp_path, 'alice')
+    for lookup, g, v in [('matches', group, exact), ('byPlain', group, plain), ('byLiteral', group, literal),
+                      ('byGroup', other, exact)]:
+        matched = cli('analysis', 'list', group=g, value=v)['matches']
+        assert seen[lookup] == sorted(row['run_id'] for row in matched)
     assert len(records) == len(cases) and set(records) == {seen[k]['run'] for k, *_ in cases}
     assert len(plans) == 4 and set(plans) == {seen[k]['capsule'] for k, *_ in cases}
     assert {seen[k]['id'] for k in ('original', 'fast', 'edited')} == {seen['saved']}
@@ -2273,7 +1837,7 @@ def test_studio_exact_column_after_csv_bom(operator_runtime, live_studio, tmp_pa
             assert (step['id'], step['operator'], step['status']) == (node['id'], node['operator'], 'succeeded')
             for port, output in step['outputs'].items():
                 assert step['port_sha256'][port] == hashlib.sha256(encode(output)).hexdigest()
-            if step['id'] == 'grouped':
+            if step['id'] == 'n1':
                 assert step['port_sha256'].keys() == {'form', 'groups'} and step['outputs'].keys() == {'groups'}
             else:
                 assert step['port_sha256'].keys() == step['outputs'].keys()

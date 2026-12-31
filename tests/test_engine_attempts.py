@@ -7,7 +7,7 @@ from pathlib import Path
 import psutil
 import pytest
 
-from operon.engine.supervisor import (
+from operonsi.engine.supervisor import (
     LaunchSpec, ProcessSupervisor, SupervisorError, identity_alive,
 )
 

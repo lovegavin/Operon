@@ -9,7 +9,7 @@ from xml.etree import ElementTree
 import pytest
 
 import test_studio_analysis_live as studio
-from operon.serve import create_gateway
+from operonsi.serve import create_gateway
 from test_codex_mcp_live import _codex, _payload, native_client
 from test_studio_analysis_live import live_studio, studio_chrome, wait_for_downloads
 
@@ -38,6 +38,11 @@ DRIVER = r"""
   const inspector = selector => canvas('inspector').querySelector(selector);
   function add(name, port, source, params, outputs={}) {
     operator(name).click();
+    if (port === 'csv') {
+      inspector('[data-reader-text]').click();
+      fill(inspector('[data-input-text]'), csv);
+      q('.workflow-node[data-node="n1"]').click();
+    }
     fill(inspector('[data-connection="' + port + '"]'), source, 'change');
     for (const [key, value] of Object.entries(params))
       fill(inspector('[data-param="' + key + '"]'), value);
@@ -48,9 +53,7 @@ DRIVER = r"""
   q('#nav a[href="#/canvas"]').click();
   await wait('canvas', () => !el('page-canvas').hidden && operator('table.m49_region'));
   fill(canvas('graph-id'), 'regional_totals');
-  q('#canvas-palette [data-add-input]').click();
-  fill(inspector('[data-input-text]'), csv);
-  add('table.m49_region', 'csv', 'input.csv1', {column:'地区代码', value:'实收'});
+  add('table.m49_region', 'csv', 'input.source1', {column:'地区代码', value:'实收'});
   add('chart.bar', 'groups', 'n1.form', {}, {svg:'chart'});
   add('report.summary', 'groups', 'n1.form', {}, {report:'report'});
   canvas('save').click();
@@ -78,7 +81,7 @@ DRIVER = r"""
   const keyId = activate.dataset.keyId;
   activate.click();
   await wait('enable', () => activate.hidden && service.textContent.includes(keyId));
-  await observe({config:JSON.parse(text.textContent).mcpServers.operon});
+  await observe({config:JSON.parse(text.textContent).mcpServers.operonsi});
 
   q('#nav a[href="#/analysis"]').click();
   await wait('admin', () => !el('page-analysis').hidden);
@@ -144,7 +147,7 @@ SCENARIO = f'const scope={json.dumps(SCOPE)}, csv={json.dumps(CSV)};\n' + DRIVER
 def test_studio_canvas_codex_failure_admin_link_and_recovery(live_studio, monkeypatch, tmp_path,
                                                             tmp_path_factory, record_property):
     observations, resume, _, url = live_studio
-    monkeypatch.setenv('OPERON_MCP_URL', url + '/mcp')
+    monkeypatch.setenv('OPERONSI_MCP_URL', url + '/mcp')
     directory = tmp_path_factory.mktemp('canvas-client')
     source = tmp_path / 'data/workspaces/owner/基础数据/地区.csv'
     source.parent.mkdir(parents=True, exist_ok=True)

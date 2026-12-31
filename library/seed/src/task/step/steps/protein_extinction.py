@@ -11,7 +11,7 @@ from ._protein_qc_utils import prepare_sequences, extinction_coefficients
 
 
 class ProteinExtinctionStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'protein_extinction.ProteinExtinctionStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

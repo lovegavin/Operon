@@ -25,7 +25,7 @@ from src.task.step.steps.structure_convert_format import (
     hetero_rows,
     residue_numbers,
 )
-from operon.bytecode import io_path
+from operonsi.bytecode import io_path
 
 HELPER = r'''
 import json
@@ -88,7 +88,7 @@ print('relax_done', initial, final, platform.getName())
 
 
 class StructureRelaxOpenmmStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'structure_relax_openmm.StructureRelaxOpenmmStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

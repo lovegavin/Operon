@@ -18,7 +18,7 @@ class MafStep(Step):
         threshold : minimum allowed MAF
         output    : context key for the result
     """
-    provider = 'operon-genetics'
+    provider = 'operonsi-genetics'
     parameters_file = 'maf.parameters.json'
     definition = {
         'protocol_revision': '1.0',

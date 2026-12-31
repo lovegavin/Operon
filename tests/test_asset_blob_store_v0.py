@@ -4,8 +4,8 @@ import hashlib
 import json
 from pathlib import Path
 
-from operon import root_modules
-from operon.assets import blob_store, resolver
+from operonsi import root_modules
+from operonsi.assets import blob_store, resolver
 
 
 def _ctx(tmp_path):

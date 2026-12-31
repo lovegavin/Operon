@@ -17,7 +17,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from operon import environment_install as install  # noqa: E402
+from operonsi import environment_install as install  # noqa: E402
 
 MISS = ("ERROR: Could not find a version that satisfies the requirement torch==2.3.1 "
         "(from versions: none)")

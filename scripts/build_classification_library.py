@@ -11,11 +11,11 @@ if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
 from scripts.build_operator_runtime import runtime_declaration
-from operon.libraries.package import build_library_wheel, canonical_json_bytes
+from operonsi.libraries.package import build_library_wheel, canonical_json_bytes
 from scripts.build_official_library import inspect_wheel, stage_files, stage_operator
 
 
-LIBRARY = {"name": "operon-classification", "version": "1.0.2"}
+LIBRARY = {"name": "operonsi-classification", "version": "1.0.2"}
 SOURCES = ROOT / "library/classification"
 CURVES = {
     "roc_curve": "Receiver operating characteristic curve",

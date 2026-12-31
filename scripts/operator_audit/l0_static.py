@@ -36,7 +36,7 @@ RUNTIME_ONLY = {"code_sha", "declaration_sha", "documentation", "parameters_sche
 
 
 def load_descriptors() -> tuple[list[dict], list[str]]:
-    doc = json.loads((SEED / "operon" / "builtin_packages.json").read_text(encoding="utf-8"))
+    doc = json.loads((SEED / "operonsi" / "builtin_packages.json").read_text(encoding="utf-8"))
     out: list[dict] = []
     errors: list[str] = []
     seen: dict[str, str] = {}
@@ -83,7 +83,7 @@ def check_doc(path: Path, declared: dict, errors: list[str], warnings: list[str]
         errors.append(f"documentation file missing: {doc_path.name}")
         return
     try:
-        from operon_sdk.documentation import canonical_content, sections
+        from operonsi_sdk.documentation import canonical_content, sections
     except Exception as exc:  # noqa: BLE001
         errors.append(f"documentation helper unavailable: {exc.__class__.__name__}")
         return
@@ -151,7 +151,7 @@ def audit_one(descriptor: dict) -> dict:
     checks["definition_literal"] = True
 
     try:
-        from operon_sdk.declarations import declaration_hash
+        from operonsi_sdk.declarations import declaration_hash
         expected = declaration_hash(descriptor)
         if expected != descriptor.get("declaration_sha"):
             errors.append(f"descriptor declaration hash mismatch {expected[:12]}")

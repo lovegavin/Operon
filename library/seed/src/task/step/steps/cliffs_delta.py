@@ -6,11 +6,11 @@ import numpy as np
 from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
-from ._matrix_common import grouped
+from ._matrix_common import observed_feature, observed_groups
 
 
 class CliffsDeltaStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Per-feature Cliff's delta, positive when group0 tends larger."""
     parameters_file = 'cliffs_delta.CliffsDeltaStep.parameters.json'
     definition = {
@@ -58,7 +58,7 @@ class CliffsDeltaStep(Step):
 
     def run(self, ctx: Context, inputs) -> None:
         data, meta = inputs
-        columns, features, groups = grouped(
+        columns, features, groups = observed_groups(
             data, meta,
             ctx.step_params.get("sample_dim", "sample"),
             ctx.step_params.get("feature_dim", "feature"),
@@ -69,7 +69,7 @@ class CliffsDeltaStep(Step):
             raise StepError("cliffs_delta needs exactly two groups")
         rows = []
         for i in range(len(features)):
-            a, b = columns[0][:, i], columns[1][:, i]
+            a, b = observed_feature(columns, i)
             delta = float((np.sum(a[:, None] > b[None, :]) - np.sum(a[:, None] < b[None, :])) / (len(a) * len(b)))
             rows.append([delta])
         ctx[ctx.step_params.get("output", self.name)] = Form(

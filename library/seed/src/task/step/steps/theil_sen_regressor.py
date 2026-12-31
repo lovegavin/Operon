@@ -5,7 +5,7 @@ from ._ml_common import _RegressionBase
 
 
 class TheilSenRegressorStep(_RegressionBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'theil_sen_regressor.TheilSenRegressorStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

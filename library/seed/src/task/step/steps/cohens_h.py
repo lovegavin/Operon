@@ -11,7 +11,7 @@ from ._epi64_common import cohens_h, count_table
 
 
 class CohensHStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'cohens_h.CohensHStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

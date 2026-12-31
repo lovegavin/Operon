@@ -1,4 +1,4 @@
-"""Operon operator cdr3_properties."""
+"""OperonSI operator cdr3_properties."""
 import numpy as np
 from src.core import Form
 from src.task.step.base import Step

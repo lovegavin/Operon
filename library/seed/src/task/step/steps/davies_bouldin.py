@@ -12,7 +12,7 @@ from ._metric_common import label_series
 
 
 class DaviesBouldinStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Davies-Bouldin index for features and a label column."""
     parameters_file = 'davies_bouldin.DaviesBouldinStep.parameters.json'
     definition = {

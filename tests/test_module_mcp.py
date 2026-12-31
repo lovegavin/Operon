@@ -11,13 +11,13 @@ from pathlib import Path
 
 import pytest
 
-from operon import mcp_server, module_cli, module_mcp
-from operon.accounts import Accounts
+from operonsi import mcp_server, module_cli, module_mcp
+from operonsi.accounts import Accounts
 
 
 def test_serve_without_module_prints_usage(capsys):
     assert module_mcp.serve([]) == module_cli.EXIT_USAGE
-    assert "usage: operon module-mcp --module NAME" in capsys.readouterr().err
+    assert "usage: operonsi module-mcp --module NAME" in capsys.readouterr().err
 
 
 def test_tool_definitions_filter_by_module():

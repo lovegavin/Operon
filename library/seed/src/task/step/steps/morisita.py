@@ -39,7 +39,7 @@ def _indices(values, crit):
 
 
 class MorisitaStep(Step):
-    provider = "operon-microbiome"
+    provider = "operonsi-microbiome"
     parameters_file = "morisita.MorisitaStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

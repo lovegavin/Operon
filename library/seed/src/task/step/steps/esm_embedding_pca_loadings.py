@@ -45,7 +45,7 @@ def pca_loadings(matrix: np.ndarray, n_components: int) -> dict:
 
 
 class EsmEmbeddingPcaLoadingsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "esm_embedding_pca_loadings.EsmEmbeddingPcaLoadingsStep.parameters.json"
 
     definition = {

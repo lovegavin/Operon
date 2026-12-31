@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from operon.application import Application
-from operon.developer import scaffold, build
-from operon.pool_service import PoolService, PoolControlServer
+from operonsi.application import Application
+from operonsi.developer import scaffold, build
+from operonsi.pool_service import PoolService, PoolControlServer
 from src.web.service import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,7 +30,7 @@ def cached_package(root, name, reader=False):
 
 
 def test_installed_cache_declarations_survive_a_registry_reload(tmp_path):
-    from operon.plugins import PluginManager
+    from operonsi.plugins import PluginManager
 
     registry = tmp_path / 'workspace' / '.studio'
     for name, reader in [('cache_reader', True), ('cache_scale', False)]:
@@ -42,11 +42,11 @@ def test_installed_cache_declarations_survive_a_registry_reload(tmp_path):
 
 @pytest.mark.parametrize('mode', ['grouped', 'named', 'publish_error'])
 def test_pooled_workspace_runs_only_the_frozen_capsule(tmp_path, monkeypatch, mode):
-    from operon import analysis, analysis_queue
-    from operon.accounts import Accounts
-    from operon.analysis_queue import LocalQueue, work_once
-    from operon.capsules import interpreter
-    from operon.documents import CommandError
+    from operonsi import analysis, analysis_queue
+    from operonsi.accounts import Accounts
+    from operonsi.analysis_queue import LocalQueue, work_once
+    from operonsi.capsules import interpreter
+    from operonsi.documents import CommandError
 
     workspace = tmp_path / 'workspace'
     accounts = Accounts(workspace / 'data', workspace / 'secrets')
@@ -147,7 +147,7 @@ def test_pooled_workspace_runs_only_the_frozen_capsule(tmp_path, monkeypatch, mo
 
 
 def test_cache_declaration_is_strict_and_optional():
-    from operon_sdk.protocol import CacheContract
+    from operonsi_sdk.protocol import CacheContract
     with pytest.raises(ValueError):
         CacheContract.model_validate({**CACHE, 'deterministic': 'yes'})
     with pytest.raises(ValueError):
@@ -157,7 +157,7 @@ def test_cache_declaration_is_strict_and_optional():
 @pytest.mark.parametrize('resource', [{'external_tools': ['bwa']}, {'r': {}}, {'environment': 'other'}])
 def test_external_environments_are_not_assumed_cache_verified(resource):
     from types import SimpleNamespace
-    from operon.engine.cache_environment import fingerprint
+    from operonsi.engine.cache_environment import fingerprint
     state = {'descriptors': [{'id': 'op', 'resources': resource}]}
     service = SimpleNamespace(pool_remote=False, plugins=SimpleNamespace(snapshot=lambda graph: state))
     result = fingerprint(service, SimpleNamespace(plugin_lock={'op': {}}))
@@ -167,7 +167,7 @@ def test_external_environments_are_not_assumed_cache_verified(resource):
 def test_studio_bootstrap_uses_pool_capacity(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from src.web.api import create_app
-    monkeypatch.setenv('OPERON_ENVIRONMENT_GATE', str(tmp_path / 'gate.json'))
+    monkeypatch.setenv('OPERONSI_ENVIRONMENT_GATE', str(tmp_path / 'gate.json'))
     workspace = tmp_path / 'workspace'
     pool = PoolService(root=tmp_path / 'pool', admission_dir=tmp_path / 'admission',
                        workspaces=[{'root': workspace, 'principal': 'test'}], code_root=ROOT,
@@ -188,7 +188,7 @@ def test_studio_bootstrap_uses_pool_capacity(tmp_path, monkeypatch):
 
 
 def test_transfer_bytes_share_the_worker_pool(tmp_path):
-    from operon.engine.transport import transport_admission
+    from operonsi.engine.transport import transport_admission
     pool = PoolService(root=tmp_path / 'pool', admission_dir=tmp_path / 'admission',
                        workspaces=[{'root': tmp_path / 'workspace', 'principal': 'test'}],
                        code_root=ROOT, capacity_bytes=1024**3, cpu_threads=2)

@@ -1,7 +1,8 @@
-"""Install, upgrade, rollback and launch real Operon release archives."""
+"""Install, upgrade, rollback and launch real OperonSI release archives."""
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -23,7 +24,7 @@ def _snapshot_source(temporary) -> Path:
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
     for name in ("LICENSE", "NOTICE"):
         shutil.copyfile(package_release.repo_root() / name, source / name)
-    for name in ("operon", "operon_sdk", "src", "THIRD_PARTY_NOTICES"):
+    for name in ("operonsi", "operonsi_sdk", "src", "THIRD_PARTY_NOTICES"):
         shutil.copytree(package_release.repo_root() / name, source / name, ignore=ignore)
     scripts = source / "scripts"
     scripts.mkdir(parents=True, exist_ok=True)
@@ -46,7 +47,7 @@ def _json(path: Path) -> dict:
 
 
 def _check_shims(root, *, windows):
-    for name in ("operon", "operon-host", "tables"):
+    for name in ("operonsi", "operonsi-host", "tables"):
         cmd = root / "bin" / (name + ".cmd")
         shell = root / "bin" / name
         if windows:
@@ -73,13 +74,17 @@ def _check_shims(root, *, windows):
             assert uninstall.stat().st_mode & 0o111 == 0o111
 
 
-def _run_launcher(root, name, *args):
+def _run_launcher(root, name, *args, expected_error=None):
     launcher = root / "bin" / (name + ".cmd" if os.name == "nt" else name)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERON_", "PYTHONPATH"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERONSI_", "PYTHONPATH"))}
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env["PATH"]
     env["PYTHONUTF8"] = "1"
     result = subprocess.run([str(launcher), "--json", *args], cwd=root.parent, env=env,
                             encoding="utf-8", capture_output=True, timeout=30)
+    if expected_error:
+        assert result.returncode != 0 and not result.stdout
+        assert json.loads(result.stderr)["error"]["code"] == expected_error
+        return
     assert result.returncode == 0, (result.stdout, result.stderr)
     return json.loads(result.stdout)
 
@@ -88,18 +93,20 @@ def test_install_creates_the_release_layout(archives, tmp_path):
     zip_one, _ = archives
     install_root = tmp_path / "用户 安装"
     token_out = tmp_path / "token.json"
-    report = install_server.install(zip_one, install_root, bootstrap_token_out=token_out)
+    report = install_server.install(zip_one, install_root, bootstrap_token_out=token_out,
+                                    public_host="Lab.Example.org")
+    assert _json(install_root / "data/public-host.json") == {"host": "lab.example.org"}
 
     assert report["build"] == 1
     assert (install_root / "current.json").is_file()
     assert _json(install_root / "current.json")["build"] == 1
     release = install_root / "releases" / "1"
-    assert (release / "operon" / "version.py").is_file()
+    assert (release / "operonsi" / "version.py").is_file()
     assert (install_root / "bin" / "host_entry.py").is_file()
     _check_shims(install_root, windows=os.name == "nt")
-    assert _run_launcher(install_root, "operon", "version")["build"] == report["build"]
-    host = _run_launcher(install_root, "operon-host", "--once")
-    assert host["once"] and host["executed"] == 0 and Path(host["root"]) == install_root
+    assert _run_launcher(install_root, "operonsi", "version")["build"] == report["build"]
+    # The installed launcher has no implicit account under docs/protocol/identity.md.
+    _run_launcher(install_root, "operonsi-host", "--once", expected_error="not_logged_in")
 
     data = install_root / "data"
     assert _json(data / "data.json")["schema"] == "data/1"
@@ -109,7 +116,7 @@ def test_install_creates_the_release_layout(archives, tmp_path):
     assert len(identity) == 64
     assert _json(data / "root" / "mode.json") == {"mode": "loopback"}
     token = _json(data / "root" / "bootstrap-token")
-    assert token["schema"] == "operon-bootstrap-token/1"
+    assert token["schema"] == "operonsi-bootstrap-token/1"
     assert token["token"].startswith("bst1_")
     assert token_out.is_file()
     assert _json(token_out)["token"] == token["token"]
@@ -134,7 +141,7 @@ def test_update_upgrades_build_and_keeps_previous_release(archives, tmp_path):
     assert report["build"] == 2
     assert report["previous_build"] == 1
     _check_shims(install_root, windows=os.name == "nt")
-    assert _run_launcher(install_root, "operon", "version")["build"] == 2
+    assert _run_launcher(install_root, "operonsi", "version")["build"] == 2
     assert _json(install_root / "current.json")["build"] == 2
     assert (install_root / "releases" / "1").is_dir()
     assert (install_root / "releases" / "2").is_dir()
@@ -159,7 +166,7 @@ def test_interrupted_update_is_reported_and_rollback_recovers(archives, tmp_path
     install_server.install(zip_two, install_root)
     (install_root / "releases" / "3").mkdir(parents=True)
     marker = {
-        "schema": "operon-update-state/1", "stage": "switching",
+        "schema": "operonsi-update-state/1", "stage": "switching",
         "target_build": 3, "previous_build": 2, "backup": None,
         "started_at": "2026-12-12T00:00:00+00:00",
     }
@@ -184,32 +191,34 @@ def test_rollback_without_marker_is_rejected(tmp_path):
     assert excinfo.value.code == "no_rollback"
 
 
-def test_uninstall_keeps_data_by_default_and_purges_on_request(archives, tmp_path):
-    zip_one, _ = archives
-    install_root = tmp_path / "install"
-    install_server.install(zip_one, install_root)
-    install_server.create_admin(install_root, "owner", "OwnerPass123!")
-    report = install_server.uninstall(install_root, confirmed=True,
-                                      username="owner", password="OwnerPass123!")
-    assert report["purged_data"] is False
-    assert not (install_root / "releases").exists()
-    assert not (install_root / "current.json").exists()
-    assert (install_root / "data" / "root" / "root.json").is_file()
-
-    install_server.install(zip_one, install_root)
-    report = install_server.uninstall(install_root, purge_data=True, confirmed=True,
-                                      username="owner", password="OwnerPass123!")
-    assert report["purged_data"] is True
-    assert not (install_root / "data").exists()
+def _installation_snapshot(root):
+    return {path.relative_to(root): hashlib.sha256(path.read_bytes()).digest() if path.is_file() else None
+            for path in root.rglob("*")}
 
 
-def test_uninstall_requires_confirmation(archives, tmp_path):
-    zip_one, _ = archives
-    install_root = tmp_path / "install"
-    install_server.install(zip_one, install_root)
+def _reject_legacy_uninstall(root, **options):
+    before = _installation_snapshot(root)
     with pytest.raises(install_server.InstallerError) as excinfo:
-        install_server.uninstall(install_root)
-    assert excinfo.value.code == "confirmation_required"
+        install_server.uninstall(root, **options)
+    assert excinfo.value.code == "local_removal_only"
+    assert excinfo.value.exit_code == install_server.EXIT_USAGE
+    assert _installation_snapshot(root) == before
+
+
+def test_uninstall_never_removes_legacy_installation(archives, tmp_path):
+    zip_one, _ = archives
+    install_root = tmp_path / "install"
+    install_server.install(zip_one, install_root)
+    (install_root / "personal.txt").write_bytes(b"leave untouched")
+    _reject_legacy_uninstall(install_root)
+    _reject_legacy_uninstall(install_root, confirmed=True)
+    _reject_legacy_uninstall(install_root, confirmed=True, purge_data=True)
+
+
+def test_uninstall_does_not_create_missing_installation(tmp_path):
+    install_root = tmp_path / "uninstalled"
+    _reject_legacy_uninstall(install_root, confirmed=True)
+    assert not install_root.exists()
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
@@ -230,7 +239,7 @@ def _studio_zip(directory: Path, build: int = 1, members=("index.html", "app.js"
 
 
 def test_studio_build_parser_reads_the_current_release_archive_name():
-    assert install_server._studio_build(Path("studio-1.0.2-129.zip")) == 129
+    assert install_server._studio_build(Path("studio-1.1.1-129.zip")) == 129
 
 
 def test_install_ships_studio_bundle(archives, tmp_path):
@@ -250,11 +259,9 @@ def test_install_ships_studio_bundle(archives, tmp_path):
     assert _json(install_root / "installation.json")["studio"]["build"] == 1
     assert install_server.status(install_root)["studio"]["build"] == 1
 
-    install_server.create_admin(install_root, "owner", "OwnerPass123!")
-    install_server.uninstall(install_root, confirmed=True,
-                             username="owner", password="OwnerPass123!")
-    assert not (install_root / "studio").exists()
-    assert not (install_root / "studio.json").exists()
+    _reject_legacy_uninstall(install_root, confirmed=True, username="owner", password="OwnerPass123!")
+    assert (install_root / "studio").is_dir()
+    assert _json(install_root / "studio.json") == document
 
 
 def test_install_rejects_invalid_studio_bundle(archives, tmp_path):
@@ -294,7 +301,7 @@ def test_install_can_create_the_owner_account_from_stdin(archives, tmp_path, mon
     assert code == 0
     state = _json(install_root / "installation.json")
     assert not (install_root / "data" / "root" / "bootstrap-token").exists()
-    from operon.accounts import Accounts
+    from operonsi.accounts import Accounts
 
     accounts = Accounts(Path(state["data_root"]), Path(state["secrets_root"]))
     account = accounts.verify_password("opsadmin", "AdminPass123!")
@@ -322,7 +329,7 @@ def test_install_interactive_admin_asks_for_password_twice(archives, tmp_path, m
     assert code == 0
     state = _json(install_root / "installation.json")
     assert not (install_root / "data" / "root" / "bootstrap-token").exists()
-    from operon.accounts import Accounts
+    from operonsi.accounts import Accounts
 
     accounts = Accounts(Path(state["data_root"]), Path(state["secrets_root"]))
     assert accounts.verify_password("opsadmin", "AdminPass123!")["role"] == "owner"
@@ -337,62 +344,38 @@ def test_linux_install_wrapper_uses_interactive_admin_only_on_a_terminal():
     assert "exec sudo -- sh" not in wrapper
 
 
-def test_uninstall_requires_a_root_administrator_login(archives, tmp_path):
+def test_uninstall_rejects_correct_and_incorrect_owner_passwords(archives, tmp_path):
     zip_one, _ = archives
     install_root = tmp_path / "install-auth"
     install_server.install(zip_one, install_root)
-    install_server.create_admin(install_root, "owner", "OwnerPass123!")
-    _check_shims(install_root, windows=os.name == "nt")
+    from operonsi.accounts import Accounts
 
-    with pytest.raises(install_server.InstallerError) as excinfo:
-        install_server.uninstall(install_root, confirmed=True)
-    assert excinfo.value.code == "uninstall_admin_required"
-    assert (install_root / "releases").is_dir()
-
-    with pytest.raises(install_server.InstallerError) as excinfo:
-        install_server.uninstall(install_root, confirmed=True,
-                                 username="owner", password="wrong-password")
-    assert excinfo.value.exit_code == 10
-    assert (install_root / "releases").is_dir()
-
-    report = install_server.uninstall(install_root, confirmed=True,
-                                      username="owner", password="OwnerPass123!")
-    assert report["purged_data"] is False
-    assert not (install_root / "releases").exists()
-
-
-def test_uninstall_rejects_a_non_admin_account(archives, tmp_path):
-    zip_one, _ = archives
-    install_root = tmp_path / "install-agent"
-    install_server.install(zip_one, install_root)
-    install_server.create_admin(install_root, "owner", "OwnerPass123!")
     state = _json(install_root / "installation.json")
-    from operon.accounts import Accounts
-
-    Accounts(Path(state["data_root"]), Path(state["secrets_root"])).create(
-        "agent", role="agent", password="AgentPass123!"
-    )
-    with pytest.raises(install_server.InstallerError) as excinfo:
-        install_server.uninstall(install_root, confirmed=True,
-                                 username="agent", password="AgentPass123!")
-    assert excinfo.value.exit_code == 13
-    assert (install_root / "releases").is_dir()
+    accounts = Accounts(Path(state["data_root"]), Path(state["secrets_root"]))
+    owner = accounts.bootstrap("owner")
+    assert owner["account"]["is_owner"] and owner["account"]["role"] == "admin"
+    _check_shims(install_root, windows=os.name == "nt")
+    for password in ("wrong-password", owner["password"]):
+        _reject_legacy_uninstall(install_root, confirmed=True, username="owner", password=password)
 
 
-def test_uninstall_cli_reads_the_password_from_stdin(archives, tmp_path, monkeypatch):
+@pytest.mark.parametrize("flags", [[], ["--yes", "--purge-data"], ["--yes", "--keep-data", "--silent"]])
+def test_uninstall_cli_never_reads_password_or_changes_files(archives, tmp_path, monkeypatch, capsys, flags):
     zip_one, _ = archives
     install_root = tmp_path / "install-cli-auth"
     install_server.install(zip_one, install_root)
-    install_server.create_admin(install_root, "owner", "OwnerPass123!")
-    monkeypatch.setattr(sys, "stdin", io.StringIO("OwnerPass123!\n"))
-
+    before = _installation_snapshot(install_root)
+    secret = io.StringIO("Unconsumed-Test-Password\n")
+    monkeypatch.setattr(sys, "stdin", secret)
+    capsys.readouterr()
     code = install_server.main([
-        "uninstall", "--install-root", str(install_root), "--yes",
-        "--username", "owner", "--password-stdin",
+        "uninstall", "--install-root", str(install_root), *flags, "--username", "owner", "--password-stdin",
     ])
-    assert code == 0
-    assert not (install_root / "releases").exists()
-
+    captured = capsys.readouterr()
+    assert code == install_server.EXIT_USAGE and secret.tell() == 0
+    assert "Unconsumed-Test-Password" not in captured.out + captured.err
+    assert ("local_removal_only" in captured.err) == ("--silent" not in flags)
+    assert _installation_snapshot(install_root) == before
 
 
 def test_bin_shims_are_platform_specific(archives, tmp_path):
@@ -404,7 +387,7 @@ def test_bin_shims_are_platform_specific(archives, tmp_path):
         _check_shims(install_root, windows=windows)
     install_server._bin_shims(install_root)
     _check_shims(install_root, windows=os.name == "nt")
-    assert _run_launcher(install_root, "operon", "version")["build"] == 1
+    assert _run_launcher(install_root, "operonsi", "version")["build"] == 1
 
 
 def test_windows_package_installer_uses_batch_line_endings(archives, tmp_path):
@@ -432,7 +415,7 @@ def test_linux_package_ships_uninstall_wrapper_and_install_creates_entry(archive
 
     target = build_platform_packages.build_linux(zip_one, tmp_path, 1)
     with tarfile.open(target) as handle:
-        for name in ("operon-1/uninstall.sh", "operon-1/install.sh"):
+        for name in ("operonsi-1/uninstall.sh", "operonsi-1/install.sh"):
             assert handle.getmember(name).mode == 0o755
             content = handle.extractfile(name).read()
             assert content.startswith(b"#!/bin/sh\n") and b"\r" not in content
@@ -458,13 +441,13 @@ def test_install_bundles_runtime_and_docs_for_linux_launchers(archives, tmp_path
     assert (install_root / "python" / "lib" / "marker.txt").read_text(encoding="utf-8") == "bundled"
     assert (install_root / "docs" / "user" / "marker.txt").read_text(encoding="utf-8") == "guide"
     install_server._bin_shims(install_root, windows=False)
-    operon = (install_root / "bin" / "operon").read_text(encoding="utf-8")
-    operon_host = (install_root / "bin" / "operon-host").read_text(encoding="utf-8")
+    operonsi = (install_root / "bin" / "operonsi").read_text(encoding="utf-8")
+    operonsi_host = (install_root / "bin" / "operonsi-host").read_text(encoding="utf-8")
     uninstall = (install_root / "uninstall.sh").read_text(encoding="utf-8")
-    assert 'py="$here/../python/bin/python3"' in operon
-    assert 'py="$here/../python/bin/python3"' in operon_host
+    assert 'py="$here/../python/bin/python3"' in operonsi
+    assert 'py="$here/../python/bin/python3"' in operonsi_host
     assert 'py="$here/python/bin/python3"' in uninstall
-    assert "exec python3" in operon and "exec python3" in operon_host
+    assert "exec python3" in operonsi and "exec python3" in operonsi_host
 
 
 def test_linux_tar_embeds_portable_runtime_studio_and_docs(archives, tmp_path):
@@ -499,26 +482,26 @@ def test_linux_tar_embeds_portable_runtime_studio_and_docs(archives, tmp_path):
     with tarfile.open(target) as handle:
         names = handle.getnames()
         members = {member.name: member for member in handle.getmembers()}
-        install = handle.extractfile("operon-1/install.sh").read().decode("utf-8")
-        alias = handle.extractfile("operon-1/python/lib/alias.py").read()
-        assert handle.extractfile("operon-1/python/lib/binary.dat").read() == b"\x00\xff\r\n"
-        assert handle.extractfile("operon-1/python/bin/python3").read() == b"#!/bin/sh\nexit 0\n"
+        install = handle.extractfile("operonsi-1/install.sh").read().decode("utf-8")
+        alias = handle.extractfile("operonsi-1/python/lib/alias.py").read()
+        assert handle.extractfile("operonsi-1/python/lib/binary.dat").read() == b"\x00\xff\r\n"
+        assert handle.extractfile("operonsi-1/python/bin/python3").read() == b"#!/bin/sh\nexit 0\n"
 
-    assert "operon-1/python/bin/python3" in names
-    assert "operon-1/python/lib/real.py" in names
-    assert "operon-1/python/lib/alias.py" in names
-    assert "operon-1/python/lib/outside.py" not in names
+    assert "operonsi-1/python/bin/python3" in names
+    assert "operonsi-1/python/lib/real.py" in names
+    assert "operonsi-1/python/lib/alias.py" in names
+    assert "operonsi-1/python/lib/outside.py" not in names
     assert not any("__pycache__" in name for name in names)
-    assert f"operon-1/studio-{install_server.PRODUCT}-1.zip" in names
-    assert "operon-1/docs/user/marker.txt" in names
+    assert f"operonsi-1/studio-{install_server.PRODUCT}-1.zip" in names
+    assert "operonsi-1/docs/user/marker.txt" in names
     assert alias == b"value = 1\n"
     assert "--studio" in install and "--runtime" in install and "--docs" in install
     assert 'PY="$here/python/bin/python3"' in install
-    assert members["operon-1/install.sh"].mode == 0o755
+    assert members["operonsi-1/install.sh"].mode == 0o755
     for name in ("real.py", "alias.py", "binary.dat"):
-        assert members["operon-1/python/lib/" + name].mode == 0o644
-    assert members["operon-1/python/bin/python3"].mode == 0o755
-    assert members["operon-1/python/bin/python"].mode == 0o755
-    assert members["operon-1/python/bin/marker.txt"].mode == 0o644
-    assert members["operon-1/python/bin/python3"].mtime == 315532800
-    assert members["operon-1/python/bin/python3"].uid == 0
+        assert members["operonsi-1/python/lib/" + name].mode == 0o644
+    assert members["operonsi-1/python/bin/python3"].mode == 0o755
+    assert members["operonsi-1/python/bin/python"].mode == 0o755
+    assert members["operonsi-1/python/bin/marker.txt"].mode == 0o644
+    assert members["operonsi-1/python/bin/python3"].mtime == 315532800
+    assert members["operonsi-1/python/bin/python3"].uid == 0

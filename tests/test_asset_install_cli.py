@@ -19,8 +19,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from operon.assets.install import install_plan, load_readiness
-from operon.assets.plan import (
+from operonsi.assets.install import install_plan, load_readiness
+from operonsi.assets.plan import (
     ASSET_PLAN_DIR,
     SCHEMA_ID,
     AssetError,
@@ -37,7 +37,7 @@ HEX = "a" * 64
 def _run(*args, cwd=None, root=None):
     env = dict(os.environ)
     env["PYTHONPATH"] = str(REPO)
-    argv = [sys.executable, "-m", "operon", "--json"]
+    argv = [sys.executable, "-m", "operonsi", "--json"]
     if root is not None:
         argv += ["--root", str(root)]
     return subprocess.run([*argv, *args], cwd=cwd or REPO,
@@ -185,7 +185,7 @@ def test_mode_link_refuses_to_copy_when_linking_is_impossible(tmp_path, monkeypa
     source = tmp_path / "payload.bin"
     source.write_bytes(b"payload-bytes")
     plan = _plan([_local_entry()])
-    import operon.assets.install as install_module
+    import operonsi.assets.install as install_module
 
     monkeypatch.setattr(install_module.os, "symlink",
                         lambda *args, **kwargs: (_ for _ in ()).throw(OSError("no symlink")))
@@ -246,13 +246,13 @@ def local_mirror(tmp_path, monkeypatch):
     import ssl
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    from operon.root_maintenance import tls_rotate
+    from operonsi.root_maintenance import tls_rotate
 
     tls_rotate(tmp_path)
     tls = tmp_path / "tls"
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(tls / "server.pem", tls / "server.key")
-    monkeypatch.setenv("OPERON_ASSET_CA_BUNDLE", str(tls / "ca.pem"))
+    monkeypatch.setenv("OPERONSI_ASSET_CA_BUNDLE", str(tls / "ca.pem"))
     for key in ("NO_PROXY", "no_proxy"):
         monkeypatch.setenv(key, "127.0.0.1")
     calls, content = [], {}
@@ -284,7 +284,7 @@ def local_mirror(tmp_path, monkeypatch):
 
 def test_cli_download_verify_refuse_damage_and_reinstall(tmp_path, local_mirror, record_property):
     from asset_payloads import payload
-    from operon.assets.store import AssetStore
+    from operonsi.assets.store import AssetStore
 
     mirror, content, calls = local_mirror
     entries = []
@@ -347,7 +347,7 @@ def test_cli_download_verify_refuse_damage_and_reinstall(tmp_path, local_mirror,
 
 
 def test_index_identity_and_file_set_must_match_real_contents(tmp_path):
-    from operon.assets.store import AssetStore
+    from operonsi.assets.store import AssetStore
 
     store = AssetStore(tmp_path / "store")
     a, b = tmp_path / "a.csv", tmp_path / "b.csv"
@@ -381,7 +381,7 @@ def test_index_identity_and_file_set_must_match_real_contents(tmp_path):
 
 def test_platform_pins_can_coexist_and_unpinned_bytes_are_rechecked(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
-    from operon.assets.store import AssetStore
+    from operonsi.assets.store import AssetStore
 
     store = AssetStore(tmp_path / "store")
     plans = []

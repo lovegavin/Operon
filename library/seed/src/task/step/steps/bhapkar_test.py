@@ -8,11 +8,11 @@ from src.core import StepError
 from src.task.context import Context
 from src.task.step.base import Step
 
-from ._stats20_common import scalar_form
+from ._stats20_common import paired_counts, scalar_form
 
 
 class BhapkarTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Bhapkar test, the Stuart-Maxwell statistic with a finite-sample correction."""
     parameters_file = 'bhapkar_test.BhapkarTestStep.parameters.json'
     definition = {
@@ -52,11 +52,8 @@ class BhapkarTestStep(Step):
     def run(self, ctx: Context, inputs) -> None:
         form = inputs[0]
         out_name = ctx.step_params.get("output", self.name)
-        data = np.asarray(form.data, dtype=np.float64)
-        if data.ndim != 2 or data.shape[0] != data.shape[1] or data.shape[0] < 2:
-            raise StepError("bhapkar_test: expected a square table with at least two categories")
-        if not np.all(np.isfinite(data)) or np.any(data < 0):
-            raise StepError("bhapkar_test: counts must be finite and non-negative")
+        data = paired_counts(form, ctx.step_params.get("row_dim", "row"),
+                             ctx.step_params.get("column_dim", "column"), self.name)
         total = float(data.sum())
         if total <= 0:
             raise StepError("bhapkar_test: table must not be empty")

@@ -6,12 +6,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.accounts import Accounts
-from operon.root_maintenance import tls_rotate
-from operon.root_remote import RemoteAdapter
-from operon.root_state import root_fingerprint
+from operonsi.accounts import Accounts
+from operonsi.root_maintenance import tls_rotate
+from operonsi.root_remote import RemoteAdapter, RemoteError
+from operonsi.root_state import root_fingerprint
 from src.web.v0 import create_app
 from test_studio_analysis_live import _serve_studio, live_studio, studio_chrome
+from test_studio_canvas_capsule_live import BUILD, CHART, CSV, SETUP
 
 
 @pytest.fixture
@@ -59,23 +60,26 @@ def compute_service(tmp_path, monkeypatch):
 
 def _connect(request):
     peer = request.getfixturevalue("compute_service")
-    return f"const service = {json.dumps(peer.address)}, executor = {json.dumps(peer.root_id)};\n" + CONNECT
+    path = peer.root.parent / "owner-test.csv"
+    path.write_text(CSV.replace("北店", "local-only", 1), encoding="utf-8")
+    setup = SETUP.replace("await bindFixture('csv', csv);", f"await bindPath({json.dumps(str(path))}, 'csv');")
+    return (f"const service = {json.dumps(peer.address)}, executor = {json.dumps(peer.root_id)};\n"
+            "await logout(); await login('Owner', 'canvas');\n" + setup + CHART + BUILD + CONNECT)
 
 
 CONNECT = r"""
   const el = id => doc.getElementById(id);
-  const locations = () => doc.querySelector('a[href="#/remotes"]').click();
+  const remove = () => doc.querySelector('[data-remote-remove=lab]');
   const signIn = () => doc.querySelector('[data-remote-login=lab]:not([data-remote-account])');
   const probe = () => doc.querySelector('[data-remote-check=lab]');
   const signOut = () => doc.querySelector('[data-remote-logout=lab][data-remote-account=worker]');
   const status = () => doc.querySelector('[data-remote-status=lab]')?.innerText || '';
   const local = () => el('workspace-identity').textContent.split(' · ').slice(1).join(' · ');
-  const observedGrants = [];
+  const observed = [];
   const targets = new Set();
-  const recordGrant = expected => {
-    const actual = status().includes('Compute access granted') ? true : status().includes('No compute grant') ? false : null;
-    check(actual === expected, 'unexpected access state');
-    observedGrants.push(actual);
+  const recordAccess = () => {
+    check(/Ready to submit|可提交委托/.test(status()), 'active account ready to submit');
+    observed.push(true);
   };
   const credentials = async () => {
     for (const [type, value] of [['text','worker'], ['password','Worker-Test-12345']]) {
@@ -93,16 +97,15 @@ CONNECT = r"""
           !doc.querySelector('#remote-rows a, [data-remote-workspace], #workspace-panel'), 'unexpected navigation');
     const available = Array.from(el('run-target').options).map(o => o.value).filter(Boolean);
     check(available.join() === 'local' && !el('run-target').value, 'remote execution unavailable');
-    check(!field('transfer').open && !field('target').value && field('review').disabled, 'no implicit review');
-    check(options('target').join() === (probe() ? 'lab' : ''), 'review only with current HTTPS sign-in');
+    check(!dialog.open && !calls('review').length && !calls('delegate').length &&
+      !calls('submit').length && !receipt.dataset.run, 'no implicit review or execution');
     available.forEach(target => targets.add(target));
     check(!el('remote-rows').innerText.includes('local-only'), 'input in connection view');
   };
-  const recheck = async granted => {
+  const recheck = async () => {
     probe().click();
     await wait('check access', () => !probe().disabled);
-    recordGrant(granted);
-    check(status().includes('No plan sent'), 'access check without submission');
+    recordAccess();
     boundary();
   };
   const disconnect = async () => {
@@ -127,79 +130,115 @@ CONNECT = r"""
     await wait('sign out', () => !probe() && !signOut() && signIn() && el('remote-status').innerText.includes('Signed out'));
     boundary();
   };
-  await logout();
-  await login('Owner');
-  el('lang').value = 'en';
-  el('lang').dispatchEvent(new Event('change', {bubbles:true}));
+  async function register(account) {
+    await workspacePage('remotes');
+    await wait('personal locations', () => visible(el('remote-add')) && local().endsWith(' · ' + account));
+    check(!el('remote-channel') && !el('remote-ssh') && !signIn() && !probe() && !signOut() && !remove() &&
+      !el('remote-rows').innerText.includes(new URL(service).host), 'no other account address or sign-in');
+    edit(el('remote-name'), 'lab');
+    edit(el('remote-url'), service);
+    el('remote-add').click();
+    await wait('destination verified', () => el('credential-dialog').open && signIn() && remove());
+    check(!probe() && !signOut() && !doc.querySelector('[data-remote-connect=lab]'), 'no implicit sign-in');
+    boundary();
+    await observe({probe:'verified', actor:account, capsule:account === 'owner' ? capsule : null, identity:local()});
+    await credentials();
+  }
+  async function reviewTargets(expected) {
+    await workspacePage('canvas');
+    await wait('same draft', () => visible(c('submit')) && c('revision').textContent.trim() === saved);
+    press('submit');
+    await wait('frozen preview', preview);
+    check(dialog.textContent.includes(capsule) && c('target').value === 'local' &&
+      Array.from(c('target').options, o => o.value).join() === expected && !calls('review').length,
+      'remote review option only while signed in, no implicit selection');
+    press('close-review');
+  }
+  check(capsule && !receipt.dataset.run && c('target').length === 1 && c('target').value === 'local',
+    'unsubmitted local capsule before connection');
+  press('close-review');
+  await workspacePage('preferences');
+  edit(el('lang'), 'en');
+  await register('owner');
   const identity = local();
-  input('csv', 'group,value\nlocal-only,42\n');
-  await save();
-  await click('build');
-  const capsule = field('capsule').value;
-  check(capsule && !options('runs').length, 'local capsule');
-  locations();
-  await wait('owner management', () => !el('page-remotes').hidden && !el('remote-management').hidden);
-  check(!el('remote-channel') && !el('remote-ssh') && !signIn(), 'address first');
-  el('remote-name').value = 'lab';
-  el('remote-url').value = service;
-  el('remote-add').click();
-  await wait('destination verified', () => el('credential-dialog').open && signIn());
-  check(!probe() && !signOut() && !doc.querySelector('[data-remote-connect=lab]'), 'no implicit sign-in');
+  recordAccess();
   boundary();
-  await observe({probe:'verified', capsule, identity});
-  await credentials();
-  recordGrant(false);
-  boundary();
-  await observe({probe:'grant'});
-  await recheck(true);
+  await recheck();
+  await reviewTargets('local,lab');
+  await workspacePage('remotes');
+  await wait('current remote account', () => visible(signOut()) && visible(probe()));
   await disconnect();
   check(local() === identity && el('whoami').textContent === 'owner', 'local sign-in unchanged');
-  doc.querySelector('a[href="#/analysis"]').click();
-  await wait('source capsule', () => !el('page-analysis').hidden && options('capsules').includes(capsule));
-  check(field('csv').value.includes('local-only') && !options('runs').length, 'local draft and history');
+  await reviewTargets('local');
+  q('.workflow-node[data-node="n1"]').click();
+  check(fileField('csv')?.value.endsWith('owner-test.csv') && !c('job-list').querySelector('[data-run]'),
+    'local draft and history unchanged');
   await logout();
-  await login('Alice');
-  locations();
-  await wait('shared address', () => !el('page-remotes').hidden && signIn());
-  check(!probe() && !signOut() && el('remote-management').hidden && !doc.querySelector('[data-remote-remove=lab]'),
-    'ordinary account cannot inherit owner sign-in or manage address');
-  signIn().click();
-  await credentials();
-  recordGrant(true);
+  await login('Alice', 'canvas');
+  await register('alice');
+  recordAccess();
   boundary();
-  await observe({probe:'revoke'});
-  await recheck(false);
+  await recheck();
   await disconnect();
-  await observe({signedOut:!probe() && !signOut(), actor:el('whoami').textContent, grants:observedGrants, targets:[...targets]});
+  doc.defaultView.confirm = msg => msg.includes('lab');
+  remove().click();
+  await wait('personal address removed', () => !remove() && !signIn());
+  await observe({signedOut:!probe() && !signOut(), actor:el('whoami').textContent, checks:observed, targets:[...targets]});
 """
 
 
 @pytest.mark.parametrize("live_studio", [_connect], indirect=True, ids=["two-roots"])
-def test_studio_https_verifies_identity_and_rechecks_grants_without_submission(
+def test_studio_https_verifies_identity_and_rechecks_access_without_submission(
         live_studio, compute_service, tmp_path, record_property):
     peer = compute_service
-    observations, resume, _, _ = live_studio
+    observations, resume, accounts, _ = live_studio
 
     def revoked():
         return sorted(bool(item["revoked_at"]) for item in peer.accounts._load_remote_sessions()["sessions"].values())
 
     verified = observations.get(timeout=45)
     assert verified.get("probe") == "verified", verified
-    assert verified["identity"] == root_fingerprint(tmp_path) + " · owner"
+    assert verified["actor"] == "owner" and verified["identity"] == root_fingerprint(tmp_path) + " · owner"
     assert verified["capsule"].startswith("cap_") and not revoked()
     assert peer.calls == ["root.info"]
-    resume.set()
-    for grant in (True, False):
-        stage = observations.get(timeout=35)
-        assert stage == {"probe": "grant" if grant else "revoke"}, stage
-        assert revoked() == ([False] if grant else [False, True])
-        peer.accounts.set_compute_grant("worker", peer.root_id, granted=grant, actor="supervisor")
-        resume.set()
-    done = observations.get(timeout=30)
-    assert done == {"signedOut": True, "actor": "alice", "grants": [False, True, True, False], "targets": ["local"]}, done
-    assert revoked() == [True, True]
+    capsule, = (tmp_path / "data/analysis").glob(f"*/capsules/{verified['capsule']}")
+    frozen = (capsule / "plan.json").read_bytes()
+    assert b"local-only" in frozen and not list((capsule / "runs").glob("*.json"))
+    accounts.create("curator", "admin")
+    admin = RemoteAdapter(tmp_path, tmp_path / "data", actor="curator")
+    assert not admin.list()
+    with pytest.raises(RemoteError) as admin_denied:
+        admin.remove("lab")
+    assert admin_denied.value.code == "remote_unknown"
+    owner = RemoteAdapter(tmp_path, tmp_path / "data", actor="owner")
+    alice = RemoteAdapter(tmp_path, tmp_path / "data", actor="alice")
+    assert not alice.list()
+    with pytest.raises(RemoteError) as denied:
+        alice.remove("lab")
+    assert denied.value.code == "remote_unknown"
+    saved = owner.get("lab")
+    assert saved["root_id"] == peer.root_id and not saved["accounts"]
     sequence = ["root.info", "auth.login", "root.info", "compute.access", "root.info", "auth.logout"]
-    assert peer.calls == ["root.info", *sequence, *sequence]
+    resume.set()
+    for index in range(2):
+        if index:
+            second = observations.get(timeout=35)
+            assert second == dict(verified, actor="alice", capsule=None,
+                                  identity=root_fingerprint(tmp_path) + " · alice"), second
+            assert revoked() == [True] and peer.calls == ["root.info", *sequence, "root.info"]
+            own = alice.get("lab")
+            assert own["profile_id"] != saved["profile_id"] and not own["accounts"]
+            assert own["root_id"] == peer.root_id and own["verified_address"] == peer.address
+            with pytest.raises(RemoteError) as duplicate:
+                alice.add("lab", "https", target="https://localhost/")
+            assert duplicate.value.code == "remote_exists" and alice.get("lab") == own
+            resume.set()
+    done = observations.get(timeout=30)
+    assert done == {"signedOut": True, "actor": "alice", "checks": [True]*4, "targets": ["local"]}, done
+    assert revoked() == [True, True]
+    assert peer.calls == ["root.info", *sequence] * 2
+    assert not alice.list() and not admin.list() and owner.get("lab") == saved
+    assert (capsule / "plan.json").read_bytes() == frozen and not list((capsule / "runs").glob("*.json"))
     assert peer.requests == len(peer.calls)
     for name in ("analysis", "incoming"):
         assert not (peer.root / "data" / name).exists()
@@ -207,8 +246,12 @@ def test_studio_https_verifies_identity_and_rechecks_grants_without_submission(
     assert not list((tmp_path / "secrets/remote-sessions").glob("*.json"))
     record_property("https_compute", json.dumps({
         "source": root_fingerprint(tmp_path), "destination": peer.root_id, "local_capsule": verified["capsule"],
-        "grants": done["grants"], "run_targets": done["targets"], "requests": peer.calls, "revoked": revoked(),
+        "checks": done["checks"], "run_targets": done["targets"], "requests": peer.calls, "revoked": revoked(),
         "signout_warnings": ["zh", "en"], "declined_before_signout": True,
+        "verified_local_accounts": ["owner", "alice"], "isolated_alias": "lab",
+        "foreign_remove": {"agent": denied.value.code, "admin": admin_denied.value.code},
+        "duplicate_add": duplicate.value.code, "source_plan_unchanged": True,
+        "owner_profile_preserved": True, "alice_profile_removed": True,
         "destination_analysis": (peer.root / "data/analysis").exists(),
         "destination_incoming": (peer.root / "data/incoming").exists(),
     }))

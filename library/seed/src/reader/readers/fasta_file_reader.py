@@ -8,7 +8,7 @@ from src.reader.base import Reader
 
 
 class FastaFileReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'fasta_file.parameters.json'
     definition = {
         'protocol_revision': '1.0',

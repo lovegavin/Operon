@@ -11,7 +11,7 @@ OpenCV so playback keeps real time even when capture lags.
     python scripts/record_ui_walkthrough.py \
         --studio http://127.0.0.1:8766 \
         --downloads http://127.0.0.1:8765/downloads \
-        --password-file C:/OperonTrial/admin-password.txt \
+        --password-file C:/OperonSITrial/admin-password.txt \
         --evidence docs/audit/1.0.0/e2e-evidence/ui-round2/video
 """
 from __future__ import annotations
@@ -220,7 +220,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Record a watchable Studio walkthrough")
     ap.add_argument("--studio", default="http://127.0.0.1:8766")
     ap.add_argument("--downloads", default="http://127.0.0.1:8765/downloads")
-    ap.add_argument("--password-file", default="C:/OperonTrial/admin-password.txt")
+    ap.add_argument("--password-file", default="C:/OperonSITrial/admin-password.txt")
     ap.add_argument("--evidence", required=True)
     ap.add_argument("--fps", type=float, default=10.0)
     args = ap.parse_args()
@@ -329,7 +329,7 @@ def main() -> int:
         steps.append({"step": "ui-command", "command": "version.version",
                       "output": (result_text or "")[:400]})
 
-        ui.caption("Operon 0.0.0 build 41 — installed Studio walkthrough", 2.0)
+        ui.caption("OperonSI 0.0.0 build 41 — installed Studio walkthrough", 2.0)
         browser.screenshot("poster")
         poster_path = browser.out / "poster.png"
     finally:

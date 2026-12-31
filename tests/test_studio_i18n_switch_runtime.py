@@ -1,44 +1,33 @@
-"""Runtime regression coverage for Studio language switching.
+"""Exercise live language changes under docs/protocol/identity.md."""
 
-The JavaScript harness evaluates the real Studio app.js in a Node VM with a
-minimal DOM shim. It uses deliberately delayed API promises to assert that
-both switching directions render current-language chrome immediately from
-cached raw snapshots and that late responses cannot regress the UI.
-"""
 from pathlib import Path
-import shutil
-import subprocess
+
+import pytest
+
+from operonsi.version import PRODUCT
+from test_studio_analysis_live import live_studio, studio_chrome
 
 
-ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = Path(__file__).resolve().with_name("studio_i18n_switch_runtime.mjs")
+I18N = Path(__file__).with_name("studio_i18n_switch_runtime.mjs").read_text(encoding="utf-8")
 
 
-def _node():
-    candidates = [
-        shutil.which("node"),
-        str(Path.home() / ".local" / "node" / "bin" / "node"),
-        "/usr/local/bin/node",
-        "/usr/bin/node",
-    ]
-    for candidate in candidates:
-        if candidate and Path(candidate).is_file():
-            return candidate
-    return None
+@pytest.mark.parametrize("live_studio", [I18N + "\nawait switchProfile();"], indirect=True, ids=["profile"])
+def test_studio_language_switch_rerenders_cached_snapshots_without_mixed_language(live_studio):
+    result = live_studio[0].get(timeout=60)
+    assert result == {"profile": "alice", "recovered": True, "revoked": True, "configsCleared": True}, result
 
 
-def test_studio_language_switch_rerenders_cached_snapshots_without_mixed_language():
-    node = _node()
-    if node is None:
-        import pytest
-        pytest.skip("Node.js is required for the Studio language-switch runtime test")
-    completed = subprocess.run(
-        [node, str(SCRIPT)],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    assert completed.returncode == 0, (
-        f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
-    )
+@pytest.mark.parametrize("live_studio", [I18N + "\nawait switchStatus();"], indirect=True, ids=["status"])
+def test_status_and_receipts_follow_current_locale_during_network_failures(live_studio):
+    result = live_studio[0].get(timeout=60)
+    assert result == {"version": PRODUCT, "recovered": True, "language": "zh"}, result
+
+
+@pytest.mark.parametrize("live_studio", [I18N + "\nawait switchAccounts();"], indirect=True, ids=["accounts"])
+def test_owner_prompts_and_new_user_rows_follow_the_account_language(live_studio):
+    observations, _, accounts, _ = live_studio
+    result = observations.get(timeout=60)
+    assert result == {"created": ["new-en", "new-zh"]}, result
+    for name in result["created"]:
+        row, = accounts.list(only=name)
+        assert row["role"] == "user" and not row.get("is_owner")

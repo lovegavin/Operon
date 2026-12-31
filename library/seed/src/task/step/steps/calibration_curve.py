@@ -11,7 +11,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class CalibrationCurveStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Reliability curve with uniform or quantile probability bins.
 
     Bins with no observations are omitted. ``observed_fraction`` is the
@@ -60,10 +60,16 @@ class CalibrationCurveStep(Step):
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         true_label = ctx.step_params["true_label"]
         prob_label = ctx.step_params["prob_label"]
-        n_bins = int(ctx.step_params.get("n_bins", 10))
+        n_bins = ctx.step_params.get("n_bins", 10)
         strategy = ctx.step_params.get("strategy", "uniform")
         out_name = ctx.step_params.get("output", self.name)
 
+        if true_label == prob_label:
+            raise StepError(f"{self.name}: true_label and prob_label must differ")
+        if not isinstance(n_bins, int) or not 2 <= n_bins <= 50:
+            raise StepError(f"{self.name}: n_bins must be an integer from 2 to 50")
+        if strategy not in ("uniform", "quantile"):
+            raise StepError(f"{self.name}: strategy must be uniform or quantile")
         frame = table_frame(form, sample_dim, feature_dim, self.name)
         truth = numeric_column(frame, true_label, self.name)
         probability = numeric_column(frame, prob_label, self.name)
@@ -112,8 +118,11 @@ class CalibrationCurveStep(Step):
             kept_edges.append((lower, upper))
         if not rows:
             raise StepError(f"{self.name}: no non-empty probability bins")
-        ctx[out_name] = Form(
-            data=np.asarray(rows, dtype=np.float32),
+        if len(set(labels)) != len(labels):
+            # Closely spaced quantiles can share a six-digit display label.
+            labels = [f"{lo!r}-{hi!r}" for lo, hi in kept_edges]
+        result = Form(
+            data=np.asarray(rows, dtype=np.float64),
             dims=["bin", "metric"],
             labels={
                 "bin": {name: i for i, name in enumerate(labels)},
@@ -135,6 +144,8 @@ class CalibrationCurveStep(Step):
                 "bin_edges": kept_edges,
             },
         )
+        result.validate()
+        ctx[out_name] = result
         self._export_data = {
             "strategy": strategy,
             "n_bins": len(rows),

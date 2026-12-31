@@ -56,7 +56,7 @@ def tautomer_profile(smiles: str, max_tautomers: int = 64) -> dict:
 class RdkitTautomerStep(Step):
     """Enumerate tautomers and report the canonical tautomer of each molecule."""
 
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'rdkit_tautomer.RdkitTautomerStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

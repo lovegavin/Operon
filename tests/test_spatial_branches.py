@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from operon import analysis
+from operonsi import analysis
 from scripts import build_spatial_library as spatial
 from test_official_form_formats import _node
 from test_spatial_capsule import installed

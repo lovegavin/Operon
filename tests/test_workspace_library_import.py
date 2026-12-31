@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from operon import analysis, mcp_server
-from operon.libraries import list_libraries
+from operonsi import analysis, mcp_server
+from operonsi.libraries import list_libraries
 from scripts.verify_operator_assets import inventory
 from test_studio_account_roles_live import SCENARIO
 from test_studio_analysis_live import live_studio, studio_chrome
@@ -17,9 +17,9 @@ from test_web_v0 import env, _owner_headers
 
 @pytest.fixture
 def distributions(tmp_path, monkeypatch):
-    directory = os.getenv("OPERON_TEST_WORKSPACE_LIBRARIES")
+    directory = os.getenv("OPERONSI_TEST_WORKSPACE_LIBRARIES")
     if not directory:
-        pytest.skip("Set OPERON_TEST_WORKSPACE_LIBRARIES to the independent operator distribution")
+        pytest.skip("Set OPERONSI_TEST_WORKSPACE_LIBRARIES to the independent operator distribution")
     monkeypatch.setattr(analysis, "TABLES", tmp_path / "empty" / "tables")
     folder = Path(directory)
     groups = {}

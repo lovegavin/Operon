@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from operon import version
+from operonsi import version
 from scripts import check_protocol_status as guard
 
 
@@ -22,7 +22,7 @@ def test_signed_set_is_readable_without_writing_to_the_directory():
     result = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/check_protocol_status.py")],
                             cwd=ROOT, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "8 fixed protocols" in result.stdout
+    assert "11 fixed protocols" in result.stdout
     assert snapshot() == before
 
 

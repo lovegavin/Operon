@@ -3,7 +3,7 @@ import os
 
 import pytest
 
-from operon import environment_install
+from operonsi import environment_install
 
 
 def _prepare(tmp_path, monkeypatch, status):

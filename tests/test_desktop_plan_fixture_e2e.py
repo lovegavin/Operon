@@ -1,6 +1,6 @@
 """Opt-in actual companion fixture execution; no desktop/browser claim.
 
-OPERON_DESKTOP_PLAN_FIXTURE points to prepare_desktop_plan.py's output folder.
+OPERONSI_DESKTOP_PLAN_FIXTURE points to prepare_desktop_plan.py's output folder.
 Runtime preparation and permission to execute it are explicit prior actions.
 """
 import json
@@ -12,15 +12,15 @@ import uuid
 
 import pytest
 
-from operon.bytecode import io_path
-from operon.cluster.host import stopped_attempt_proof
-from operon.environment_store import EnvironmentStore
-from operon.plan_service import PlanService
-from operon.pool_service import PoolService
+from operonsi.bytecode import io_path
+from operonsi.cluster.host import stopped_attempt_proof
+from operonsi.environment_store import EnvironmentStore
+from operonsi.plan_service import PlanService
+from operonsi.pool_service import PoolService
 
 
 def test_actual_desktop_fixture_shared_service_committed_result(tmp_path):
-    value = os.environ.get('OPERON_DESKTOP_PLAN_FIXTURE')
+    value = os.environ.get('OPERONSI_DESKTOP_PLAN_FIXTURE')
     if not value:
         pytest.skip('Explicitly prepared desktop fixture not supplied')
     fixture = Path(value).resolve(strict=True)

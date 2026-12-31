@@ -9,8 +9,8 @@ import re
 
 import pytest
 
-from operon import analysis
-from operon.capsules import exchange
+from operonsi import analysis
+from operonsi.capsules import exchange
 from test_cross_system_delegation import OUTAGE, PLATFORMS, SCHEDULE, SCOPE, _read
 from test_public_case_matrix import TASKS, _graphs, _hash, _raw, _verify, _write
 
@@ -155,12 +155,12 @@ def _reconcile(folder, excluded, *, scope=SCOPE):
     endpoints = {name: _read(folder / name / "endpoint.json") for name in PLATFORMS}
     graphs = _graphs()
     assert endpoints["linux"]["build"] == endpoints["win32"]["build"]
-    if expected_build := os.getenv("OPERON_CROSS_BUILD"):
+    if expected_build := os.getenv("OPERONSI_CROSS_BUILD"):
         assert endpoints["linux"]["build"] == int(expected_build)
     known = set(excluded)
     references = {}
     for name, other in zip(PLATFORMS, reversed(PLATFORMS)):
-        cases = Path(os.environ["OPERON_CASE_" + ("WINDOWS" if name == "win32" else "LINUX")])
+        cases = Path(os.environ["OPERONSI_CASE_" + ("WINDOWS" if name == "win32" else "LINUX")])
         size = 0
         for task in TASKS:
             case = cases / task
@@ -171,7 +171,7 @@ def _reconcile(folder, excluded, *, scope=SCOPE):
             digest = proof["package"]["archive_sha256"]
             if expected_build:
                 # An independently pinned application may execute an earlier frozen plan.
-                digest = os.environ["OPERON_CROSS_" + name.upper() + "_SHA256"]
+                digest = os.environ["OPERONSI_CROSS_" + name.upper() + "_SHA256"]
             assert digest == endpoints[name]["package"]["archive_sha256"]
             assert proof["package"]["platform"] == name
             plan = exchange.unpack((case / exchange.NAME).read_bytes())
@@ -211,17 +211,17 @@ def _reconcile(folder, excluded, *, scope=SCOPE):
                 jobs=rows)
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_CROSS_PROOF"), reason="Needs both endpoint recordings")
+@pytest.mark.skipif(not os.getenv("OPERONSI_CROSS_PROOF"), reason="Needs both endpoint recordings")
 def test_independent_cross_system_evidence(record_property):
-    previous = Path(os.environ["OPERON_CROSS_PRIOR"])
-    assert _hash(previous) == os.environ["OPERON_CROSS_PRIOR_SHA256"]
+    previous = Path(os.environ["OPERONSI_CROSS_PRIOR"])
+    assert _hash(previous) == os.environ["OPERONSI_CROSS_PRIOR_SHA256"]
     prior = _read(previous)
     runs = [run for group in prior["distinct_run_ids"].values() for run in group]
     existing = set(runs)
     assert len(existing) == len(runs) == prior["total_indexed"] and prior["acceptance"] is False
-    report = _reconcile(Path(os.environ["OPERON_CROSS_PROOF"]), existing)
+    report = _reconcile(Path(os.environ["OPERONSI_CROSS_PROOF"]), existing)
     result = dict(report, previous_hash=_hash(previous), previous_indexed=len(existing))
-    if filename := os.environ.get("OPERON_CROSS_REPORT"):
+    if filename := os.environ.get("OPERONSI_CROSS_REPORT"):
         _write(Path(filename), result)
     record_property("verified", json.dumps(result))
 
@@ -300,12 +300,12 @@ def test_receipt_poll_binding(change):
         _polls(row, {}, graph, False)
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_CROSS_PROOF"), reason="Needs paired receipt and execution originals")
+@pytest.mark.skipif(not os.getenv("OPERONSI_CROSS_PROOF"), reason="Needs paired receipt and execution originals")
 @pytest.mark.parametrize("change", ["task", "request", "peer", "claim", "record", "comparison", "file", "role"])
 def test_reconcile_rejects_one_changed_copy(tmp_path, change):
     import shutil
 
-    original = Path(os.environ["OPERON_CROSS_PROOF"])
+    original = Path(os.environ["OPERONSI_CROSS_PROOF"])
     case, task = SCHEDULE[0]
     sent = Path("linux/sent") / case
     received = Path("win32/received") / case
@@ -313,7 +313,7 @@ def test_reconcile_rejects_one_changed_copy(tmp_path, change):
         shutil.copytree(original / relative, tmp_path / relative)
     row = _read(tmp_path / sent / "receipt.json")
     root = _read(original / "win32/endpoint.json")["root"]
-    baseline = Path(os.environ["OPERON_CASE_LINUX"]) / task
+    baseline = Path(os.environ["OPERONSI_CASE_LINUX"]) / task
     ref = _read(baseline / "record.json")["record"]
     graph = _graphs()[task]
     digest = _read(baseline / "proof.json")["plan_sha256"]

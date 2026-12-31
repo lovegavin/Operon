@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from operon.accounts import Accounts
-from operon.libraries import fetch_library_assets, verify_library_assets
+from operonsi.accounts import Accounts
+from operonsi.libraries import fetch_library_assets, verify_library_assets
 from sales_library import RUNTIME, asset_bytes
 from scripts.build_operator_runtime import FILENAME
 from test_asset_install_cli import local_mirror
@@ -237,8 +237,8 @@ def test_reply_from_same_version_cannot_reset_a_later_selection(two_versions, li
 
 @pytest.fixture
 def local_sources(tmp_path):
-    from operon.assets.plan import finalize_plan
-    from operon.libraries import install_library
+    from operonsi.assets.plan import finalize_plan
+    from operonsi.libraries import install_library
     from library_fixtures import legacy_wheel
     from test_selected_library_assets import _source
 

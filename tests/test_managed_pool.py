@@ -10,15 +10,15 @@ import time
 import psutil
 import pytest
 
-from operon import analysis
-from operon.accounts import Accounts
-from operon.analysis_queue import LocalQueue, work_once
-from operon.application import Application
-from operon.documents import CommandError
-from operon.engine.state import StateStore
-from operon.engine.transport import transport_admission
-from operon.managed_pool import inspect_pool, locations
-from operon.pool_service import PoolClientError
+from operonsi import analysis
+from operonsi.accounts import Accounts
+from operonsi.analysis_queue import LocalQueue, work_once
+from operonsi.application import Application
+from operonsi.documents import CommandError
+from operonsi.engine.state import StateStore
+from operonsi.engine.transport import transport_admission
+from operonsi.managed_pool import inspect_pool, locations
+from operonsi.pool_service import PoolClientError
 from src.web.admission import HostAdmission, process_alive
 from src.web.models import Graph
 from src.web.service import Settings
@@ -38,11 +38,11 @@ def wait(check, timeout=30):
 
 @pytest.fixture
 def managed(tmp_path, monkeypatch):
-    for key in ('OPERON_POOL_ADDRESS', 'OPERON_POOL_TOKEN', 'OPERON_ENGINE_MODE',
-                'OPERON_ENGINE_PRINCIPAL', 'OPERON_POOL_PRINCIPAL'):
+    for key in ('OPERONSI_POOL_ADDRESS', 'OPERONSI_POOL_TOKEN', 'OPERONSI_ENGINE_MODE',
+                'OPERONSI_ENGINE_PRINCIPAL', 'OPERONSI_POOL_PRINCIPAL'):
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.delenv('OPERON_ENGINE_DIR', raising=False)
-    monkeypatch.setenv('OPERON_ENVIRONMENT_GATE', str(tmp_path / 'gate.json'))
+    monkeypatch.delenv('OPERONSI_ENGINE_DIR', raising=False)
+    monkeypatch.setenv('OPERONSI_ENVIRONMENT_GATE', str(tmp_path / 'gate.json'))
     assert locations()[0] == (tmp_path / 'admission').resolve()
     code = tmp_path / 'code'
     (code / 'scripts').mkdir(parents=True)
@@ -88,7 +88,7 @@ def archive(app, key, *, coordinated=False):
     job = {'id': key, 'principal': app.service.pool_principal, 'status': 'queued',
            'created_at': '2026-01-01T00:00:00+00:00', 'name': key, 'logs_complete': False}
     if coordinated:
-        from operon.engine.facade import workspace_id
+        from operonsi.engine.facade import workspace_id
 
         assert app.engine_status()['available']
         job['scheduling'] = 'coordinator'
@@ -156,7 +156,7 @@ def test_default_pool_reopens_durable_history_after_an_abrupt_daemon_exit(manage
     directory = locations()[1]
     assert daemon.create_time() == owner['created']
     argv = daemon.cmdline()
-    assert 'operon.managed_pool' in argv and Path(argv[argv.index('--root') + 1]).resolve() == directory
+    assert 'operonsi.managed_pool' in argv and Path(argv[argv.index('--root') + 1]).resolve() == directory
     assert json.loads((directory / 'instance.json').read_bytes())['owner'] == owner
     daemon.kill()
     wait(lambda: not process_alive(owner))
@@ -170,7 +170,7 @@ def test_default_pool_reopens_durable_history_after_an_abrupt_daemon_exit(manage
 
 
 def test_opening_history_preserves_a_live_admission_owner_and_refuses_submission(managed):
-    from operon.engine.facade import owner_identity
+    from operonsi.engine.facade import owner_identity
 
     admission = HostAdmission()
     owner = owner_identity()
@@ -196,7 +196,7 @@ def test_shared_workspace_rejects_conflicting_data_directory(managed):
     app = managed()
     assert app.engine_status()['available']
     _, root = locations()
-    from operon.managed_pool import _client
+    from operonsi.managed_pool import _client
     record = app.service.pool_client.record
     client = _client(record, root)
     with pytest.raises(PoolClientError, match='another data directory'):
@@ -255,10 +255,10 @@ def test_abrupt_client_exit_releases_its_buffers_and_keeps_queued_work(managed, 
     reply = tmp_path / 'child.json'
     script = '''import json, os, sys
 from pathlib import Path
-from operon.accounts import Accounts
-from operon.analysis_queue import LocalQueue
-from operon.application import Application
-from operon.engine.transport import transport_admission
+from operonsi.accounts import Accounts
+from operonsi.analysis_queue import LocalQueue
+from operonsi.application import Application
+from operonsi.engine.transport import transport_admission
 from src.web.service import Settings
 root = Path(sys.argv[1])
 app = Application(Settings(root, root/'.studio', root/'ui', code_root=Path(sys.argv[2])))
@@ -306,7 +306,7 @@ def test_live_different_pool_version_waits_for_transfers_and_retires_when_idle(m
 
 
 def test_legacy_is_explicit_only(managed, monkeypatch):
-    monkeypatch.setenv('OPERON_ENGINE_MODE', 'legacy')
+    monkeypatch.setenv('OPERONSI_ENGINE_MODE', 'legacy')
     app = managed()
     assert not app.service.pool_remote
     assert app.service.admission is not None
@@ -314,7 +314,7 @@ def test_legacy_is_explicit_only(managed, monkeypatch):
 
 
 def test_remote_entry_automatically_shares_pool_and_durable_events(managed):
-    from operon.remote.server import RemoteService
+    from operonsi.remote.server import RemoteService
     alpha, beta = (managed(code_root=ROOT, manifest_only_registry=True),
                    managed('beta', code_root=ROOT, manifest_only_registry=True))
     remotes = [RemoteService(app.service.root, input_roots=[app.service.root]) for app in (alpha, beta)]
@@ -344,7 +344,7 @@ def test_remote_entry_automatically_shares_pool_and_durable_events(managed):
 @pytest.mark.parametrize('status', [psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD])
 def test_exited_process_is_not_a_live_pool_owner(monkeypatch, status):
     from types import SimpleNamespace
-    from operon.engine.supervisor import identity_alive
+    from operonsi.engine.supervisor import identity_alive
     monkeypatch.setattr(psutil, 'Process', lambda pid: SimpleNamespace(
         create_time=lambda: 123.0, status=lambda: status))
     assert not process_alive({'pid': 42, 'created': 123.0})
@@ -378,9 +378,9 @@ def test_pool_and_other_client_work_survive_desktop_job_object_close(managed, tm
     reply = tmp_path / 'host-ready.json'
     script = '''import json, sys, time
 from pathlib import Path
-from operon.accounts import Accounts
-from operon.analysis_queue import LocalQueue
-from operon.application import Application
+from operonsi.accounts import Accounts
+from operonsi.analysis_queue import LocalQueue
+from operonsi.application import Application
 from src.web.service import Settings
 sys.stdin.readline()
 root = Path(sys.argv[1])
@@ -424,7 +424,7 @@ time.sleep(120)
 
 
 def test_retirement_and_forced_stop_are_bound_to_one_real_test_directory(managed, tmp_path, record_property):
-    from operon.managed_pool import stop_pool
+    from operonsi.managed_pool import stop_pool
 
     main = managed()
     separate = managed('other', admission_dir=tmp_path / 'other-admission')
@@ -439,7 +439,7 @@ def test_retirement_and_forced_stop_are_bound_to_one_real_test_directory(managed
     process = psutil.Process(other_owner['pid'])
     args = process.cmdline()
     assert process.create_time() == other_owner['created']
-    assert 'operon.managed_pool' in args and Path(args[args.index('--root') + 1]).resolve() == directory
+    assert 'operonsi.managed_pool' in args and Path(args[args.index('--root') + 1]).resolve() == directory
     assert Path(args[args.index('--admission') + 1]).resolve() == admission
     archive_path = archive(separate, 'history', coordinated=True)
     assert separate.jobs.details('history')['status'] == 'queued'
@@ -477,7 +477,7 @@ def test_retirement_and_forced_stop_are_bound_to_one_real_test_directory(managed
 
 
 def test_missing_discovery_cannot_discard_a_live_owner_lock(managed, tmp_path):
-    from operon.managed_pool import stop_pool
+    from operonsi.managed_pool import stop_pool
 
     app = managed()
     owner = app.engine_status()['pool']['owner']

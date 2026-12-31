@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from operon.capsules import frozen, interpreter, validation
-from operon.libraries import install_library
+from operonsi.capsules import frozen, interpreter, validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_influence_library as library
 from scripts.build_operator_runtime import runtime_declaration
@@ -27,14 +27,14 @@ def influence_root(official_library, tmp_path):
 
 INFLUENCE = DRIVER + r"""
   const choose = key => q('#canvas-sources [data-source="' + key + '"]').click();
-  edit(raw(), OBSERVATIONS);
   choose('reader');
-  op('operon-seed.read_table').click();
-  edit(port('text'), 'input.csv1', 'change');
+  op('operonsi-seed.read_table').click();
+  enterText('text', OBSERVATIONS);
+  edit(port('text'), 'input.source1', 'change');
   edit(param('format'), 'csv_header');
   edit(param('info_columns'), 'sid');
   choose('compute');
-  edit(c('search'), 'operon-influence');
+  edit(c('search'), 'operonsi-influence');
   const items = [...c('palette').querySelectorAll('button[data-operator]')];
   check(items.length === 8 && items.every(enabled), 'all eight regression diagnostics selectable');
   const catalog = items.map(item => [item.dataset.library,item.dataset.version,item.dataset.operator]);
@@ -45,7 +45,7 @@ INFLUENCE = DRIVER + r"""
   const details = {};
   for (const language of ['zh', 'en']) {
     if (q('#lang').value !== language) {
-      await workspacePage('profile');
+      await workspacePage('preferences');
       edit(q('#lang'), language, 'change');
       await workspacePage('canvas');
       await wait('translated response prompt', () => enabled(param('response')));
@@ -59,7 +59,7 @@ INFLUENCE = DRIVER + r"""
   edit(c('search'), '');
   await wait('writer category', () => enabled(q('#canvas-sources [data-source="writer"]')));
   choose('writer');
-  op('operon-seed.to_csv').click();
+  op('operonsi-seed.to_csv').click();
   edit(port('form'), 'n2.form', 'change');
   edit(output('csv'), 'coefficients');
   const saved = await saveGraph();

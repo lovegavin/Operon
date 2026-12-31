@@ -7,11 +7,12 @@ from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
 
-from ._ext_common import labels_in_order, reorder
+from src.core.forms.metadata import project_metadata
+from ._principal_components import decompose
 
 
 class PcaLoadingsStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'pca_loadings.PcaLoadingsStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -49,33 +50,26 @@ class PcaLoadingsStep(Step):
         form = inputs[0]
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         feature_dim = ctx.step_params.get("feature_dim", "feature")
-        n_components = int(ctx.step_params.get("n_components", 10))
-        scale = bool(ctx.step_params.get("scale", True))
+        n_components = ctx.step_params.get("n_components", 10)
+        scale = ctx.step_params.get("scale", True)
         out_name = ctx.step_params.get("output", self.name)
-        X = reorder(form, sample_dim, feature_dim).astype(np.float64)
-        if X.shape[0] < 2 or X.shape[1] < 1:
-            raise StepError("pca_loadings needs at least two samples and one feature")
-        col_mean = np.nanmean(X, axis=0)
-        col_mean = np.where(np.isfinite(col_mean), col_mean, 0.0)
-        centered = np.where(np.isfinite(X), X, col_mean) - col_mean
-        if scale:
-            col_std = np.nanstd(np.where(np.isfinite(X), X, np.nan), axis=0)
-            col_std = np.where(np.isfinite(col_std) & (col_std > 1e-12), col_std, 1.0)
-            centered = centered / col_std
-        k = min(n_components, min(centered.shape))
-        _, s, vt = np.linalg.svd(centered, full_matrices=False)
-        loadings = vt[:k].T.astype(np.float32)
-        features = labels_in_order(form, feature_dim)
+        if feature_dim == "component":
+            raise StepError("pca_loadings: feature dimension conflicts with component")
+        _, _, vt, explained = decompose(form, sample_dim, feature_dim, n_components, scale)
+        k = len(vt)
+        loadings = vt.T.astype(np.float32)
+        features = sorted(form.labels[feature_dim], key=form.labels[feature_dim].get)
+        info, axes = project_metadata(form, keep_dims=[feature_dim], derived=True)
+        info["missing_code"] = np.nan
         out = Form(
             data=loadings,
             dims=[feature_dim, "component"],
             labels={feature_dim: {name: i for i, name in enumerate(features)},
                     "component": {f"PC{i + 1}": i for i in range(k)}},
-            info={"missing_code": np.nan},
+            info=info, axis_info=axes,
         )
         out.validate()
         ctx[out_name] = out
-        explained = (s[:k] ** 2) / float((s ** 2).sum())
         self._export_data = {"n_components": k, "scale": scale,
                              "explained_variance_ratio": [float(v) for v in explained],
                              "features": features}

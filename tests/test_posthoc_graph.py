@@ -9,9 +9,9 @@ import os
 import pytest
 
 from csv_workflow import cross_system, frozen_replay, three_interfaces
-from operon import analysis
-from operon.capsules import validation
-from operon.libraries import install_library
+from operonsi import analysis
+from operonsi.capsules import validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_posthoc_library as library
 from test_analysis_checkpoints import _fail_at
@@ -102,9 +102,9 @@ def _build(ws, graph, raw):
 
 def test_posthoc_frozen_after_uninstall(workspace, tmp_path, record_property):
     graph, raw = graph_and_inputs()
-    terms = ("operon-posthoc", "info.missing_code", "样本", "group_order", "info.encoders")
+    terms = ("operonsi-posthoc", "info.missing_code", "样本", "group_order", "info.encoders")
     record_property("posthoc_graph", frozen_replay(
-        workspace, tmp_path, library, graph, raw, graph, _check(graph), terms, "OPERON_POSTHOC_EXPORT"))
+        workspace, tmp_path, library, graph, raw, graph, _check(graph), terms, "OPERONSI_POSTHOC_EXPORT"))
 
 
 @pytest.mark.usefixtures("provisioned")
@@ -216,8 +216,8 @@ def test_posthoc_revision_and_resume(workspace, tmp_path, monkeypatch, record_pr
         resumed=resumed, executed=called, replay=replay)).decode())
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_POSTHOC_PEER"), reason="Requires a pinned opposite-system export")
+@pytest.mark.skipif(not os.getenv("OPERONSI_POSTHOC_PEER"), reason="Requires a pinned opposite-system export")
 def test_posthoc_peer(tmp_path, record_property):
     graph, raw = graph_and_inputs()
     record_property("posthoc_peer", cross_system(
-        tmp_path, "OPERON_POSTHOC_PEER", library, graph, raw, _check(graph)))
+        tmp_path, "OPERONSI_POSTHOC_PEER", library, graph, raw, _check(graph)))

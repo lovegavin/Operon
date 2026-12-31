@@ -13,7 +13,7 @@ from ._protein_props import charge_at_ph
 
 
 class ProteinChargeCurveStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'protein_charge_curve.ProteinChargeCurveStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

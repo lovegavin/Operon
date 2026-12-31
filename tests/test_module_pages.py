@@ -7,16 +7,16 @@ from pathlib import Path
 
 import pytest
 
-from operon.command_catalog import load_catalog
+from operonsi.command_catalog import load_catalog
 from src.web.v0.commands import argv_for
-from operon.module_pages import (
+from operonsi.module_pages import (
     PAGES_SCHEMA,
     PageError,
     load_module_pages,
     validate_page,
 )
 
-MANIFESTS = Path(__file__).resolve().parents[1] / "operon" / "module_manifests"
+MANIFESTS = Path(__file__).resolve().parents[1] / "operonsi" / "module_manifests"
 
 
 def _graph_page():
@@ -91,7 +91,7 @@ def _write_runtime_module(data_root: Path, *, command: str, roles_page=True):
     directory = data_root / "modules" / "clock" / "1"
     directory.mkdir(parents=True, exist_ok=True)
     manifest = {
-        "schema": "operon.module/1",
+        "schema": "operonsi.module/1",
         "id": "clock",
         "version": "1",
         "protocol": 1,

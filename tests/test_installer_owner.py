@@ -16,7 +16,7 @@ from test_installer import archives
 
 
 def _env(tmp_path):
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERON_", "PYTHONHOME", "PYTHONPATH"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERONSI_", "PYTHONHOME", "PYTHONPATH"))}
     env.update(TMP=str(tmp_path), TEMP=str(tmp_path), TMPDIR=str(tmp_path), PYTHONUTF8="1")
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     return env
@@ -35,7 +35,7 @@ def test_terminal_install_creates_owner_without_a_second_administrator(archives,
     package = build_platform_packages.build_linux(archives[0], tmp_path, 1)
     with tarfile.open(package) as bundle:
         bundle.extractall(tmp_path, filter="data")
-    command = tmp_path / "operon-1/install.sh"
+    command = tmp_path / "operonsi-1/install.sh"
     root = tmp_path / "新建 安装"
     master, slave = os.openpty()
     try:
@@ -77,15 +77,15 @@ def test_archive_explains_bootstrap_for_noninteractive_install(archives, tmp_pat
         package = build_platform_packages.build_windows(archives[0], tmp_path, 1)
         with zipfile.ZipFile(package) as bundle:
             text = bundle.read("README-WINDOWS.txt").decode()
-        assert r'"<INSTALL_ROOT>\bin\operon.cmd" account bootstrap' in text
+        assert r'"<INSTALL_ROOT>\bin\operonsi.cmd" account bootstrap' in text
         assert "Setup wizard" in text
     else:
         package = build_platform_packages.build_linux(archives[0], tmp_path, 1)
         with tarfile.open(package) as bundle:
-            text = bundle.extractfile("operon-1/README-LINUX.txt").read().decode()
+            text = bundle.extractfile("operonsi-1/README-LINUX.txt").read().decode()
         assert "docs/user" not in text and "studio/index.html" not in text
-        assert '"<INSTALL_ROOT>/bin/operon" account bootstrap' in text
-        assert '"<INSTALL_ROOT>/bin/operon" host serve --open' in text
+        assert '"<INSTALL_ROOT>/bin/operonsi" account bootstrap' in text
+        assert '"<INSTALL_ROOT>/bin/operonsi" host serve --open' in text
     assert "owner" in text and "default username is admin" in text
     assert "delegate" in text and "administrator" in text
     assert "account bootstrap" in text and "account bootstrap-token" not in text
@@ -97,11 +97,11 @@ def test_unattended_archive_uses_installed_bootstrap_once(archives, tmp_path):
     if os.name == "nt":
         with zipfile.ZipFile(build_platform_packages.build_windows(source, tmp_path, 1)) as bundle:
             bundle.extractall(tmp_path)
-        installer, cli = tmp_path / "install.cmd", root / "bin/operon.cmd"
+        installer, cli = tmp_path / "install.cmd", root / "bin/operonsi.cmd"
     else:
         with tarfile.open(build_platform_packages.build_linux(source, tmp_path, 1)) as bundle:
             bundle.extractall(tmp_path, filter="data")
-        installer, cli = tmp_path / "operon-1/install.sh", root / "bin/operon"
+        installer, cli = tmp_path / "operonsi-1/install.sh", root / "bin/operonsi"
     kwargs = dict(cwd=tmp_path, env=_env(tmp_path), stdin=subprocess.DEVNULL, capture_output=True, timeout=50)
     installed = subprocess.run([installer, root], **kwargs)
     assert installed.returncode == 0

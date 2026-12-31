@@ -2,9 +2,9 @@
 import json, pathlib, sys, time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from operon.assets.fetch import _allocated_size, _basename
+from operonsi.assets.fetch import _allocated_size, _basename
 
-BASE = pathlib.Path("D:/OperonAssets")
+BASE = pathlib.Path("D:/OperonSIAssets")
 PLAN = pathlib.Path(__file__).resolve().parents[1] / "library" / "seed" / "asset-plan.json"
 STATE = BASE / "rate-last.json"
 OUT = BASE / "rate.csv"

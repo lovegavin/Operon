@@ -9,7 +9,7 @@ import sys
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT))
-from operon.installation import isolated_root
+from operonsi.installation import isolated_root
 
 # 6.0 writes the locator at the application root while this script ships inside
 # a version tree; resolve both layouts so the same check runs during an upgrade.
@@ -27,10 +27,10 @@ def main():
     if args.trace_stalls:
         faulthandler.dump_traceback_later(30, repeat=True)
     try:
-        if not (ROOT / 'operon-install.json').is_file():
+        if not (ROOT / 'operonsi-install.json').is_file():
             raise ValueError('Setup installation identity is missing.')
         if sys.version_info < (3, 11):
-            raise RuntimeError('Operon requires Python 3.11 or later.')
+            raise RuntimeError('OperonSI requires Python 3.11 or later.')
         runtime_python = Path(sys.executable).resolve()
         expected = {
             (PROJECT / 'runtime/python/python.exe').resolve(),
@@ -38,9 +38,9 @@ def main():
         }
         if runtime_python not in expected:
             raise RuntimeError('Setup must use the runtime inside the new installation.')
-        from operon.runtime import CORE_MODULES
+        from operonsi.runtime import CORE_MODULES
         for module in CORE_MODULES:
-            print('[Operon setup] Checking ' + module, file=sys.stderr, flush=True)
+            print('[OperonSI setup] Checking ' + module, file=sys.stderr, flush=True)
             with redirect_stdout(sys.stderr):
                 importlib.import_module(module)
         profile = resolve_profile(ROOT)

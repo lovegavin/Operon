@@ -9,7 +9,7 @@ from src.task.step.steps._ml_validation import bh_adjust
 
 
 class StatsFdrStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'stats_fdr.parameters.json'
     definition = {
         'protocol_revision': '1.0',

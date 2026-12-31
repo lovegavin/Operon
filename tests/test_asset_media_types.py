@@ -4,7 +4,7 @@ import mimetypes
 
 import pytest
 
-from operon.assets import blob_store, resolver
+from operonsi.assets import blob_store, resolver
 from sales_library import FILES, _requirement
 
 
@@ -27,7 +27,7 @@ def test_csv_import_and_workspace_checks_do_not_use_desktop_associations(tmp_pat
 
 
 def test_import_preserves_explicit_type_and_unknown_file_default(tmp_path):
-    source = tmp_path / "data.operon_unknown_type"
+    source = tmp_path / "data.operonsi_unknown_type"
     source.write_bytes(FILES["prices"])
     assert blob_store.add_asset(tmp_path / "one", str(source))["media_type"] == "application/octet-stream"
     explicit = blob_store.add_asset(tmp_path / "two", str(source), "text/csv")

@@ -9,7 +9,7 @@ from ._stats20_common import scalar_form
 
 
 class GoodmanKruskalGammaStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Goodman-Kruskal gamma, the symmetric ordinal association measure."""
     parameters_file = 'goodman_kruskal_gamma.GoodmanKruskalGammaStep.parameters.json'
     definition = {

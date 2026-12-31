@@ -63,7 +63,7 @@ def test_std_io_export_matches_cli_history_and_http_bytes(live_root):
     async def fetch():
         async with stdio(base, key["key"]) as (session, call):
             names = {tool.name for tool in (await session.list_tools()).tools}
-            assert "analysis__export" in names and "operon_download_results" not in names
+            assert "analysis__export" in names and "operonsi_download_results" not in names
             assert await call("result", **target) == result
             return await call("export", **target)
 

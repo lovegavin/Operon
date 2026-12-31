@@ -57,7 +57,7 @@ def test_check_resource_reports_every_declared_file(tmp_path: Path) -> None:
         kind='weights',
         url='',
         install='',
-        env='OPERON_DEMO',
+        env='OPERONSI_DEMO',
         roots=(str(tmp_path),),
         files=('weights/a.pt',),
         expected_files=('weights/a.pt', 'weights/b.pt'),
@@ -79,7 +79,7 @@ def test_check_resource_accepts_a_declared_directory(tmp_path: Path) -> None:
         kind='databases',
         url='',
         install='',
-        env='OPERON_ALPHAFOLD2',
+        env='OPERONSI_ALPHAFOLD2',
         roots=(str(tmp_path),),
         files=(),
         downloads=(),
@@ -421,11 +421,11 @@ def test_manifest_declares_link_roots_and_expected_files():
     resources = common.load_resources()
 
     roots = common.link_roots(resources["esm2"])
-    assert "/public/home/lihj/operon-resources" in roots
+    assert "/public/home/lihj/operonsi-resources" in roots
     assert os.path.expanduser("~/.cache/huggingface") in roots
     assert os.path.expanduser("~/.cache/torch") in roots
-    assert os.path.expanduser("~/.local/share/operon/external") in roots
-    assert os.path.expanduser("~/operon-resources") in roots
+    assert os.path.expanduser("~/.local/share/operonsi/external") in roots
+    assert os.path.expanduser("~/operonsi-resources") in roots
     contact = "esm2_t6_8M_UR50D-contact-regression.pt"
     assert resources["esm2"].expected_files == (EXPECTED, contact)
     assert common.expected_files(resources["esm2"]) == (EXPECTED, contact)

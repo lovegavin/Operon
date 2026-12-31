@@ -21,7 +21,7 @@ from src.task.step.steps._native_results import output_directory, remember_nativ
 
 class VcfFilterStep(Step):
     """Quality/type/region filtering with a native filtered VCF output."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'vcf_filter.parameters.json'
     definition = {
         'protocol_revision': '1.0',

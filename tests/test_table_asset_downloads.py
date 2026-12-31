@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from operon import analysis
-from operon.serve import create_gateway
+from operonsi import analysis
+from operonsi.serve import create_gateway
 from test_release_setup import WHEEL, inputs
 from test_studio_analysis_live import live_studio, studio_chrome
 
@@ -22,7 +22,7 @@ NAME = REFERENCE.name
 def release(tmp_path, monkeypatch):
     folder = tmp_path / '独立 下载'
     folder.mkdir()
-    monkeypatch.delenv('OPERON_RELEASES_DIR', raising=False)
+    monkeypatch.delenv('OPERONSI_RELEASES_DIR', raising=False)
     root = tmp_path / 'host'
     with TestClient(create_gateway(root, releases_dir=folder)) as client:
         yield client, folder
@@ -32,7 +32,7 @@ def listing(client):
     return client.get('/api/downloads').raise_for_status().json()['files']
 
 
-def test_index_separates_the_declared_reference_from_the_two_packages(release, monkeypatch, inputs):
+def test_index_lists_the_reference_and_application_but_omits_test_wheels(release, monkeypatch, inputs):
     client, folder = release
     operator, = analysis.discover(operator_id='table.m49_region')['operators']
     runtime, item = operator['assets']
@@ -42,16 +42,17 @@ def test_index_separates_the_declared_reference_from_the_two_packages(release, m
     content = REFERENCE.read_bytes()
     assert selector['min_bytes'] == selector['max_bytes'] == len(content)
     assert selector['sha256'] == hashlib.sha256(content).hexdigest()
-    packages = ['operon-1.0.0-portable-linux-x86_64.tar.gz', WHEEL.name]
-    (folder / packages[0]).write_bytes(packages[0].encode())
-    (folder / packages[1]).write_bytes((inputs / WHEEL).read_bytes())
-    assert [row['name'] for row in listing(client)] == packages
+    package = 'operonsi-1.0.0-portable-linux-x86_64.tar.gz'
+    (folder / package).write_bytes(package.encode())
+    (folder / WHEEL.name).write_bytes((inputs / WHEEL).read_bytes())
+    assert [row['name'] for row in listing(client)] == [package]
+    assert client.get('/downloads/' + WHEEL.name).status_code == 404
     assert client.get('/downloads/' + NAME).status_code == 404
     (folder / NAME).write_bytes(content)
     # A distribution host need not have a locally installed operator or asset library.
     monkeypatch.setattr(analysis, 'TABLES', folder / 'missing')
     result = {row['name']: row for row in listing(client)}
-    assert set(result) == {*packages, NAME}
+    assert set(result) == {package, NAME}
     assert result[NAME] == {'name': NAME, 'bytes': len(content), 'platform': 'any',
                             'sha256': selector['sha256'], 'build': 0}
     page = client.get('/downloads?lang=zh').raise_for_status().text
@@ -61,14 +62,14 @@ def test_index_separates_the_declared_reference_from_the_two_packages(release, m
     assert client.get('/downloads', headers={'Accept-Language': 'zh-Hans,zh;q=0.9'}).text == page
     english = client.get('/downloads?lang=en', headers={'Accept-Language': 'zh-CN'}).text
     assert 'lang="en"' in english and 'href="?lang=zh"' in english
-    assert 'table.m49_region' not in english and 'M49 region lookup' in english and 'Download Operon Studio' in english
+    assert 'table.m49_region' not in english and 'M49 region lookup' in english and 'Download OperonSI Studio' in english
     assert '大区对照表' not in english and f'href="/downloads/{NAME}"' in english
     assert client.get('/downloads', headers={'Accept-Language': 'en-US,zh;q=0.8'}).text == english
     reply = client.get('/downloads/' + NAME).raise_for_status()
     assert reply.content == content and int(reply.headers['content-length']) == len(content)
     assert reply.headers['content-type'] == 'application/octet-stream'
     assert 'attachment' in reply.headers['content-disposition'] and NAME in reply.headers['content-disposition']
-    assert set(p.name for p in folder.iterdir()) == {*packages, NAME}
+    assert set(p.name for p in folder.iterdir()) == {package, WHEEL.name, NAME}
 
 
 def test_release_links_and_switch_work_even_without_local_files(release):
@@ -85,12 +86,12 @@ def test_release_links_and_switch_work_even_without_local_files(release):
 
     client, _ = release
     assert not listing(client)
-    latest = "https://github.com/lovegavin/Operon/releases/latest"
+    latest = "https://github.com/lovegavin/OperonSI/releases/latest"
     url = "/downloads"
     for locale, preferred, switch, title in (
-        ("en", "en-US", "zh", "Download Operon Studio"),
-        ("zh-CN", "en-US", "en", "下载 Operon Studio"),
-        ("en", "zh-CN", "zh", "Download Operon Studio"),
+        ("en", "en-US", "zh", "Download OperonSI Studio"),
+        ("zh-CN", "en-US", "en", "下载 OperonSI Studio"),
+        ("en", "zh-CN", "zh", "Download OperonSI Studio"),
     ):
         html = client.get(url, headers={"Accept-Language": preferred}).raise_for_status().text
         assert f'<html lang="{locale}">' in html and f"<h1>{title}</h1>" in html
@@ -107,14 +108,14 @@ def test_release_links_and_switch_work_even_without_local_files(release):
 
 def test_current_windows_installer_is_listed_alongside_portable_downloads(release):
     client, folder = release
-    name = "operon-1.0.0-setup-windows-x86_64.exe"
-    portable = "operon-1.0.0-portable-windows-x86_64.zip"
-    old = ["operon-0.9.0-123-windows-x64-setup.exe", "operon-1.0.0-123-windows-x64-setup.exe"]
+    name = "operonsi-1.0.0-setup-windows-x86_64.exe"
+    portable = "operonsi-1.0.0-portable-windows-x86_64.zip"
+    old = ["operonsi-0.9.0-123-windows-x64-setup.exe", "operonsi-1.0.0-123-windows-x64-setup.exe"]
     data = b"fixture only"
     for filename in (name, portable, *old):
         (folder / filename).write_bytes(data)
-    unsupported = ("operon-1.0.0-setup-linux-x86_64.exe", "operon-1.0.0-setup-windows-x86_64.zip",
-                   "operon-1.0.0-setup-windows-x86_64.exe.txt")
+    unsupported = ("operonsi-1.0.0-setup-linux-x86_64.exe", "operonsi-1.0.0-setup-windows-x86_64.zip",
+                   "operonsi-1.0.0-setup-windows-x86_64.exe.txt")
     for filename in unsupported:
         (folder / filename).write_bytes(data)
         assert client.get("/downloads/" + filename).status_code == 404
@@ -129,7 +130,7 @@ def test_current_windows_installer_is_listed_alongside_portable_downloads(releas
 
 
 def test_runtime_download_rechecks_exact_bytes_and_rejects_links(release, tmp_path):
-    from operon.operator_runtime_asset import FILENAME, SHA256, SIZE
+    from operonsi.operator_runtime_asset import FILENAME, SHA256, SIZE
     from runtime_assets import runtime_path
     from scripts.build_operator_runtime import publish
 
@@ -185,7 +186,7 @@ def test_reference_download_is_rechecked_before_each_read(release, case, tmp_pat
 
 
 def test_reference_is_never_discovered_in_private_storage(tmp_path, monkeypatch):
-    monkeypatch.delenv('OPERON_RELEASES_DIR', raising=False)
+    monkeypatch.delenv('OPERONSI_RELEASES_DIR', raising=False)
     for directory in [tmp_path, tmp_path / 'data/workspaces/owner', tmp_path / 'data/assets']:
         directory.mkdir(parents=True, exist_ok=True)
         (directory / NAME).write_bytes(REFERENCE.read_bytes())
@@ -237,7 +238,7 @@ def published(tmp_path, monkeypatch):
     folder = tmp_path / "发布"
     folder.mkdir()
     entry = build_portable.publish_table_data(folder)
-    monkeypatch.setenv("OPERON_RELEASES_DIR", str(folder))
+    monkeypatch.setenv("OPERONSI_RELEASES_DIR", str(folder))
     return entry
 
 
@@ -250,7 +251,7 @@ _PICK = """
   await mounted;
   const view = releasePage.contentDocument;
   const actions = Array.from(view.querySelectorAll('nav a'), a => a.getAttribute('href'));
-  const latest = 'https://github.com/lovegavin/Operon/releases/latest';
+  const latest = 'https://github.com/lovegavin/OperonSI/releases/latest';
   check(actions.length === 2 && actions[0] === latest &&
     actions[1] === latest.replace('/latest','/tag/operator-libraries'), 'separate release links');
   const widths = [];

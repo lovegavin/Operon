@@ -124,7 +124,7 @@ def cavity_rows(components, lo, spacing, shapes, min_volume):
 
 
 class StructureCavityScanStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_cavity_scan.StructureCavityScanStep.parameters.json"
 
     definition: dict[str, Any] = {

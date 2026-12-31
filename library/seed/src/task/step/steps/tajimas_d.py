@@ -43,7 +43,7 @@ COLUMNS = ["start", "end", "n_variants", "n_segregating", "pi", "theta_w", "taji
 
 
 class TajimasDStep(Step):
-    provider = 'operon-genetics'
+    provider = 'operonsi-genetics'
     parameters_file = 'tajimas_d.TajimasDStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

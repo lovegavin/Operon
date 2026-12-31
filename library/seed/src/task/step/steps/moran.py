@@ -45,7 +45,7 @@ def _single_column(form, sample_dim, feature_dim, value_label):
 class MoranStep(Step):
     """Moran's I for one value column and one distance matrix."""
 
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'moran.MoranStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

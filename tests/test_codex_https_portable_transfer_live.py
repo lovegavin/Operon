@@ -29,7 +29,7 @@ def _analyst(source, path):
     with source.serve() as web:
         _login(web, "owner", source.owner)
         issued = _execute(web, "mcp-token.issue", account="alice", scope=scope, expires="1d")
-        config = issued["mcp_config"]["mcpServers"]["operon"]
+        config = issued["mcp_config"]["mcpServers"]["operonsi"]
         key = dict(key_id=issued["key_id"])
         try:
             web.post("/api/mcp-service", json=key).raise_for_status()
@@ -44,16 +44,16 @@ def _analyst(source, path):
 
 def _provision(peer, required):
     # Supply a separately verified file on the executing host. No transfer via the capsule.
-    peer.shell("Operon/tables install ../" + TABLE_WHEEL, label="install tables")
+    peer.shell("OperonSI/tables install ../" + TABLE_WHEEL, label="install tables")
     entry, = peer.cli("analysis", "assets")["files"]
     assert entry["selector"] == required["selector"] and not entry["verified"]
     digest = entry["selector"]["sha256"]
     peer.shell(f"test $(sha256sum ../m49-regions.csv | cut -d' ' -f1) = {digest}; "
-               f"Operon/operon --json analysis stage-file --path m49-regions.csv --sha256 {digest} "
+               f"OperonSI/operonsi --json analysis stage-file --path m49-regions.csv --sha256 {digest} "
                "--csv-stdin < ../m49-regions.csv", label="stage local table")
     peer.cli("analysis", "link", "--sources", _json({digest: "m49-regions.csv"}))
     assert peer.cli("analysis", "assets")["files"][0]["verified"]
-    peer.shell("Operon/tables remove", label="remove catalog before execution")
+    peer.shell("OperonSI/tables remove", label="remove catalog before execution")
     assert not peer.cli("analysis", "discover")["operators"]
     return digest
 
@@ -70,7 +70,7 @@ def _receive(call, target, run):
 
 
 @native_client
-@pytest.mark.skipif(not (HOST and BUNDLE and SHA and os.getenv("OPERON_TEST_INITIATOR_ARCHIVE")),
+@pytest.mark.skipif(not (HOST and BUNDLE and SHA and os.getenv("OPERONSI_TEST_INITIATOR_ARCHIVE")),
                     reason="Dedicated Linux test peer and both portable packages required")
 def test_native_client_collects_six_steps_after_peer_only_asset_repair(tmp_path, request, record_property):
     started = time.monotonic()
@@ -95,7 +95,7 @@ def test_native_client_collects_six_steps_after_peer_only_asset_repair(tmp_path,
             review = _ask(call, "review", **selection)
             assert review["analysis_submission"] and not review["sent"] and review["cost"] == 0
             assert review["steps"] == 6 and len(review["inputs"]) == 2 and len(review["operators"]) == 4
-            peer.shell("test ! -e Operon/workspace/data/incoming", label="no plan before confirmation")
+            peer.shell("test ! -e OperonSI/workspace/data/incoming", label="no plan before confirmation")
             first = _ask(call, "delegate", **selection, confirmation=review["confirmation"], request_id="first")
             failed = first["run_id"]
             assert _receive(call, target, failed) == "failed"
@@ -131,7 +131,7 @@ def test_native_client_collects_six_steps_after_peer_only_asset_repair(tmp_path,
         assert before == plan.read_bytes()
         expected = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in [plan, *directory.glob("*.json")]}
         assert set(expected) == {"plan.json", failed + ".json", run + ".json"}
-        proof = peer.shell("cd Operon/workspace/data; test ! -e analysis; "
+        proof = peer.shell("cd OperonSI/workspace/data; test ! -e analysis; "
                            "test -z \"$(find incoming -path '*/cache/*' -print -quit)\"; "
                            "sha256sum incoming/*/capsules/*/plan.json incoming/*/capsules/*/runs/*.json",
                            label="compare frozen plan and both records").stdout.splitlines()

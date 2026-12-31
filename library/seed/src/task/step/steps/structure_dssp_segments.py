@@ -159,7 +159,7 @@ def resolve_binary(name: str) -> str:
     if found:
         return found
     try:
-        from operon.dependencies import find_tool
+        from operonsi.dependencies import find_tool
     except Exception:  # pragma: no cover - the application package is optional
         return name
     try:
@@ -196,8 +196,8 @@ def ccd_directory(binary: str, override: str = "") -> str:
         candidates.append(Path(binary).resolve().parent.parent / "share" / "libcifpp")
     except OSError:  # pragma: no cover - a bare name has no parent
         pass
-    candidates.append(Path.home() / ".local" / "share" / "operon" / "resources" / "ccd")
-    candidates.append(Path.home() / ".local" / "share" / "operon" / "external" / "ccd")
+    candidates.append(Path.home() / ".local" / "share" / "operonsi" / "resources" / "ccd")
+    candidates.append(Path.home() / ".local" / "share" / "operonsi" / "external" / "ccd")
     for candidate in candidates:
         if (candidate / "components.cif").is_file():
             return str(candidate)
@@ -244,7 +244,7 @@ def run_dssp(binary: str, structure: Path, workdir: Path, *, timeout: int = 300,
 
 
 class StructureDsspSegmentsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_dssp_segments.StructureDsspSegmentsStep.parameters.json"
 
     definition = {

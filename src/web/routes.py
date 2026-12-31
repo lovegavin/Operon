@@ -12,15 +12,15 @@ import sys
 import uuid
 
 from .storage import FileLock, atomic_json
-from operon.parameter_values import read_values
-from operon.libraries.binding import backfill_graph
+from operonsi.parameter_values import read_values
+from operonsi.libraries.binding import backfill_graph
 from .parameters import freeze_graph, split_graph, restore_graph, split_execution, restore_execution
 
 from .models import (Graph, GraphEdge, RouteDefinition, RouteInterface, RouteInput,
                      RouteOutput, SavedWorkflow, Workspace, LibraryState)
 
 
-from operon.planning.route_expansion import (fail, port_index, output_names, require_route,
+from operonsi.planning.route_expansion import (fail, port_index, output_names, require_route,
     check_interface, prepare_interface, expand_routes)
 
 
@@ -160,7 +160,7 @@ class RouteLibrary:
                 from src.reader import primary_ext
                 for node in checked.nodes:
                     if node.kind == "source" and node.source is not None:
-                        from operon.reader_selection import candidates
+                        from operonsi.reader_selection import candidates
                         choices = candidates(catalog['readers'], node.source.path, node.source.reader)
                         if len(choices) > 1 and node.source.dims:
                             wanted = len(node.source.dims)
@@ -221,7 +221,7 @@ class RouteLibrary:
 
     def install_builtins(self):
         """Seed shipped routes once. Removal/disable and user edits survive boots."""
-        from operon.library_location import asset_path
+        from operonsi.library_location import asset_path
         path = asset_path('src/web/builtin_routes.json')
         bundle = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {'routes': []}
         with self.lock:
@@ -244,7 +244,7 @@ class RouteLibrary:
                         self._write_saved(saved)
                         self.saved[item.id], self.registered[item.id] = saved, item
                     except GraphError as exc:
-                        print(f"Operon: skipping incompatible built-in route {item.id}: {exc}", file=sys.stderr)
+                        print(f"OperonSI: skipping incompatible built-in route {item.id}: {exc}", file=sys.stderr)
                 installed.add(item.id)
             self._write(self.directory / "registry.json", [r.model_dump(mode="json") for r in self.registered.values()])
             self._write(receipt, sorted(installed))
@@ -264,4 +264,4 @@ class RouteLibrary:
         except FileNotFoundError:
             return None
         except ValueError as exc:
-            fail("Workspace is invalid or uses an older graph protocol. Close Studio and run operon migrate; the file has been preserved. " + str(exc))
+            fail("Workspace is invalid or uses an older graph protocol. Close Studio and run operonsi migrate; the file has been preserved. " + str(exc))

@@ -6,21 +6,21 @@ from pathlib import Path
 
 import pytest
 
-from operon import analysis
-from operon.accounts import Accounts
-from operon.libraries import installer
-from operon.libraries.manifest import LibraryError
+from operonsi import analysis
+from operonsi.accounts import Accounts
+from operonsi.libraries import installer
+from operonsi.libraries.manifest import LibraryError
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_no_alternate_interpreter_package_or_reference_build():
-    spec = importlib.util.find_spec("operon.slots")
+    spec = importlib.util.find_spec("operonsi.slots")
     # A previously used checkout may retain an empty bytecode cache directory.
     assert spec is None or spec.origin is None
     for name in ("installer", "manifest", "package"):
-        assert not (ROOT / "operon" / "slots" / (name + ".py")).exists()
+        assert not (ROOT / "operonsi" / "slots" / (name + ".py")).exists()
     assert not (ROOT / "scripts/build_reference_slot.py").exists()
     assert not (ROOT / "slots/python/payload/slot_main.py").exists()
     assert not (ROOT / "slots/python/slot-manifest.json").exists()

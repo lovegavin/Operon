@@ -10,9 +10,9 @@ def build(root, application, library, output):
     root, application, output = map(Path, (root, application, output))
     library = Path(library) if library else None
     version = tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))['project']['version']
-    if application.name != f'operon_studio-{version}-py3-none-any.whl':
+    if application.name != f'operonsi_studio-{version}-py3-none-any.whl':
         raise ValueError('Application wheel must match the source release version')
-    if library and (not library.name.startswith('operon_builtin_library-') or library.suffix != '.whl'):
+    if library and (not library.name.startswith('operonsi_builtin_library-') or library.suffix != '.whl'):
         raise ValueError('Expected the independently versioned factory library wheel')
     files = {'wheels/' + p.name: p.read_bytes() for p in (application, library) if p}
     for name in ('LICENSE', 'NOTICE', 'scripts/install_server.py', 'scripts/install_server.sh'):
@@ -36,12 +36,12 @@ exec bash "$bundle_dir/scripts/install_server.sh" \\
 '''.replace('  --library-wheel "$bundle_dir/wheels/LIBRARY" ',
              '  --library-wheel "$bundle_dir/wheels/LIBRARY" ' if library else '  ')
       .replace('APP', application.name).replace('LIBRARY', library.name if library else '')).encode()
-    files['README.md'] = f'''# Operon {version} Linux server
+    files['README.md'] = f'''# OperonSI {version} Linux server
 
 From this extracted directory:
 
 ```sh
-bash install.sh --prefix "$HOME/apps/operon" --result "$PWD/server-install.json"
+bash install.sh --prefix "$HOME/apps/operonsi" --result "$PWD/server-install.json"
 ```
 
 The installer selects the included application and any explicitly bundled independent
@@ -51,16 +51,16 @@ Linux x86_64 can bootstrap a checksum-verified private Python without sudo. Use
 `--python` and `--wheel-dir` for a supplied Python and offline dependency wheels.
 
 Read `install_dir`, `workspace`, `command` and `log` from the result JSON. An
-occupied prefix uses an Operon child; it is not necessarily the requested path.
+occupied prefix uses an OperonSI child; it is not necessarily the requested path.
 Reinstallation retains workspace data and creates a fresh runtime generation.
 
 ```sh
-"$HOME/apps/operon/bin/operon" --version
-mkdir -p "$HOME/apps/operon/workspace"
-cp -R examples/workflows/script_pipeline "$HOME/apps/operon/workspace/demo"
-"$HOME/apps/operon/bin/operon" environment check "$HOME/apps/operon/workspace/demo/workflow.yaml"
-"$HOME/apps/operon/bin/operon" run "$HOME/apps/operon/workspace/demo/workflow.yaml" --progress --brief
-"$HOME/apps/operon/bin/operon" service stop
+"$HOME/apps/operonsi/bin/operonsi" --version
+mkdir -p "$HOME/apps/operonsi/workspace"
+cp -R examples/workflows/script_pipeline "$HOME/apps/operonsi/workspace/demo"
+"$HOME/apps/operonsi/bin/operonsi" environment check "$HOME/apps/operonsi/workspace/demo/workflow.yaml"
+"$HOME/apps/operonsi/bin/operonsi" run "$HOME/apps/operonsi/workspace/demo/workflow.yaml" --progress --brief
+"$HOME/apps/operonsi/bin/operonsi" service stop
 ```
 
 The example uses standard-library Python scripts. Scientific dependencies are
@@ -75,7 +75,7 @@ and [release notes](docs/releases/v{version}.md).
     output.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(output, 'x', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for name, data in sorted(files.items()):
-            item = zipfile.ZipInfo(f'Operon-{version}-Server/{name}')
+            item = zipfile.ZipInfo(f'OperonSI-{version}-Server/{name}')
             item.create_system = 3
             item.external_attr = (0o100755 if name.endswith('.sh') else 0o100644) << 16
             item.compress_type = zipfile.ZIP_DEFLATED

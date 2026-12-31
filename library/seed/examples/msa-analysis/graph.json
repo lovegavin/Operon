@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Multiple sequence alignment statistics (Pfam kinase and Rfam SSU)",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/msa_analysis",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/msa_analysis",
     "nodes": [
       {
         "id": "protein_msa",
@@ -53,7 +53,7 @@
         "id": "msa_column_stats_1",
         "kind": "operator",
         "operator": "msa_column_stats",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Alignment column statistics",
         "position": {
@@ -75,7 +75,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -100,7 +100,7 @@
         "id": "msa_consensus_3",
         "kind": "operator",
         "operator": "msa_consensus",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Alignment consensus sequence",
         "position": {
@@ -122,7 +122,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -147,7 +147,7 @@
         "id": "msa_identity_matrix_5",
         "kind": "operator",
         "operator": "msa_identity_matrix",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Alignment identity matrix",
         "position": {
@@ -167,7 +167,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -192,7 +192,7 @@
         "id": "msa_trim_7",
         "kind": "operator",
         "operator": "msa_trim",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Trim alignment columns and rows",
         "position": {
@@ -214,7 +214,7 @@
         "id": "export_results_8",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -239,7 +239,7 @@
         "id": "msa_column_stats_9",
         "kind": "operator",
         "operator": "msa_column_stats",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Alignment column statistics",
         "position": {
@@ -261,7 +261,7 @@
         "id": "export_results_10",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -286,7 +286,7 @@
         "id": "msa_consensus_11",
         "kind": "operator",
         "operator": "msa_consensus",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Alignment consensus sequence",
         "position": {
@@ -308,7 +308,7 @@
         "id": "export_results_12",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

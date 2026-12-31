@@ -56,7 +56,7 @@ PARTIAL = r"""
 
 @pytest.mark.parametrize("live_studio", [PARTIAL], indirect=True, ids=["partial"])
 def test_partial_plan_warning_survives_language_switch_then_clears_after_repair(live_studio, record_property):
-    from operon.assets.plan import plan_path
+    from operonsi.assets.plan import plan_path
 
     observations, resume, accounts, _ = live_studio
     assert observations.get(timeout=45) == {"probe": "prepare"}

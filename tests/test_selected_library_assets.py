@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from operon import analysis, analysis_catalog, root_modules
-from operon.accounts import Accounts
-from operon.assets import AssetError, blob_store, library_files, plan, saved
-from operon.libraries import LibraryError, deploy_assets, install_library
+from operonsi import analysis, analysis_catalog, root_modules
+from operonsi.accounts import Accounts
+from operonsi.assets import AssetError, blob_store, library_files, plan, saved
+from operonsi.libraries import LibraryError, deploy_assets, install_library
 from library_fixtures import legacy_wheel
 from sales_library import (FILES, NAME, RUNTIME, RUNTIME_REF, VERSION, _install, _requirement,
                            _source, _write, asset_bytes)
@@ -131,8 +131,8 @@ def _snapshot(data, keys, sources, *, building=True):
 @pytest.mark.parametrize("separate,union", [(True, False), (False, True), (True, True), (False, False)])
 def test_capsule_sources_use_the_same_verified_wheel_as_the_code(
         tmp_path, monkeypatch, record_property, separate, union):
-    from operon.libraries.installer import library_path
-    from operon.libraries.package import WHEEL_DIST
+    from operonsi.libraries.installer import library_path
+    from operonsi.libraries.package import WHEEL_DIST
 
     data = tmp_path / "data"
     _install(tmp_path, "https://example.invalid", separate=separate, union=union)
@@ -379,7 +379,7 @@ def test_missing_files_require_bound_approval_and_complete_byte_checks(
         tmp_path, accounts, local_mirror, record_property, monkeypatch):
     import mimetypes
 
-    from operon.libraries import fetch_library_assets
+    from operonsi.libraries import fetch_library_assets
 
     monkeypatch.setattr(mimetypes, "guess_type", lambda name: ("application/vnd.ms-excel", None))
     data, doc, path, user, admin, local = _prepare(tmp_path, accounts, local_mirror)
@@ -443,9 +443,9 @@ def test_missing_files_require_bound_approval_and_complete_byte_checks(
 
 @pytest.mark.parametrize("defect", ["redirect", "edited-url", "missing-library", "tampered-package", "foreign-library"])
 def test_no_unapproved_network_acquisition(tmp_path, accounts, local_mirror, defect):
-    from operon.libraries import uninstall_library
-    from operon.libraries.installer import library_path
-    from operon.libraries.package import WHEEL_DIST
+    from operonsi.libraries import uninstall_library
+    from operonsi.libraries.installer import library_path
+    from operonsi.libraries.package import WHEEL_DIST
 
     data, doc, path, _, admin, _ = _prepare(tmp_path, accounts, local_mirror)
     url, content, calls = local_mirror
@@ -502,7 +502,7 @@ def test_shared_bytes_cannot_hide_a_changed_source_even_on_complete_reuse(
 
 
 def test_selected_host_only_and_real_mirror_fallback(tmp_path, accounts, local_mirror):
-    from operon.libraries import fetch_library_assets
+    from operonsi.libraries import fetch_library_assets
 
     url, content, calls = local_mirror
     folder = tmp_path / "source"
@@ -541,18 +541,18 @@ def test_selected_host_only_and_real_mirror_fallback(tmp_path, accounts, local_m
 def test_table_selection_requires_the_same_implementations_when_saving(tmp_path, accounts, monkeypatch, record_property):
     import shutil
 
-    from operon import root_cli
+    from operonsi import root_cli
 
     user = accounts.create("selector", "agent")
     token = accounts.login("selector", user["password"], "test", "cli")["token"]
     data = tmp_path / "data"
     ws = analysis.Workspace(data, user["account"])
-    example = analysis.discover(library_id="tables", library_version="1.4.1", operator_id="table.m49_region")["example"]
+    example = analysis.discover(library_id="tables", library_version="1.4.2", operator_id="table.m49_region")["example"]
     saved_graph = ws.save(json.dumps(example["graph"]))
     capsule = ws.build(saved_graph["revision"], json.dumps(example["inputs"]))["capsule_id"]
     _install(tmp_path, "https://example.invalid")
     selection = ("--library", "tables", "--operators", "table.m49_region,table.group")
-    references = {f"tables@1.4.1:{op}": {"library_id": "tables", "library_version": "1.4.1", "operator_id": op}
+    references = {f"tables@1.4.2:{op}": {"library_id": "tables", "library_version": "1.4.2", "operator_id": op}
                   for op in ("table.group", "table.m49_region")}
     rejected = {}
 
@@ -577,17 +577,17 @@ def test_table_selection_requires_the_same_implementations_when_saving(tmp_path,
 
     ctx = {"root": tmp_path, "data": data, "account": "selector", "role": "agent"}
     legacy = {"module": "asset", "kind": "resolve", "library": "tables", "operators": "table.group",
-              "version": "1.4.1", "expected_implementations": {"table.group": "1.0.1"}, "save": True}
+              "version": "1.4.2", "expected_implementations": {"table.group": "1.0.1"}, "save": True}
     assert root_modules.handle(legacy, ctx)["code"] == "invalid_plan"
     resolve(*selection, case="missing-version", error="invalid_plan")
     resolve(*selection, "--version", "1.0.0", case="wrong-version", error="library_not_installed")
     resolve("--library", NAME, "--version", VERSION, "--operators", "table.group",
             case="other", error="operator_not_found")
-    resolve("--capsule", capsule, "--version", "1.4.1", case="capsule", error="invalid_plan")
-    resolve("--library", "tables", "--version", "1.4.1", "--operators", "table.group,table.group",
+    resolve("--capsule", capsule, "--version", "1.4.2", case="capsule", error="invalid_plan")
+    resolve("--library", "tables", "--version", "1.4.2", "--operators", "table.group,table.group",
             case="duplicate", error="invalid_argument")
     assert not snapshot()
-    current = resolve(*selection, "--version", "1.4.1")
+    current = resolve(*selection, "--version", "1.4.2")
     assert current["source"]["implementations"] == references
     changed = tmp_path / "changed-tables"
     shutil.copytree(analysis.TABLES, changed)
@@ -595,11 +595,11 @@ def test_table_selection_requires_the_same_implementations_when_saving(tmp_path,
     metadata.write_text(json.dumps({**json.loads(metadata.read_bytes()), "library_version": "1.0.1"}),
                         encoding="utf-8")
     monkeypatch.setattr(analysis, "TABLES", changed)
-    resolve(*selection, "--version", "1.4.1", case="changed", error="library_invalid")
+    resolve(*selection, "--version", "1.4.2", case="changed", error="library_invalid")
     frozen = resolve("--capsule", capsule)
     assert {item["operator_id"] for item in frozen["source"]["implementations"].values()} == {
         "table.m49_region", "chart.bar", "report.summary"}
-    assert frozen["source"]["implementations"]["tables@1.4.1:table.m49_region"] == references["tables@1.4.1:table.m49_region"]
+    assert frozen["source"]["implementations"]["tables@1.4.2:table.m49_region"] == references["tables@1.4.2:table.m49_region"]
     assert frozen["entries"] == current["entries"] and frozen["plan_id"] != current["plan_id"]
     assert len(snapshot()) == 2
     record_property("pinned_table_selection", json.dumps(dict(current=current, frozen=frozen, rejected=rejected,

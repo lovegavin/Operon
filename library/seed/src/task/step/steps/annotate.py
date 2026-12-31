@@ -52,7 +52,7 @@ from src.task.step.base import Step
 
 class AnnotateStep(Step):
     """Attach reference fields onto a target by key label."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'annotate.parameters.json'
     definition = {
         'protocol_revision': '1.0',

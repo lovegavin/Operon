@@ -12,7 +12,7 @@ import sys
 
 import pytest
 
-from operon.accounts import Accounts, AccountsError, REMOTE_SESSION_PREFIX, REMOTE_SESSION_SCHEMA
+from operonsi.accounts import Accounts, AccountsError, REMOTE_SESSION_PREFIX, REMOTE_SESSION_SCHEMA
 
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -87,32 +87,35 @@ def test_login_and_issue_store_only_digests_across_restart(tmp_path):
 
 
 def test_real_peer_endpoint_migrates_on_first_access_and_rechecks_revocation(tmp_path, monkeypatch):
-    for name in ("OPERON_ROOT", "OPERON_DATA", "OPERON_DATA_ROOT", "OPERON_SECRETS"):
+    for name in ("OPERONSI_ROOT", "OPERONSI_DATA", "OPERONSI_DATA_ROOT", "OPERONSI_SECRETS"):
         monkeypatch.delenv(name, raising=False)
     root = tmp_path / "迁移 peer"
     accounts = _accounts(root, now=None)
     password = accounts.create("worker")["password"]
 
+    from fastapi.testclient import TestClient
+    from src.web.v0 import create_app
+
+    pin = ""
+    client = TestClient(create_app(root), base_url="https://localhost")
+
     def request(method, **params):
-        proc = subprocess.run(
-            [sys.executable, "-B", "-m", "operon.entry", "--root", str(root), "__remote-exec"],
-            input=json.dumps({"method": method, "params": params}).encode(),
-            capture_output=True, check=True, timeout=30,
-        )
-        assert password.encode() not in proc.stdout + proc.stderr
-        assert REMOTE_SESSION_PREFIX.encode() not in proc.stderr
+        response = client.post("/api/compute/access", json={"method": method, "params": params, "root_id": pin})
+        assert response.status_code == 200 and password not in response.text
+        assert response.headers["cache-control"] == "no-store"
         if method != "auth.login":
-            assert REMOTE_SESSION_PREFIX.encode() not in proc.stdout
-        return json.loads(proc.stdout)
+            assert REMOTE_SESSION_PREFIX not in response.text
+        return response.json()
 
     pin = request("root.info")["result"]["root_id"]
     signed_in = request("auth.login", account="worker", password=password)["result"]
-    assert set(signed_in) == {"session_token", "account", "expires_at"}
+    assert set(signed_in) == {"session_token", "account", "expires_at", "analysis_submission", "root_id", "binding"}
+    assert signed_in["analysis_submission"] is True and signed_in["root_id"] == pin
     token = signed_in["session_token"]
     current = _rows(accounts)
     _write_index(accounts, {token: current[_digest(token)]})
     access = request("compute.access", remote_session=token)["result"]
-    assert access["account"] == "worker" and access["compute_granted"] is False
+    assert access["account"] == "worker" and access["analysis_submission"]
     assert _rows(accounts) == current
     signout = {"remote_session": token, "expected_root_id": pin, "expected_account": "worker",
                "expected_expires_at": signed_in["expires_at"]}
@@ -259,7 +262,7 @@ def test_crash_before_migration_replace_keeps_original_and_releases_lock(tmp_pat
     _write_index(accounts, {token: _legacy_row(accounts)})
     before = accounts.remote_sessions_path.read_bytes()
     code = """
-from operon.accounts import Accounts
+from operonsi.accounts import Accounts
 from pathlib import Path
 import os, sys
 

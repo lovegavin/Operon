@@ -11,7 +11,7 @@ from ._matrix_common import matrix
 
 
 class QuantileTransformStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'quantile_transform.QuantileTransformStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

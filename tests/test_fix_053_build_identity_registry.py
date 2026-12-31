@@ -11,13 +11,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from operon.build_identity import library_identity
+from operonsi.build_identity import library_identity
 
 
 def _seed(root: Path, descriptors):
-    index = root / "library/seed/operon/builtin_packages.json"
+    index = root / "library/seed/operonsi/builtin_packages.json"
     index.parent.mkdir(parents=True, exist_ok=True)
-    index.write_text(json.dumps({"packages": [{"name": "operon-core",
+    index.write_text(json.dumps({"packages": [{"name": "operonsi-core",
                                                "version": "2.6.4",
                                                "descriptors": descriptors}]}),
                      encoding="utf-8")
@@ -29,7 +29,7 @@ def _registry(root: Path, descriptors):
     registry.parent.mkdir(parents=True, exist_ok=True)
     registry.write_text(json.dumps({
         "protocol_version": 1,
-        "packages": [{"name": "operon-core", "version": "2.6.4"}],
+        "packages": [{"name": "operonsi-core", "version": "2.6.4"}],
         "descriptors": descriptors,
         "libraries": {"main-v2.6.4": {"name": "main-v2.6.4"}},
         "library_release": {"library_version": "2.6.4"},

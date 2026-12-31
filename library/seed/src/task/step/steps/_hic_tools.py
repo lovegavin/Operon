@@ -1,8 +1,8 @@
-"""Hi-C adapters. Scientific algorithms belong to BWA/open2c, not Operon."""
+"""Hi-C adapters. Scientific algorithms belong to BWA/open2c, not OperonSI."""
 from pathlib import Path
 import json
 
-from operon.tool_runner import ToolRunner
+from operonsi.tool_runner import ToolRunner
 
 
 def input_path(ctx, value):

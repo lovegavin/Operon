@@ -5,10 +5,10 @@ import shutil
 
 import pytest
 
-from operon import analysis
-from operon.capsules import frozen, interpreter
-from operon.capsules.sources import collect
-from operon.libraries import LibraryError, install_library, uninstall_library
+from operonsi import analysis
+from operonsi.capsules import frozen, interpreter
+from operonsi.capsules.sources import collect
+from operonsi.libraries import LibraryError, install_library, uninstall_library
 from library_fixtures import counter_entry, counting_wheel, ledger_dependency, legacy_wheel
 from test_fixed_library_package import make_package
 from test_library_graph_binding import RAW, TABLES, _graph, _install, _install_table_packages, _legacy_review, ws
@@ -47,7 +47,7 @@ def test_dependency_check_uses_only_the_requested_release(ws, helper_release, re
     incomplete = ws.save(json.dumps(_graph(other)))
     assert _attempt(ws, incomplete, incomplete=True) == {"error": "build_failed"}
     assert not ws.capsules.exists()
-    saved = ws.save(json.dumps(_graph(helper_release)))
+    saved = ws.save(json.dumps(_graph(helper_release)), base_revision=incomplete["revision"])
     both = _attempt(ws, saved)
     uninstall_library(ws.data, "prices", other)
     single = _attempt(ws, saved)
@@ -81,8 +81,9 @@ def test_damaged_standalone_installation_does_not_shadow_a_distinct_version(ws, 
     example = analysis.discover()["example"]
     original = ws.save(json.dumps(example["graph"]))
     with pytest.raises(LibraryError) as conflict:
-        _install_table_packages(ws, change="source", version="1.2.0")
-    assert conflict.value.code == "library_identity_conflict"
+        _install_table_packages(ws, change="source")
+    # Current releases reject mismatched validation evidence at packaging time.
+    assert conflict.value.code == "library_manifest_invalid" and conflict.value.field == "operators"
     root, doc = make_package(ws.data.parent, library="tables", version="2.5.0")
     doc["operators"][0]["id"] = "table.group"
     (root / "library.json").write_text(json.dumps(doc), encoding="utf-8")
@@ -98,7 +99,7 @@ def test_damaged_standalone_installation_does_not_shadow_a_distinct_version(ws, 
     report = analysis.discover(data=ws.data)
     assert "table.group" in report["table_library"]["invalid"]
     assert identity in report["unsupported_operators"]
-    for call in (lambda: analysis.discover(data=ws.data, library_id="tables", operator_id="table.group", library_version="1.3.0"),
+    for call in (lambda: analysis.discover(data=ws.data, library_id="tables", operator_id="table.group", library_version="1.4.2"),
                  lambda: ws.save(json.dumps(example["graph"])),
                  lambda: ws.build(original["revision"], json.dumps(example["inputs"]))):
         with pytest.raises(analysis.AnalysisError) as rejected:
@@ -153,7 +154,7 @@ def test_different_releases_do_not_merge_or_shadow_source(ws, record_property):
     original = _attempt(ws, saved)
     assert original["operators"] == [("prices", "2.0.0", "prices.count")]
     assert len(original["sources"]) == 2
-    other = ws.save(json.dumps(_graph("4.0.0")))
+    other = ws.save(json.dumps(_graph("4.0.0")), base_revision=saved["revision"])
     unaffected = _attempt(ws, other)
     assert unaffected["operators"] == [("prices", "4.0.0", "prices.count")]
     assert len(unaffected["sources"]) == 1
@@ -195,9 +196,11 @@ def test_missing_module_in_installed_namespace_cannot_freeze(ws, statement, reco
     # A sibling can still be selected and reviewed from a pre-evidence capsule.
     other = _graph()
     other["nodes"][0]["operator"]["operator_id"] = "prices.length"
-    capsule = _legacy_review(ws, ws.save(json.dumps(other)), RAW)
+    capsule = _legacy_review(ws, ws.save(json.dumps(other), base_revision=saved["revision"]), RAW)
     original = json.loads((ws.capsules / capsule / "plan.json").read_bytes())
-    assert list(frozen.verify(original)[2]) == [("prices", "2.0.0", "prices.length")]
+    assert list(frozen.inspect_history(original)[2]) == [("prices", "2.0.0", "prices.length")]
+    with pytest.raises(ValueError):
+        frozen.verify(original)
 
 
 def test_declared_external_namespace_and_stdlib_do_not_require_library_source(ws):

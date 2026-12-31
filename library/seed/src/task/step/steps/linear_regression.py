@@ -5,7 +5,7 @@ from ._ml_common import _RegressionBase
 
 
 class LinearRegressionStep(_RegressionBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'linear_regression.LinearRegressionStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

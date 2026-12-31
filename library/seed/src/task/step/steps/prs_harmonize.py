@@ -20,7 +20,7 @@ def _file_path(artifact, operator, formats):
 
 
 class PrsHarmonizeStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "prs_harmonize.parameters.json"
     definition = {
         'protocol_revision': '1.0',

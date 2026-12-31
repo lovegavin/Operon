@@ -9,7 +9,7 @@ from ._matrix_common import matrix, projection
 
 
 class IsomapStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'isomap.IsomapStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

@@ -10,14 +10,14 @@ from random import Random
 
 import pytest
 
-from operon import analysis, analysis_trace
-from operon.capsules import exchange
+from operonsi import analysis, analysis_trace
+from operonsi.capsules import exchange
 from test_public_case_matrix import TOLERANCE, _hash, _raw, _tree, _write
 from test_spatial_capsule import installed
 from test_spatial_factorial import _case, _inputs
 from test_spatial_factorial_reference import _deviation
 
-pytestmark = pytest.mark.skipif(not os.getenv("OPERON_CONTROL_OUT"), reason="Requires original public inputs")
+pytestmark = pytest.mark.skipif(not os.getenv("OPERONSI_CONTROL_OUT"), reason="Requires original public inputs")
 
 
 def _save(ws, out, name, graph, inputs):
@@ -27,7 +27,7 @@ def _save(ws, out, name, graph, inputs):
     cap = ws.build(revision, json.dumps(inputs))["capsule_id"]
     record = ws.run(cap, retain_forms=True)
     assert record["status"] == "succeeded" and not record.get("reused_steps")
-    files = ws.export_capsule(cap, record["run_id"], format="operon")["files"]
+    files = ws.export_capsule(cap, record["run_id"], format="operonsi")["files"]
     hashes = {}
     for file, entry in files.items():
         data = exchange.decode(entry["content"]) if file == exchange.NAME else entry["content"].encode()
@@ -80,7 +80,7 @@ def test_known_tree_edits_and_unaffected_branches(installed, record_property):
     import scipy
     import sklearn
 
-    out = Path(os.environ["OPERON_CONTROL_OUT"]) / "trees"
+    out = Path(os.environ["OPERONSI_CONTROL_OUT"]) / "trees"
     out.mkdir(parents=True)
     raw = _raw("tree_traits")["trees"]
     header, *rows = raw.splitlines(keepends=True)
@@ -191,7 +191,7 @@ def test_fixed_missing_locations_and_partition_controls(installed, record_proper
     import sklearn
     from sklearn.metrics import adjusted_rand_score
 
-    out = Path(os.environ["OPERON_CONTROL_OUT"]) / "spatial"
+    out = Path(os.environ["OPERONSI_CONTROL_OUT"]) / "spatial"
     out.mkdir(parents=True)
     raw = _inputs()
     table = pd.read_csv(StringIO(raw["reference"]), dtype=str, keep_default_na=False)

@@ -13,7 +13,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class ChiSquareGofStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """One-sample chi-square test against expected relative frequencies."""
     parameters_file = 'chi_square_gof.ChiSquareGofStep.parameters.json'
     definition = {

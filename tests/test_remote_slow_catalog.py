@@ -6,12 +6,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.remote.client import SSHConnection, RemoteError
-from operon.remote.protocol import frames, Decoder
+from operonsi.remote.client import SSHConnection, RemoteError
+from operonsi.remote.protocol import frames, Decoder
 
 
 def test_slow_valid_response_exceeds_old_absolute_deadline(monkeypatch):
-    import operon.remote.client as module
+    import operonsi.remote.client as module
     clock, lines = [0.0], deque()
     payload = random.Random(19).randbytes(8000).hex()
     def transmit(request, direction, write, read):

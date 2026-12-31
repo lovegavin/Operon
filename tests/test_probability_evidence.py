@@ -12,8 +12,8 @@ import subprocess
 
 import pytest
 
-from operon.capsules import interpreter, validation
-from operon.libraries.manifest import operator_declaration
+from operonsi.capsules import interpreter, validation
+from operonsi.libraries.manifest import operator_declaration
 from runtime_assets import install
 from scripts import build_probability_library as library
 from scripts.check_form_info import check_writes
@@ -118,7 +118,7 @@ def r_controls():
         rows, _ = _order(inputs["form"])
         requests.append([params.get("lambda", 0.5), *(row[-1] for row in rows)])
     requests.extend([[lam] + [0.01]*8 for lam in (0.25, 0.5, 0.75)])
-    result = subprocess.run([os.environ["OPERON_QVALUE_R"], "--vanilla", "--slave", "-f", str(R_SCRIPT)],
+    result = subprocess.run([os.environ["OPERONSI_QVALUE_R"], "--vanilla", "--slave", "-f", str(R_SCRIPT)],
                             input="".join(",".join(map(str, values))+"\n" for values in requests),
                             capture_output=True, check=True, text=True, timeout=60)
     first, *answers = result.stdout.splitlines()
@@ -363,7 +363,7 @@ def test_probability_evidence(name, tmp_path, record_property):
     source = (stage / name / "operator.py").read_bytes()
     assert source == library.source(name)
     pair = meta, source.decode()
-    interpreter.check_trusted({("operon-probability", "1.0.0", "probability." + name): pair})
+    interpreter.check_trusted({("operonsi-probability", "1.0.0", "probability." + name): pair})
     receipt = install(data)
     assert meta["environment"] == [meta["python_runtime"]["asset"]] and len(meta["assets"]) == 1
     assert meta["assets"][0]["selector"]["sha256"] == receipt["sha256"]
@@ -394,7 +394,7 @@ def test_storey_control_inputs(record_property):
     controls = json.loads(CONTROL.read_bytes())
     assert controls["script"] == sha256(R_SCRIPT.read_bytes()).hexdigest()
     assert controls["records"][-3:] == [dict(inputs=[lam]+[0.01]*8, outputs=None) for lam in (0.25, 0.5, 0.75)]
-    live = bool(os.environ.get("OPERON_QVALUE_R"))
+    live = bool(os.environ.get("OPERONSI_QVALUE_R"))
     if live:
         assert r_controls() == controls
     record_property("qvalue", json.dumps(dict(live_R=live, sha256=sha256(CONTROL.read_bytes()).hexdigest(),

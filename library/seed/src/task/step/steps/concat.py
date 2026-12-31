@@ -8,7 +8,7 @@ from src.task.step.base import Step
 
 class ConcatStep(Step):
     """Concatenate inputs on axis; align other axes by label or a unique key."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'concat.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -109,7 +109,7 @@ class ConcatStep(Step):
                 labels[label] = offset + pos
             offset += form.data.shape[form.axis(axis)]
         info, axis_info = concat_metadata(aligned, axis)
-        merged = np.concatenate([f.data for f in aligned], axis=ref.axis(axis)).astype(np.float32)
+        merged = np.concatenate([f.data for f in aligned], axis=ref.axis(axis))
         out_labels = {dim: dict(mapping) for dim, mapping in aligned[0].labels.items()}
         out_labels[axis] = labels
         ctx[out_name] = Form(merged, list(ref.dims), out_labels, info, axis_info)

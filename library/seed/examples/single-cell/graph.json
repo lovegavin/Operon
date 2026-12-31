@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "single_cell",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/single_cell",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/single_cell",
     "nodes": [
       {
         "id": "counts",
@@ -34,7 +34,7 @@
         "id": "qc_metrics_1",
         "kind": "operator",
         "operator": "qc_metrics",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "qc_metrics",
         "position": {
@@ -63,7 +63,7 @@
         "id": "describe_2",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {
@@ -78,7 +78,7 @@
         "id": "filter_by_3",
         "kind": "operator",
         "operator": "filter_by",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Filter by metrics",
         "position": {
@@ -106,7 +106,7 @@
         "id": "filter_min_4",
         "kind": "operator",
         "operator": "filter_min",
-        "library": "operon-expression",
+        "library": "operonsi-expression",
         "library_version": "1.0.0",
         "title": "低表达过滤",
         "position": {
@@ -126,7 +126,7 @@
         "id": "normalize_5",
         "kind": "operator",
         "operator": "normalize",
-        "library": "operon-expression",
+        "library": "operonsi-expression",
         "library_version": "1.0.0",
         "title": "归一化",
         "position": {
@@ -146,7 +146,7 @@
         "id": "log_transform_6",
         "kind": "operator",
         "operator": "log_transform",
-        "library": "operon-expression",
+        "library": "operonsi-expression",
         "library_version": "1.0.0",
         "title": "Log",
         "position": {
@@ -165,7 +165,7 @@
         "id": "rank_axis_7",
         "kind": "operator",
         "operator": "rank_axis",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Rank features",
         "position": {
@@ -187,7 +187,7 @@
         "id": "reduce_8",
         "kind": "operator",
         "operator": "reduce",
-        "library": "operon-microbiome",
+        "library": "operonsi-microbiome",
         "library_version": "1.0.0",
         "title": "PCA / PCoA / UMAP / t-SNE",
         "position": {
@@ -209,7 +209,7 @@
         "id": "reduce_9",
         "kind": "operator",
         "operator": "reduce",
-        "library": "operon-microbiome",
+        "library": "operonsi-microbiome",
         "library_version": "1.0.0",
         "title": "PCA / PCoA / UMAP / t-SNE",
         "position": {
@@ -233,7 +233,7 @@
         "id": "cluster_axis_10",
         "kind": "operator",
         "operator": "cluster_axis",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Clustering",
         "position": {
@@ -255,7 +255,7 @@
         "id": "compare_groups_11",
         "kind": "operator",
         "operator": "compare_groups",
-        "library": "operon-expression",
+        "library": "operonsi-expression",
         "library_version": "1.0.0",
         "title": "Group comparison",
         "position": {
@@ -278,7 +278,7 @@
         "id": "scatter_12",
         "kind": "operator",
         "operator": "scatter",
-        "library": "operon-plots",
+        "library": "operonsi-plots",
         "library_version": "1.0.0",
         "title": "散点图",
         "position": {
@@ -305,7 +305,7 @@
         "id": "describe_13",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {
@@ -320,7 +320,7 @@
         "id": "describe_14",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {

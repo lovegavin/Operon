@@ -1,6 +1,6 @@
 {
   "library_id": "tables",
-  "library_version": "1.4.1",
+  "library_version": "1.4.2",
   "operator_id": "report.summary",
   "inputs": {
     "groups": "form"

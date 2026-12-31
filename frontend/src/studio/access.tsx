@@ -72,10 +72,10 @@ function invalidateFromEvent(): void {
 }
 
 if (typeof window !== 'undefined') {
-  // `operon:unauthorized` is dispatched by the API client on a 401,
-  // `operon:session-changed` by the in-memory session token store.
-  window.addEventListener('operon:unauthorized', invalidateFromEvent);
-  window.addEventListener('operon:session-changed', invalidateFromEvent);
+  // `operonsi:unauthorized` is dispatched by the API client on a 401,
+  // `operonsi:session-changed` by the in-memory session token store.
+  window.addEventListener('operonsi:unauthorized', invalidateFromEvent);
+  window.addEventListener('operonsi:session-changed', invalidateFromEvent);
 }
 
 export type IdentityView = {

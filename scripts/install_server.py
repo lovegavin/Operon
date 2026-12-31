@@ -1,4 +1,4 @@
-"""Install, update and uninstall an Operon 1.0.2 release.
+"""Install and update an OperonSI 1.1.1 release.
 
 ``install --source ZIP --install-root PATH`` unpacks the deterministic release
 archive into ``<install>/releases/<build>/``, writes ``current.json``, prepares
@@ -10,11 +10,11 @@ Layout::
     <install>/releases/<build>/...      immutable application tree
     <install>/current.json              {"schema":"installation/1","build":N,...}
     <install>/installation.json         resolved install/data/root paths
-    <install>/bin/operon(.cmd)          launcher -> scripts/host_entry.py
+    <install>/bin/operonsi(.cmd)          launcher -> scripts/host_entry.py
     <data>/data.json                    {"schema":"data/1","build":N,...}
     <data>/root/bootstrap-token         one-time install token (0600, 24 h)
 
-The CLI binds one root directory (``OPERON_ROOT``) to ``<data>/..``; the
+The CLI binds one root directory (``OPERONSI_ROOT``) to ``<data>/..``; the
 installer therefore records the data parent as the root directory instead of
 assuming it equals the installation directory.
 """
@@ -35,12 +35,12 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
-PRODUCT = "1.0.2"
+PRODUCT = "1.1.1"
 INSTALL_SCHEMA = "installation/1"
 DATA_SCHEMA = "data/1"
-UPDATE_STATE_SCHEMA = "operon-update-state/1"
+UPDATE_STATE_SCHEMA = "operonsi-update-state/1"
 RELEASE_SCHEMA = "release/1"
-BOOTSTRAP_SCHEMA = "operon-bootstrap-token/1"
+BOOTSTRAP_SCHEMA = "operonsi-bootstrap-token/1"
 BOOTSTRAP_PREFIX = "bst1_"
 BOOTSTRAP_RANDOM_BYTES = 32
 BOOTSTRAP_TTL_SECONDS = 24 * 3600
@@ -71,15 +71,15 @@ class InstallerError(Exception):
 def default_install_root() -> Path:
     if os.name == "nt":
         base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-        return Path(base) / "Programs" / "Operon"
+        return Path(base) / "Programs" / "OperonSI"
     if sys.platform == "darwin":
-        return Path.home() / "Applications" / "Operon"
-    return Path.home() / ".local" / "opt" / "operon"
+        return Path.home() / "Applications" / "OperonSI"
+    return Path.home() / ".local" / "opt" / "operonsi"
 
 
 def executable_python() -> str:
     """Python used to import the installed release (tests may override)."""
-    return os.environ.get("OPERON_INSTALLER_PYTHON") or sys.executable
+    return os.environ.get("OPERONSI_INSTALLER_PYTHON") or sys.executable
 
 
 def _now() -> str:
@@ -133,7 +133,7 @@ def read_manifest(archive: Path) -> dict:
     fields = {"schema", "product", "version", "build", "data_schema", "entry", "built_at", "files"}
     if (not isinstance(document, dict) or document.keys() != fields
             or document["schema"] != RELEASE_SCHEMA or document["data_schema"] != DATA_SCHEMA
-            or document["product"] != "operon" or document["version"] != PRODUCT
+            or document["product"] != "operonsi" or document["version"] != PRODUCT
             or type(document["build"]) is not int or document["build"] < 0
             or document["entry"] != "scripts/host_entry.py" or not isinstance(document["built_at"], str)
             or not isinstance(document["files"], list)):
@@ -160,11 +160,11 @@ def verify_archive(archive: Path, manifest: dict) -> None:
         if name in declared or name == "release.json":
             raise InstallerError("package_invalid", "duplicate release member")
         declared[name] = item["sha256"]
-    required = {manifest["entry"], "operon/capsules/interpreter.py", "operon/capsules/frozen.py",
-                "operon/capsules/sources.py", "operon/analysis_catalog.py",
-                "operon/backup_files.py", "scripts/install_server.py", "operon/analysis.py",
-                "operon/__init__.py", "operon/__build__.py", "operon/_version.txt", "operon/graphs/bindings.py",
-                "operon/table_wheel.py", "operon/table_data.py", "operon/analysis_files.py",
+    required = {manifest["entry"], "operonsi/capsules/interpreter.py", "operonsi/capsules/frozen.py",
+                "operonsi/capsules/sources.py", "operonsi/analysis_catalog.py",
+                "operonsi/backup_files.py", "scripts/install_server.py", "operonsi/analysis.py",
+                "operonsi/__init__.py", "operonsi/__build__.py", "operonsi/_version.txt", "operonsi/graphs/bindings.py",
+                "operonsi/table_wheel.py", "operonsi/table_data.py", "operonsi/analysis_files.py",
                 "scripts/portable_tables.py", "scripts/tables_entry.py"}
     if not required <= declared.keys():
         raise InstallerError("package_invalid", "missing application components")
@@ -237,7 +237,7 @@ def _root_dir(data_root: Path) -> Path:
 def switch_current(install_root: Path, build: int) -> None:
     _write_json(
         Path(install_root) / "current.json",
-        {"schema": INSTALL_SCHEMA, "product": "operon", "version": PRODUCT,
+        {"schema": INSTALL_SCHEMA, "product": "operonsi", "version": PRODUCT,
          "build": int(build), "switched_at": _now()},
         mode=0o644,
     )
@@ -269,14 +269,14 @@ def _tables_shim(root: Path, launcher: Path, windows: bool) -> None:
             # A .cmd file is decoded by the active console, which may differ
             # from the installer's OEM page. Only the path line needs UTF-8.
             command += (
-                'set "OPERON_PAGE="\r\n'
-                'for /f "tokens=2 delims=:" %%p in (\'chcp\') do set "OPERON_PAGE=%%p"\r\n'
-                'if not defined OPERON_PAGE exit /b 2\r\n'
+                'set "OPERONSI_PAGE="\r\n'
+                'for /f "tokens=2 delims=:" %%p in (\'chcp\') do set "OPERONSI_PAGE=%%p"\r\n'
+                'if not defined OPERONSI_PAGE exit /b 2\r\n'
                 'chcp 65001 >nul || exit /b 2\r\n'
-                f'set "OPERON_TABLES_PY={python}"\r\n'
-                'chcp %OPERON_PAGE% >nul || exit /b 2\r\n'
+                f'set "OPERONSI_TABLES_PY={python}"\r\n'
+                'chcp %OPERONSI_PAGE% >nul || exit /b 2\r\n'
             )
-            python = "%OPERON_TABLES_PY%"
+            python = "%OPERONSI_TABLES_PY%"
         command += f'"{python}" -I -S -B -X utf8 "%~dp0tables_entry.py" %*\r\n'
         publish("tables.cmd", command.encode("utf-8"))
     else:
@@ -311,28 +311,28 @@ def _bin_shims(install_root: Path, *, windows: bool | None = None) -> None:
         except OSError:
             pass
         _tables_shim(install_root, launcher, windows)
-    posix_launchers = (bin_dir / "operon", bin_dir / "operon-host", bin_dir / "tables")
-    windows_launchers = (bin_dir / "operon.cmd", bin_dir / "operon-host.cmd", bin_dir / "tables.cmd")
+    posix_launchers = (bin_dir / "operonsi", bin_dir / "operonsi-host", bin_dir / "tables")
+    windows_launchers = (bin_dir / "operonsi.cmd", bin_dir / "operonsi-host.cmd", bin_dir / "tables.cmd")
     uninstall_sh = install_root / "uninstall.sh"
     if windows:
-        (bin_dir / "operon.cmd").write_text(
+        (bin_dir / "operonsi.cmd").write_text(
             '@echo off\r\n'
-            'set "OPERON_PY=%~dp0..\\python\\python.exe"\r\n'
-            'if not exist "%OPERON_PY%" set "OPERON_PY=python"\r\n'
-            '"%OPERON_PY%" "%~dp0host_entry.py" %*\r\n',
+            'set "OPERONSI_PY=%~dp0..\\python\\python.exe"\r\n'
+            'if not exist "%OPERONSI_PY%" set "OPERONSI_PY=python"\r\n'
+            '"%OPERONSI_PY%" "%~dp0host_entry.py" %*\r\n',
             encoding="utf-8", newline="",
         )
-        (bin_dir / "operon-host.cmd").write_text(
+        (bin_dir / "operonsi-host.cmd").write_text(
             '@echo off\r\n'
-            'set "OPERON_PY=%~dp0..\\python\\python.exe"\r\n'
-            'if not exist "%OPERON_PY%" set "OPERON_PY=python"\r\n'
-            '"%OPERON_PY%" "%~dp0host_entry.py" host run %*\r\n',
+            'set "OPERONSI_PY=%~dp0..\\python\\python.exe"\r\n'
+            'if not exist "%OPERONSI_PY%" set "OPERONSI_PY=python"\r\n'
+            '"%OPERONSI_PY%" "%~dp0host_entry.py" host run %*\r\n',
             encoding="utf-8", newline="",
         )
         for path in (*posix_launchers, uninstall_sh):
             path.unlink(missing_ok=True)
     else:
-        (bin_dir / "operon").write_text(
+        (bin_dir / "operonsi").write_text(
             '#!/bin/sh\n'
             'here="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"\n'
             'py="$here/../python/bin/python3"\n'
@@ -340,7 +340,7 @@ def _bin_shims(install_root: Path, *, windows: bool | None = None) -> None:
             'exec python3 "$here/host_entry.py" "$@"\n',
             encoding="utf-8", newline="",
         )
-        (bin_dir / "operon-host").write_text(
+        (bin_dir / "operonsi-host").write_text(
             '#!/bin/sh\n'
             'here="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"\n'
             'py="$here/../python/bin/python3"\n'
@@ -373,9 +373,9 @@ def _bin_shims(install_root: Path, *, windows: bool | None = None) -> None:
         installer = install_root / "releases" / str(current) / "scripts" / "install_server.py"
         if installer.is_file():
             # Keep the standalone updater's filter next to the updater itself.
-            helper = installer.parents[1] / "operon" / "backup_files.py"
+            helper = installer.parents[1] / "operonsi" / "backup_files.py"
             if helper.is_file():
-                shutil.copyfile(helper, bin_dir / "operon_backup_files.py")
+                shutil.copyfile(helper, bin_dir / "operonsi_backup_files.py")
             shutil.copyfile(installer, bin_dir / "install_server.py")
             try:
                 os.chmod(bin_dir / "install_server.py", 0o755)
@@ -621,7 +621,7 @@ def _studio_build(zip_path: Path) -> int:
 def install_studio(install_root: Path, studio_zip: Path) -> dict:
     """Install the Studios static product under ``<install>/studio``.
 
-    The bundle is the deterministic ``studio-1.0.2-<build>.zip`` produced by
+    The bundle is the deterministic ``studio-1.1.1-<build>.zip`` produced by
     ``scripts/package_studio.py``: exactly ``index.html``, ``app.js`` and
     ``style.css`` at the archive root. The installer validates the bundle,
     records ``studio.json`` and never touches the root data directory.
@@ -688,13 +688,24 @@ def install(source: Path, install_root: Path, data_root: Path | None = None,
             bootstrap_token_out: Path | None = None,
             studio: Path | None = None,
             runtime: Path | None = None,
-            docs: Path | None = None) -> dict:
+            docs: Path | None = None, public_host: str | None = None) -> dict:
+    if public_host is not None:
+        import ipaddress
+        try:
+            public_host = str(ipaddress.ip_address(public_host))
+            if ipaddress.ip_address(public_host).is_unspecified:
+                raise InstallerError("invalid_public_host", "A wildcard is not a public address", EXIT_USAGE)
+        except ValueError:
+            if (not public_host.isascii() or len(public_host) > 253 or public_host.split(".")[-1].isdigit()
+                    or not all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
+                               for label in public_host.split("."))):
+                raise InstallerError("invalid_public_host", "Expected a DNS name or IP without a port", EXIT_USAGE)
     manifest = read_manifest(source)
     verify_archive(source, manifest)
     install_root = Path(install_root)
     _check_writable(install_root)
     destination = release_dir(install_root, manifest["build"])
-    if destination.is_dir() and (destination / "operon" / "version.py").is_file():
+    if destination.is_dir() and (destination / "operonsi" / "version.py").is_file():
         pass  # same build already unpacked: reuse
     else:
         extract_release(source, manifest, destination)
@@ -711,8 +722,10 @@ def install(source: Path, install_root: Path, data_root: Path | None = None,
     data = Path(data_root).resolve() if data_root else install_root / "data"
     root_dir = _root_dir(data)
     token_path = _init_data(data, root_dir, manifest["build"], bootstrap_token_out)
+    if public_host is not None:
+        _write_json(data / "public-host.json", {"host": public_host.lower()}, mode=0o600)
     _write_json(Path(install_root) / "installation.json", {
-        "schema": INSTALL_SCHEMA, "product": "operon", "version": PRODUCT,
+        "schema": INSTALL_SCHEMA, "product": "operonsi", "version": PRODUCT,
         "build": int(manifest["build"]), "install_root": str(install_root),
         "data_root": str(data), "root_dir": str(root_dir),
         "secrets_root": str(Path(root_dir) / "secrets"), "installed_at": _now(),
@@ -763,10 +776,10 @@ def create_admin(install_root: Path, username: str, password: str,
         )
     sys.path.insert(0, str(release))
     try:
-        from operon.accounts import Accounts, AccountsError
+        from operonsi.accounts import Accounts, AccountsError
     except ImportError as error:  # pragma: no cover - broken release tree
         raise InstallerError(
-            "release_unusable", "cannot import operon.accounts: %s" % error
+            "release_unusable", "cannot import operonsi.accounts: %s" % error
         ) from error
     finally:
         sys.path.pop(0)
@@ -805,7 +818,7 @@ def _prompt_admin_credentials() -> tuple[str, str]:
     """
     import getpass
 
-    print("Set up the owner of this Operon root. The default username is admin.")
+    print("Set up the owner of this OperonSI root. The default username is admin.")
     print("Only add an administrator later if you want to delegate maintenance.")
     while True:
         try:
@@ -856,11 +869,11 @@ def _backup_helper():
     import importlib.util
 
     here = Path(__file__).resolve().parent
-    source = (here / "operon_backup_files.py" if here.name == "bin"
-              else here.parent / "operon" / "backup_files.py")
+    source = (here / "operonsi_backup_files.py" if here.name == "bin"
+              else here.parent / "operonsi" / "backup_files.py")
     if source.is_symlink() or not source.is_file():
         raise InstallerError("backup_unavailable", "Installer backup component is missing")
-    spec = importlib.util.spec_from_file_location("_operon_backup_files", source)
+    spec = importlib.util.spec_from_file_location("_operonsi_backup_files", source)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -1056,119 +1069,9 @@ def _prune_releases(install_root: Path, keep: int = 2) -> list[str]:
 
 
 
-def _verify_uninstall_admin(install_root: Path, state: dict, username: str, password: str) -> dict:
-    """Require an active owner/admin account before anything is removed.
-
-    Exit codes match scripts/uninstall_auth.py: 10 bad credentials, 11 disabled,
-    12 locked, 13 not an admin, 2 verification unavailable.
-    """
-    release = _current_release(install_root)
-    added = str(release) not in sys.path
-    if added:
-        sys.path.insert(0, str(release))
-    try:
-        from operon import paths
-        from operon.accounts import Accounts, AccountsError
-        root = Path(state.get("root_dir") or install_root)
-        accounts = Accounts(paths.data_dir(root), paths.secrets_dir(root))
-        try:
-            account = accounts.verify_password(username, password)
-        except AccountsError as error:
-            code = 10
-            if error.code == "account_disabled":
-                code = 11
-            elif error.code == "account_locked":
-                code = 12
-            raise InstallerError("uninstall_admin_auth_failed", str(error), code) from error
-        if str(account.get("role") or "") not in ("owner", "admin"):
-            raise InstallerError("uninstall_admin_required", "account is not a root administrator", 13)
-        return account
-    except InstallerError:
-        raise
-    except Exception as error:
-        raise InstallerError("uninstall_auth_unavailable", "cannot verify root administrator: %s" % error, 2) from error
-    finally:
-        if added:
-            try:
-                sys.path.remove(str(release))
-            except ValueError:
-                pass
-
-
-def uninstall(install_root: Path, *, purge_data: bool = False, confirmed: bool = False,
-              username: str | None = None, password: str | None = None) -> dict:
-    _require_windows_administrator("uninstall")
-    if not confirmed:
-        raise InstallerError("confirmation_required", "uninstall requires --yes", EXIT_USAGE)
-    install_root = Path(install_root)
-    state = read_install(install_root)
-    if state is None:
-        raise InstallerError("not_installed", "no installation at %s" % install_root, EXIT_TARGET)
-    if (os.name != "nt" and os.geteuid() != 0 and install_root.is_dir()
-            and not os.access(install_root, os.W_OK)):
-        raise InstallerError(
-            "administrator_required",
-            "this root was installed by an administrator; rerun uninstall with sudo",
-            EXIT_USAGE,
-        )
-    if not username or not password:
-        raise InstallerError(
-            "uninstall_admin_required",
-            "uninstall requires a root administrator login: pass --username NAME --password-stdin",
-            EXIT_USAGE,
-        )
-    _verify_uninstall_admin(install_root, state, str(username), str(password))
-    data = Path(state.get("data_root") or install_root / "data")
-    runs = data / "runs"
-    if purge_data and runs.is_dir() and any(runs.iterdir()):
-        raise InstallerError("runs_present", "refusing to purge data while runs/ is not empty", EXIT_USAGE)
-    delegated = _delegate_uninstall(install_root, state)
-    releases = install_root / "releases"
-    if releases.is_dir():
-        shutil.rmtree(releases, ignore_errors=True)
-    for name in ("current.json", "installation.json"):
-        target = install_root / name
-        if target.exists():
-            target.unlink()
-    studio_dir = install_root / "studio"
-    if studio_dir.is_dir():
-        shutil.rmtree(studio_dir, ignore_errors=True)
-    (install_root / "studio.json").unlink(missing_ok=True)
-    bin_dir = install_root / "bin"
-    if bin_dir.is_dir():
-        shutil.rmtree(bin_dir, ignore_errors=True)
-    (install_root / "uninstall.sh").unlink(missing_ok=True)
-    if purge_data:
-        shutil.rmtree(data, ignore_errors=True)
-        shutil.rmtree(Path(state.get("secrets_root") or install_root / "secrets"), ignore_errors=True)
-    return {"action": "uninstall", "install_root": str(install_root),
-            "purged_data": bool(purge_data), "delegated": delegated}
-
-
-def _delegate_uninstall(install_root: Path, state: dict) -> bool:
-    """Ask the application's own ``root uninstall`` to do the semantic work."""
-    entry = Path(install_root) / "bin" / "host_entry.py"
-    if not entry.is_file():
-        return False
-    command = [executable_python(), str(entry), "root", "uninstall", "--yes"]
-    env = dict(os.environ)
-    env["OPERON_ROOT"] = str(state.get("root_dir") or install_root)
-    env["PYTHONPATH"] = str(release_dir(install_root, int(state.get("build") or 0)))
-    try:
-        result = subprocess_run(command, env)
-    except OSError:
-        return False
-    return result == 0
-
-
-def subprocess_run(command, env) -> int:
-    import subprocess
-
-    try:
-        completed = subprocess.run(command, env=env, capture_output=True, text=True, timeout=120)
-    except (OSError, subprocess.SubprocessError):
-        return EXIT_FAIL
-    return int(completed.returncode)
+def uninstall(install_root: Path, **kwargs):
+    raise InstallerError("local_removal_only", "Immediate uninstall has been retired. "
+                         "Use the scheduled removal tool shipped with your portable installation.", EXIT_USAGE)
 
 
 def list_installation(install_root: Path) -> dict:
@@ -1185,7 +1088,7 @@ def list_installation(install_root: Path) -> dict:
 
 
 def prune_versions(root, kept) -> list[str]:
-    """Legacy shim: 1.0.2 never deletes an installed tree implicitly."""
+    """Legacy shim: 1.1.1 never deletes an installed tree implicitly."""
     return []
 
 
@@ -1193,7 +1096,7 @@ def prune_versions(root, kept) -> list[str]:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="install_server.py", description="Operon 1.0.2 installer")
+    parser = argparse.ArgumentParser(prog="install_server.py", description="OperonSI 1.1.1 installer")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def common(command, **extra):
@@ -1204,6 +1107,8 @@ def _build_parser() -> argparse.ArgumentParser:
     install_cmd = common(sub.add_parser("install"))
     install_cmd.add_argument("--source", required=True)
     install_cmd.add_argument("--data-root", default=None)
+    install_cmd.add_argument("--public-host", default=os.environ.get("OPERONSI_PUBLIC_HOST"),
+                             help="DNS name or IP advertised at service startup, without a port")
     install_cmd.add_argument("--bootstrap-token-out", default=None)
     install_cmd.add_argument("--studio", default=None)
     install_cmd.add_argument("--runtime", default=None,
@@ -1233,10 +1138,8 @@ def _build_parser() -> argparse.ArgumentParser:
     remove_cmd.add_argument("--yes", action="store_true")
     remove_cmd.add_argument("--purge-data", action="store_true")
     remove_cmd.add_argument("--keep-data", action="store_true")
-    remove_cmd.add_argument("--username", default=None,
-                            help="Operon root administrator account authorizing the uninstall")
-    remove_cmd.add_argument("--password-stdin", action="store_true",
-                            help="read the root administrator password from stdin")
+    remove_cmd.add_argument("--username", help=argparse.SUPPRESS)
+    remove_cmd.add_argument("--password-stdin", action="store_true", help=argparse.SUPPRESS)
 
     common(sub.add_parser("list"))
     common(sub.add_parser("status"))
@@ -1281,7 +1184,7 @@ def main(argv=None) -> int:
                              Path(args.bootstrap_token_out) if args.bootstrap_token_out else None,
                              Path(args.studio) if args.studio else None,
                              runtime=Path(args.runtime) if args.runtime else None,
-                             docs=Path(args.docs) if args.docs else None)
+                             docs=Path(args.docs) if args.docs else None, public_host=args.public_host)
             if admin_password is not None:
                 created = create_admin(Path(report["install_root"]), admin_user or "admin", admin_password, role="owner")
                 report["admin"] = created["account"].get("username", admin_user or "admin")
@@ -1291,13 +1194,12 @@ def main(argv=None) -> int:
                     Path(report["root_dir"]) / "secrets",
                 )
             if not silent:
-                print("installed operon %s build %d at %s" % (report["version"], report["build"], report["install_root"]))
+                print("installed operonsi %s build %d at %s" % (report["version"], report["build"], report["install_root"]))
                 print("data: %s" % report["data_root"])
-                tables = Path(report["install_root"]) / "bin" / ("tables.cmd" if os.name == "nt" else "tables")
-                print('For table operators, run "%s" install "<path-to-table-wheel>" separately.' % tables)
-                print("Each operator needs its declared Python runtime. Ask an administrator to deploy it "
-                      "through the asset plan on each execution host.")
-                print("Only table.m49_region needs m49-regions.csv in addition to the runtime.")
+                print("Owners and administrators can install official operator libraries or import a local "
+                      ".whl file on the Libraries page in Studio.")
+                print("On each execution host, use the asset plan to deploy the declared Python runtime, "
+                      "dependencies and resources.")
                 token_path = report.get("bootstrap_token")
                 if token_path and Path(token_path).exists():
                     print("bootstrap token: %s" % token_path)
@@ -1329,21 +1231,13 @@ def main(argv=None) -> int:
             report = update(Path(args.source), install_root,
                             Path(args.studio) if args.studio else None)
             if not silent:
-                print("updated operon to build %d (from %d) at %s"
+                print("updated operonsi to build %d (from %d) at %s"
                       % (report["build"], report["previous_build"], report["install_root"]))
                 if report.get("studio"):
                     print("studio: build %d" % report["studio"]["build"])
             return EXIT_OK
         if args.command == "uninstall":
-            password = None
-            if getattr(args, "password_stdin", False):
-                password = sys.stdin.readline().rstrip("\r\n")
-            report = uninstall(install_root, purge_data=bool(args.purge_data), confirmed=bool(args.yes),
-                               username=getattr(args, "username", None), password=password)
-            if not silent:
-                print("uninstalled operon from %s%s"
-                      % (report["install_root"], " (data purged)" if report["purged_data"] else " (data kept)"))
-            return EXIT_OK
+            uninstall(install_root)
         if args.command == "status":
             report = status(install_root)
             print(json.dumps(report, indent=2, sort_keys=True))

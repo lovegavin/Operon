@@ -72,7 +72,7 @@ def test_tiny_denominator_keeps_finite_json_and_the_absolute_criterion():
 
 @pytest.mark.parametrize("field", ["expected", "observed", "both"])
 def test_count_drift_rejected_under_absolute_tolerance(field):
-    meta, saved = example([[1., 9., 4., 2., 9., 3.]], library=SEED, operator="operon-seed.describe")
+    meta, saved = example([[1., 9., 4., 2., 9., 3.]], library=SEED, operator="operonsi-seed.describe")
     live = deepcopy(saved)
     if field in ("expected", "both"):
         live["expected"][0][4] += 1/256

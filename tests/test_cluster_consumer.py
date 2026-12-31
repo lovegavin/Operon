@@ -6,15 +6,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.cluster.executors.ssh_pool import CAPABILITY, SSHPoolExecutor
-from operon.cluster.invocation import ConsumerIntent, ConsumerTemplate, consumer_intent
-from operon.cluster.receipts import Dispatch
-from operon.cluster.scheduler import ClusterController
-from operon.cluster.host import HostControllerEndpoint
-from operon.cluster.invocation import project_unit
-from operon.contracts.base import ContractError
-from operon.documents import CommandError
-from operon.contracts.run_plan import RunPlan
+from operonsi.cluster.executors.ssh_pool import CAPABILITY, SSHPoolExecutor
+from operonsi.cluster.invocation import ConsumerIntent, ConsumerTemplate, consumer_intent
+from operonsi.cluster.receipts import Dispatch
+from operonsi.cluster.scheduler import ClusterController
+from operonsi.cluster.host import HostControllerEndpoint
+from operonsi.cluster.invocation import project_unit
+from operonsi.contracts.base import ContractError
+from operonsi.documents import CommandError
+from operonsi.contracts.run_plan import RunPlan
 from test_cluster_invocation import binding, source_plan
 from test_cluster_artifact_bindings import producer
 
@@ -119,8 +119,8 @@ def test_scheduler_enriches_after_ranking_without_remote_work():
             'payload': value.model_dump(mode='json'), 'binding_id': 'env-binding'}
     ready = [{'run_id': 'cluster-run', 'unit_id': 'unit', 'principal': 'alice', 'plan_id': value.source_plan.plan_id}]
     enriched = controller._prepared_arguments(args, ready)
-    assert args['payload']['format'] == 'operon.cluster-consumer-template'
-    assert enriched['payload']['format'] == 'operon.cluster-consumer-intent'
+    assert args['payload']['format'] == 'operonsi.cluster-consumer-template'
+    assert enriched['payload']['format'] == 'operonsi.cluster-consumer-intent'
     assert enriched['binding_id'] == 'env-binding'
     assert calls == [('alice', 'cluster-run', {'parent'})]
 

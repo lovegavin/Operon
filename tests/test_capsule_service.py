@@ -12,16 +12,16 @@ from pathlib import Path
 
 import pytest
 
-from operon.capsule import service as capsule_service
-from operon.capsule.errors import (
+from operonsi.capsule import service as capsule_service
+from operonsi.capsule.errors import (
     CAPSULE_MANIFEST_PATH_TRAVERSAL,
     GRAPH_BINDING_REQUIRED,
     CapsuleError,
 )
-from operon.capsule.service import CapsuleService, legacy_inputs, run_inputs
+from operonsi.capsule.service import CapsuleService, legacy_inputs, run_inputs
 from legacy_gateway_fixture import stored_history
-from operon.capsule.build import stage_capsule
-from operon.capsule.errors import CAPSULE_MANIFEST_INVALID
+from operonsi.capsule.build import stage_capsule
+from operonsi.capsule.errors import CAPSULE_MANIFEST_INVALID
 
 LIBRARY_CHECK = lambda operators: {"ok": True, "detail": "test library", "missing": []}  # noqa: E731
 
@@ -106,7 +106,7 @@ def test_build_inspect_export_import_and_accept_never_enable_archive_execution(t
         service.run(copy_id, execute=True, runner=lambda _: pytest.fail("Archive callback reached"))
     assert caught.value.code == "history_read_only"
     assert not service.runs(copy_id)
-    from operon.capsule.digest import plan_digest
+    from operonsi.capsule.digest import plan_digest
 
     assert plan_digest(str(service.plan_root(copy_id))) == built["plan_sha256"]
 
@@ -240,7 +240,7 @@ def test_rejected_run_preserves_a_signed_historical_receipt_and_the_plan_tree(
 ) -> None:
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-    from operon.capsule import receipt as receipt_events
+    from operonsi.capsule import receipt as receipt_events
 
     built = _build(service, tmp_path)
     capsule_id = built["capsule_id"]
@@ -269,7 +269,7 @@ def test_rejected_run_preserves_a_signed_historical_receipt_and_the_plan_tree(
 
 
 def test_run_capsule_wrapper_rejects_before_io(tmp_path):
-    from operon.capsule.service import run_capsule
+    from operonsi.capsule.service import run_capsule
 
     with pytest.raises(ValueError, match="remote capsule execution"):
         run_capsule("sbx1_deadbeef", mode="remote")

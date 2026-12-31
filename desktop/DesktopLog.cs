@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Operon.Desktop;
+namespace OperonSI.Desktop;
 
 internal sealed class DesktopLog(string profile)
 {

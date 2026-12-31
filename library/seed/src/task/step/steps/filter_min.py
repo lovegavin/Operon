@@ -28,7 +28,7 @@ from src.task.step.base import Step
 
 class FilterMinStep(Step):
     """Drop positions that do not reach a minimum value."""
-    provider = 'operon-expression'
+    provider = 'operonsi-expression'
     parameters_file = 'filter_min.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -63,7 +63,9 @@ class FilterMinStep(Step):
         dim = ctx.step_params.get("dim")
         if dim is None:
             raise StepError("filter_min: 'dim' is required")
-        min_value = float(ctx.step_params.get("min_value", 1))
+        min_value = ctx.step_params.get("min_value", 1)
+        if type(min_value) is not int:
+            min_value = float(min_value)
         min_samples = int(ctx.step_params.get("min_samples", 1))
         out_name = ctx.step_params.get("output", self.name)
 

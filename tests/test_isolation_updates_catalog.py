@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-import operon.library_catalog as catalog
-import operon.updates as updates
+import operonsi.library_catalog as catalog
+import operonsi.updates as updates
 
 
 def _hash(payload: bytes) -> str:
@@ -24,14 +24,14 @@ def _hash(payload: bytes) -> str:
 
 
 def _identity(tmp_path: Path) -> tuple[updates.Identity, Path, Path]:
-    root = tmp_path / 'Operon'
+    root = tmp_path / 'OperonSI'
     workspace = root / 'workspace'
     installed = root / 'versions' / '5.12.25-abc'
     installed.mkdir(parents=True)
     (installed / 'marker.txt').write_text('current version', encoding='utf-8')
     (root / 'current').write_text('versions/5.12.25-abc', encoding='utf-8')
     (root / 'installation.json').write_text(json.dumps({
-        'owner': 'Operon.Studio.Install.v1', 'version': '5.12.25',
+        'owner': 'OperonSI.Studio.Install.v1', 'version': '5.12.25',
         'current': 'versions/5.12.25-abc'}), encoding='utf-8')
     workspace.mkdir()
     identity = updates.Identity(install_root=root, workspace=workspace, version='5.12.25',
@@ -42,7 +42,7 @@ def _identity(tmp_path: Path) -> tuple[updates.Identity, Path, Path]:
 def _seed_download(identity: updates.Identity, payload: bytes, version='5.12.26') -> Path:
     directory = updates.update_directory(identity)
     directory.mkdir(parents=True, exist_ok=True)
-    setup = directory / f'Operon_Setup_{version}_windows_x64.exe'
+    setup = directory / f'OperonSI_Setup_{version}_windows_x64.exe'
     setup.write_bytes(payload)
     updates._write_state(identity, {
         'format': updates.FORMAT,
@@ -51,7 +51,7 @@ def _seed_download(identity: updates.Identity, payload: bytes, version='5.12.26'
             'version': version,
             'path': str(setup),
             'sha256': _hash(payload),
-            'asset': {'name': setup.name, 'url': 'https://github.com/lovegavin/Operon/releases/download/v5.12.26/' + setup.name,
+            'asset': {'name': setup.name, 'url': 'https://github.com/lovegavin/OperonSI/releases/download/v5.12.26/' + setup.name,
                       'sha256': _hash(payload), 'size_bytes': len(payload)},
         },
     })
@@ -140,7 +140,7 @@ class _FakeClient:
 
 
 def _entry(version='2.6.15', minimum='1.0.0', payload_sha='a' * 64):
-    name = f'Operon-Library-v{version}-Windows.operon-library.zip'
+    name = f'OperonSI-Library-v{version}-Windows.operon-library.zip'
     return {
         'name': 'main',
         'channel': 'stable',
@@ -153,18 +153,18 @@ def _entry(version='2.6.15', minimum='1.0.0', payload_sha='a' * 64):
         'packages': [{'name': 'main', 'version': version}],
         'annotations': {'name': 'main', 'display_name': 'Main', 'summary': 'Built in',
                         'tags': ['protein'], 'categories': ['structural-biology'],
-                        'license': 'Apache-2.0', 'author': 'Operon'},
+                        'license': 'Apache-2.0', 'author': 'OperonSI'},
         'description_path': 'library/README.md',
         'description_markdown': '# main',
         'assets': [{'platform': 'windows', 'name': name,
-                    'url': f'https://github.com/lovegavin/Operon/releases/download/library-v{version}/{name}',
+                    'url': f'https://github.com/lovegavin/OperonSI/releases/download/library-v{version}/{name}',
                     'sha256': payload_sha, 'size_bytes': 12}],
     }
 
 
 def _index(entry):
     return {'format': catalog.INDEX_FORMAT, 'generated_at': '2026-12-03T00:00:00Z',
-            'repository': 'lovegavin/Operon', 'libraries': [entry]}
+            'repository': 'lovegavin/OperonSI', 'libraries': [entry]}
 
 
 def test_catalogue_install_stays_inside_the_workspace(tmp_path):

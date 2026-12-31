@@ -223,8 +223,13 @@ def test_archived_probabilities(name, method, case, isolated_runtime, record_pro
                              "a fixed-lambda estimate and BH components only. Fisher checks use positive probabilities.")
     proof["helper_sha256"] = {path.as_posix(): _sha(path) for path in {
         Path("src/core/forms/metadata.py"), Path("library/seed/src/task/step/steps/_ml_validation.py")}}
-    no_tail = name == STOREY and case == "no_tail"
-    if no_tail:
+    no_tail = name == STOREY and method != "invalid" and not (p >= params.get("lambda", 0.5)).any()
+    if no_tail and case == "singleton":
+        assert len(p) == 1 and Fraction(float(p[0])) < Fraction(params["lambda"])
+        proof.update(reference="Exact tail count for a one-element family", tail_count=0,
+                     metric="Reject nonpositive pi0")
+        expected = "reject nonpositive pi0"
+    elif no_tail:
         control = Path(__file__).parent / "fixtures" / "probability_qvalue.json"
         table = json.loads(control.read_bytes())
         assert table["script"] == _sha(Path(__file__).with_name("probability_reference.R"))
@@ -242,7 +247,7 @@ def test_archived_probabilities(name, method, case, isolated_runtime, record_pro
     except StepError as error:
         assert not ctx
         actual = str(error)
-        outcome = "rejected" if method == "invalid" else "discrepancy"
+        outcome = "rejected" if method == "invalid" or no_tail else "discrepancy"
     else:
         assert list(ctx) == ["measured"]
         actual = dict(form=_snapshot(ctx["measured"]), log=step.export(ctx))
@@ -255,21 +260,8 @@ def test_archived_probabilities(name, method, case, isolated_runtime, record_pro
     assert _snapshot(form) == before and params == ctx.step_params
     proof.update(conclusion=outcome, expected=expected, observed=actual)
     record_property("source_probabilities", json.dumps(proof, ensure_ascii=False, allow_nan=False, sort_keys=True))
-    # Keep the initial mismatches visible independently of the test-runner exit status.
-    if name == CORRECTION and case in ("negative", "above_one"):
-        assert outcome == "discrepancy" and method == "invalid"
-        adjusted = -0.8 if case == "negative" else 1.0
-        assert actual["log"]["results"][1] == {
-            "label": "1", "p": p[1], "q": adjusted, "significant": case == "negative"}
-        assert actual["form"]["data"][1][2:] == [float(np.float32(adjusted)), float(case == "negative")]
-    elif no_tail:
-        assert outcome == "discrepancy" and actual["log"]["pi0"] == 0
-        assert actual["form"]["data"] == [[0.0] for _ in ids]
-    elif case == "schema_default_axis":
-        assert name == STOREY and before["dims"] == ["feature", "pvalue"]
-        assert outcome == "discrepancy" and "expected 'feature' and 'statistic'" in actual
-        explicit, args, _, _ = _fixture(STOREY, "0.5", "regular")
-        assert _snapshot(explicit) == before and args["value_dim"] == "pvalue"
+    if no_tail:
+        assert outcome == "rejected" and "nonpositive pi0" in actual
     elif method == "invalid":
         assert outcome == "rejected"
         message = {"missing": "p-values", "negative": "p-values", "above_one": "p-values",

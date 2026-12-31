@@ -10,13 +10,12 @@ import time
 
 import pytest
 
-from operon import analysis, analysis_queue, mcp_server
-from operon.accounts import Accounts
-from operon.analysis_queue import work_once
-from operon.capsules import interpreter
-from test_analysis_delegation import pair
-from test_analysis_queue import build, failure, local, stored
-from test_analysis_surfaces import analysts, provisioned
+from operonsi import analysis, analysis_queue, mcp_server
+from operonsi.accounts import Accounts
+from operonsi.analysis_queue import work_once
+from operonsi.capsules import interpreter
+from test_analysis_queue import build, failure, local, snapshot, stored
+from test_analysis_surfaces import _group, analysts, provisioned
 from runtime_assets import install as install_runtime
 
 
@@ -46,14 +45,14 @@ def _parent(ws, capsule, monkeypatch, number=2):
 @pytest.mark.usefixtures('provisioned')
 def test_explicit_resume_cli_http_mcp_and_start_over(analysts, monkeypatch, tmp_path, record_property):
     alice, bob = analysts
-    first = alice.cli('group', csv='dept,sales\nA,3\nB,4\nA,5\n', group='dept', value='sales')
+    first = _group(alice.cli, csv='dept,sales\nA,3\nB,4\nA,5\n', group='dept', value='sales')
     capsule = first['capsule_id']
     with monkeypatch.context() as patch:
         calls = _fail_at(patch, 2)
         failed = alice.http('run', capsule=capsule, request_id='parent', error='step_failed')['detail']
         assert calls == ['table.group', 'chart.bar']
     old = failed['run_id']
-    assert alice.cli('export', capsule=capsule, run=old, error='step_failed')['details']['checkpoint'] == {
+    assert alice.cli('export', capsule=capsule, run=old, error='step_failed')['detail']['checkpoint'] == {
         'completed': 1, 'total': 3, 'remote': False}
     request = dict(capsule=capsule, resume_from=old, request_id='continue')
     bob.http('run', **request, error='not_found')
@@ -83,10 +82,10 @@ def test_explicit_resume_cli_http_mcp_and_start_over(analysts, monkeypatch, tmp_
 _KILL = """
 import sys, time
 from pathlib import Path
-from operon.accounts import Accounts
-from operon.analysis import Workspace
-from operon.analysis_queue import work_once
-from operon.capsules import interpreter
+from operonsi.accounts import Accounts
+from operonsi.analysis import Workspace
+from operonsi.analysis_queue import work_once
+from operonsi.capsules import interpreter
 root, capsule, mode, parent = sys.argv[1:]
 root = Path(root)
 accounts = Accounts(root / 'data', root / 'secrets')
@@ -134,7 +133,7 @@ def test_worker_killed_restart_and_explicit_resume(local, mode, preparing, tmp_p
                 if preparing:
                     assert 'progress' not in status
                 else:
-                    assert status['progress'] == dict(completed=1, total=3, current=2, operator={'library_id': 'tables', 'library_version': '1.4.1', 'operator_id': 'chart.bar'}, reused=0)
+                    assert status['progress'] == dict(completed=1, total=3, current=2, operator={'library_id': 'tables', 'library_version': '1.4.2', 'operator_id': 'chart.bar'}, reused=0)
             assert not work_once(accounts)
             assert not (directory / 'runs' / (run + '.json')).exists()
         finally:
@@ -159,8 +158,8 @@ def test_worker_killed_restart_and_explicit_resume(local, mode, preparing, tmp_p
         return
     assert details['checkpoint'] == {'completed': 1, 'total': 3, 'remote': False}
     assert len(interrupted['steps']) == 1
-    op = {'library_id': 'tables', 'library_version': '1.4.1', 'operator_id': 'chart.bar'}
-    metadata, source = interpreter._APPROVED['tables', '1.4.1', 'chart.bar']
+    op = {'library_id': 'tables', 'library_version': '1.4.2', 'operator_id': 'chart.bar'}
+    metadata, source = interpreter._APPROVED['tables', '1.4.2', 'chart.bar']
     attempted = dict(id='chart', operator=op, status='interrupted', metadata_sha256=metadata, source_sha256=source)
     assert interrupted['interrupted_step'] == attempted
     assert ws.result(capsule, run, include_failed=True)['record']['interrupted_step'] == attempted
@@ -214,7 +213,11 @@ def test_source_must_be_intact_and_owned(local, monkeypatch, tmp_path, change):
             ws = analysis.Workspace(tmp_path / 'different-root', user)
             assert build(ws) == capsule
         elif change == 'account':
-            ws = analysis.Workspace(accounts.data_root, {**user, 'created_at': 'replacement'})
+            accounts.delete(user['username'])
+            new_user = accounts.create(user['username'])['account']
+            assert new_user['created_at'] != user['created_at']
+            failure('permission_denied', build, ws)
+            ws = analysis.Workspace(accounts.data_root, new_user)
             assert build(ws) == capsule
         else:
             capsule = build(ws, csv='group,value\nY,8\n')
@@ -250,16 +253,51 @@ def test_source_must_be_intact_and_owned(local, monkeypatch, tmp_path, change):
     assert list(path.parent.iterdir()) == [path]
 
 
-def test_remote_checkpoint_hint_requires_matching_outgoing_request(pair, monkeypatch):
-    out, peer, (request, plan) = pair
+def _received_history(local, monkeypatch, *, failed_at=2, retain=False, resumed=False):
+    """Render old request files from isolated local records. No peer or delegate is started."""
+    accounts, _, _, source, capsule = local
+    ws = analysis.Workspace(accounts.data_root, accounts.create('recipient')['account'])
+    assert build(ws) == capsule
+    target = {'root_id': 'historical', 'account': 'worker', 'binding': 'f' * 64}
+    with monkeypatch.context() as patch:
+        _fail_at(patch, failed_at)
+        first = failure('step_failed', lambda: source.run(capsule, retain_forms=retain)).details['run_id']
+    record = stored(source, capsule, first)
+    if 'checkpoint_scope' in record:
+        record['checkpoint_scope'] = analysis._digest(target['binding'])
+        record['checkpoint_sha256'] = interpreter.checkpoint_digest(record)
+    directory = ws.base / 'outgoing'
+    runs = ws.capsules / capsule / 'runs'
+    directory.mkdir()
+    runs.mkdir()
+
+    def write(saved, **options):
+        run = saved['run_id']
+        request = dict(target=target, capsule_id=capsule, run_id=run, **options)
+        if retain:
+            request['retain_forms'] = True
+        envelope = dict(request=request, retain_forms=retain)
+        path = directory / (run + '.json')
+        path.write_bytes(analysis._encode(dict(envelope, sha256=analysis._digest(envelope))))
+        _replace_record(runs / (run + '.json'), saved)
+        return request, path
+
+    request, path = write(record)
+    if resumed:
+        child = source.run(capsule, resume_from=first, retain_forms=retain)
+        result = stored(source, capsule, child['run_id'])
+        result['resume_sha256'] = analysis._digest(record)
+        resume = dict(run_id=first, sha256=result['resume_sha256'], count=record['checkpoint_count'])
+        request, path = write(result, resume=resume)
+    return ws, request, path
+
+
+def test_remote_checkpoint_hint_requires_matching_outgoing_request(local, monkeypatch):
+    ws, request, path = _received_history(local, monkeypatch)
     run, capsule = request['run_id'], request['capsule_id']
-    _fail_at(monkeypatch, 2)
-    peer.submit(request, plan)
-    assert peer.execute(request)['state'] == 'failed'
-    failure('step_failed', out.collect, run, peer.target, peer.fetch(request))
-    lookup = (out.workspace.result, capsule, run)
+    lookup = (ws.result, capsule, run)
     assert failure('step_failed', *lookup).details['checkpoint'] == {'completed': 1, 'total': 3, 'remote': True}
-    path = out.directory / (run + '.json')
+    failure('resume_unavailable', ws.run, capsule, None, run)
     for changed in (dict(request, target=dict(request['target'], binding='changed')),
                     dict(request, capsule_id='cap_' + 'c' * 64), dict(request, run_id='run_' + 'a' * 32)):
         path.write_bytes(analysis._encode({'request': changed, 'sha256': analysis._digest(changed)}))
@@ -271,9 +309,8 @@ def test_remote_checkpoint_hint_requires_matching_outgoing_request(pair, monkeyp
 _BREAK_REPLACE = r"""
 import json, os, sys
 from pathlib import Path
-from operon.accounts import Accounts
-from operon.analysis_delegation import Inbox
-from operon.analysis_queue import work_once
+from operonsi.accounts import Accounts
+from operonsi.analysis_queue import work_once
 
 opts = json.load(sys.stdin)
 accounts = Accounts(Path(opts['data']), Path(opts['secrets']))
@@ -286,27 +323,15 @@ def interrupt(src, dst, *args, **kwargs):
             os._exit(78)
     return replace(src, dst, *args, **kwargs)
 os.replace = interrupt
-if 'job' in opts:
-    Inbox(accounts, 'root-b', opts['session']).dispatch(opts['job'])
-else:
-    work_once(accounts)
+work_once(accounts)
 """
 
 
-@pytest.mark.parametrize('remote', [False, True], ids=['queued', 'receiver'])
-def test_kill_before_checkpoint_replacement(remote, request, monkeypatch, record_property):
-    if remote:
-        _, peer, (job, plan) = request.getfixturevalue('pair')
-        peer.submit(job, plan)
-        run, capsule = job['run_id'], job['capsule_id']
-        accounts, base, binding = peer.accounts, peer.directory, analysis._digest(job)
-    else:
-        accounts, _, queue, ws, capsule = request.getfixturevalue('local')
-        run = queue.submit(capsule, 'partial')['run_id']
-        base, binding = ws.base, analysis._digest(queue._lookup(run))
+def test_kill_before_checkpoint_replacement(local, monkeypatch, record_property):
+    accounts, _, queue, ws, capsule = local
+    run = queue.submit(capsule, 'partial')['run_id']
+    base, binding = ws.base, analysis._digest(queue._lookup(run))
     opts = dict(data=str(accounts.data_root), secrets=str(accounts.secrets_root))
-    if remote:
-        opts.update(job=job, session=peer.session)
     proc = subprocess.run([sys.executable, '-B', '-c', _BREAK_REPLACE], input=json.dumps(opts),
                           text=True, capture_output=True, timeout=30, cwd=Path(__file__).resolve().parents[1])
     assert proc.returncode == 78, proc.stderr
@@ -319,20 +344,38 @@ def test_kill_before_checkpoint_replacement(remote, request, monkeypatch, record
     foreign = root / ('.' + analysis._digest([run, '0' * 64]) + '.tmp')
     foreign.write_bytes(b'keep')
     monkeypatch.setattr(interpreter, 'execute', lambda *a, **k: pytest.fail('unexpected automatic replay'))
-    if remote:
-        assert peer.status(job)['state'] == 'failed'
-        record = peer.fetch(job)['envelope']['record']
-    else:
-        assert work_once(accounts) and not work_once(accounts)
-        record = stored(ws, capsule, run)
+    assert work_once(accounts) and not work_once(accounts)
+    record = stored(ws, capsule, run)
     assert record['error']['code'] == 'worker_interrupted' and record['steps'] == prefix and 'result' not in record
     assert record['checkpoint_count'] == 1 and record['run_id'] == run and record['capsule_id'] == capsule
     remaining = sorted(item.name for item in root.iterdir())
-    record_property('partial_checkpoint', json.dumps(dict(remote=remote, record=record, staged=staged,
+    record_property('partial_checkpoint', json.dumps(dict(remote=False, record=record, staged=staged,
                     scratch=scratch.name, binding=binding, remaining=remaining, acceptance=False)))
     assert remaining == [foreign.name] and foreign.read_bytes() == b'keep'
     assert scratch.name == '.' + analysis._digest([run, binding]) + '.tmp'
     assert not any((base / 'cache').iterdir())
+
+
+def test_retired_receiver_progress_remains_unclaimed_by_local_worker(local, monkeypatch):
+    accounts, _, queue, _, capsule = local
+    recipient, request, path = _received_history(local, monkeypatch)
+    run = request['run_id']
+    incoming = accounts.data_root / 'incoming' / request['target']['binding']
+    job = incoming / 'jobs' / run
+    job.mkdir(parents=True)
+    (job / 'request.json').write_bytes(path.read_bytes())
+    folder = incoming / 'capsules' / capsule
+    folder.mkdir(parents=True)
+    (folder / 'plan.json').write_bytes((recipient.capsules / capsule / 'plan.json').read_bytes())
+    record = stored(recipient, capsule, run)
+    progress = incoming / 'running' / (run + '.progress')
+    analysis._publish(progress, dict(running=False, outcome=dict(record=record, sha256=analysis._digest(record))))
+    before = snapshot(incoming)
+    monkeypatch.setattr(interpreter, 'execute', lambda *a, **kw: pytest.fail('replayed a retired job'))
+    assert not work_once(accounts)
+    assert queue.jobs() == {'jobs': []}
+    failure('resume_unavailable', recipient.run, capsule, None, run)
+    assert snapshot(incoming) == before
 
 
 @pytest.mark.parametrize('before_claim', [True, False])
@@ -408,7 +451,7 @@ def test_revalidate_after_admission_and_reassemble_all_environments(local, monke
 
 
 def test_resume_rechecks_removed_runtime_before_reusing_prefix(local, monkeypatch, record_property):
-    from operon.assets import blob_store
+    from operonsi.assets import blob_store
     from scripts.build_operator_runtime import SHA256
 
     _, _, _, ws, capsule = local
@@ -550,7 +593,7 @@ def test_progress_between_steps(local, monkeypatch, resume, record_property):
     expected = []
     for i, name in enumerate(names):
         if i >= reused:
-            ref = {'library_id': 'tables', 'library_version': '1.4.1', 'operator_id': name}
+            ref = {'library_id': 'tables', 'library_version': '1.4.2', 'operator_id': name}
             expected.append((i, True, dict(completed=i, total=3, reused=reused, current=i + 1, operator=ref)))
         gap = dict(completed=i + 1, total=3, reused=reused, current=None, operator=None)
         if i + 1 >= reused:
@@ -692,25 +735,18 @@ def test_pending_resume_cannot_publish_without_its_source(local, monkeypatch, qu
     assert ws.result(capsule, run)['resume_from'] == parent and not pending.exists()
 
 
-def test_collected_resume_cannot_be_relabelled_as_a_fresh_run(pair, monkeypatch):
-    out, peer, (request, plan) = pair
-    capsule, parent = request['capsule_id'], request['run_id']
-    with monkeypatch.context() as patch:
-        _fail_at(patch, 2)
-        peer.submit(request, plan)
-        assert peer.execute(request)['state'] == 'failed'
-        failure('step_failed', out.collect, parent, peer.target, peer.fetch(request))
-    run = out.prepare(capsule, peer.target, resume_from=parent)
-    req, plan = out.submission(run, peer.target)
-    peer.submit(req, plan)
-    assert peer.execute(req)['state'] == 'succeeded'
-    record = out.collect(run, peer.target, peer.fetch(req))
-    assert out.workspace.result(capsule, run) == record
+def test_collected_resume_cannot_be_relabelled_as_a_fresh_run(local, monkeypatch):
+    ws, request, _ = _received_history(local, monkeypatch, resumed=True)
+    capsule, run = request['capsule_id'], request['run_id']
+    record = stored(ws, capsule, run)
+    assert ws.result(capsule, run) == record
+    assert record['resume_from'] == request['resume']['run_id']
+    assert record['reused_steps'] == request['resume']['count'] == 1
     for key in ('resume_from', 'resume_sha256', 'reused_steps'):
         del record[key]
-    _replace_record(out.workspace.capsules / capsule / 'runs' / (run + '.json'), record)
-    failure('integrity_error', out.workspace.result, capsule, run)
-    failure('integrity_error', out.workspace.export, capsule, run)
+    _replace_record(ws.capsules / capsule / 'runs' / (run + '.json'), record)
+    failure('integrity_error', ws.result, capsule, run)
+    failure('integrity_error', ws.export, capsule, run)
 
 
 def test_ambiguous_or_incomplete_job_index_blocks_success(local):
@@ -732,19 +768,20 @@ def test_ambiguous_or_incomplete_job_index_blocks_success(local):
 
 @pytest.mark.usefixtures('provisioned')
 def test_first_mcp_run_can_resume_after_receipt_initializes_root(tmp_path, monkeypatch, record_property):
-    from operon.root_state import read_root_id
+    from operonsi.root_state import read_root_id
 
     accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
-    accounts.create('alice', 'owner')
-    key = accounts.issue_mcp_key('alice', scope='analysis.*,root.targets')['key']
+    user = accounts.create('alice')['account']
+    cap = build(analysis.Workspace(accounts.data_root, user))
+    key = accounts.issue_mcp_key('alice', scope='analysis.run,analysis.result')['key']
     assert read_root_id(tmp_path) is None
     with monkeypatch.context() as patch:
         calls = _fail_at(patch, 2)
-        reply = mcp_server.dispatch_tool(tmp_path, key, 'analysis.group',
-                                         dict(csv='id,v\n001,1\n', group='id', value='v'))
+        reply = mcp_server.dispatch_tool(tmp_path, key, 'analysis.run', dict(capsule=cap))
         assert reply['error']['code'] == 'step_failed' and calls == ['table.group', 'chart.bar']
     first = reply['error']['details']
-    source, cap = first['run_id'], first['capsule_id']
+    source = first['run_id']
+    assert first['capsule_id'] == cap
     identity = read_root_id(tmp_path)
     assert identity
     calls = _fail_at(monkeypatch, 99)
@@ -757,12 +794,12 @@ def test_first_mcp_run_can_resume_after_receipt_initializes_root(tmp_path, monke
 
 @pytest.mark.parametrize('queued', [False, True])
 def test_run_scope_uses_selected_data_directory(tmp_path, monkeypatch, queued):
-    from operon.tree_registry import root_id
-    from operon.root_state import read_root_id
+    from operonsi.tree_registry import root_id
+    from operonsi.root_state import read_root_id
 
     other = root_id(tmp_path)
     data = tmp_path / 'standalone'
-    monkeypatch.setenv('OPERON_DATA', str(data))
+    monkeypatch.setenv('OPERONSI_DATA', str(data))
     accounts = Accounts(data, tmp_path / 'secrets')
     install_runtime(data)
     user = accounts.create('alice')['account']
@@ -791,16 +828,10 @@ def test_run_scope_uses_selected_data_directory(tmp_path, monkeypatch, queued):
 
 @pytest.mark.parametrize('retain', [False, True])
 @pytest.mark.parametrize('mode', ['cancel', 'first', 'remote'])
-def test_failed_record_bound_to_retention_without_checkpoint(local, pair, monkeypatch, retain, mode):
+def test_failed_record_bound_to_retention_without_checkpoint(local, monkeypatch, retain, mode):
     if mode == 'remote':
-        out, peer, (original, _) = pair
-        ws, cap = out.workspace, original['capsule_id']
-        run = out.prepare(cap, peer.target, retain_forms=retain)
-        request, plan = out.submission(run, peer.target)
-        _fail_at(monkeypatch, 1)
-        peer.submit(request, plan)
-        assert peer.execute(request)['state'] == 'failed'
-        failure('step_failed', out.collect, run, peer.target, peer.fetch(request))
+        ws, request, _ = _received_history(local, monkeypatch, failed_at=1, retain=retain)
+        cap, run = request['capsule_id'], request['run_id']
     else:
         accounts, _, queue, ws, cap = local
         run = queue.submit(cap, 'attempt', retain_forms=retain)['run_id']
@@ -828,27 +859,30 @@ def test_failed_record_bound_to_retention_without_checkpoint(local, pair, monkey
 
 
 def test_first_mcp_and_queue_distinguish_two_roots_sharing_data(tmp_path, monkeypatch, record_property):
-    from operon.root_state import runtime_fingerprint
+    from operonsi.root_state import runtime_fingerprint
 
     first, second = tmp_path / 'A', tmp_path / 'B'
     first.mkdir()
     second.mkdir()
     data, secrets = tmp_path / 'shared' / 'data', tmp_path / 'shared' / 'secrets'
-    monkeypatch.setenv('OPERON_DATA', str(data))
-    monkeypatch.setenv('OPERON_SECRETS', str(secrets))
+    data.mkdir(parents=True)
+    monkeypatch.setenv('OPERONSI_DATA', str(data))
+    monkeypatch.setenv('OPERONSI_SECRETS', str(secrets))
     a, b = (Accounts(data, secrets, execution_root=root) for root in (first, second))
-    a.create('alice', 'owner')
+    user = a.create('alice')['account']
     install_runtime(data)
-    key = a.issue_mcp_key('alice', scope='analysis.*,analysis.submit,analysis.status,root.targets')['key']
+    cap = build(analysis.Workspace(data, user, root=first))
+    key = a.issue_mcp_key('alice', scope='analysis.run,analysis.result,analysis.submit,analysis.status')['key']
 
     def call(root, verb, **options):
         return mcp_server.dispatch_tool(root, key, 'analysis.' + verb, options)
 
     with monkeypatch.context() as patch:
         _fail_at(patch, 2)
-        failure = call(first, 'group', csv='id,v\n001,1\n', group='id', value='v')['error']
+        failure = call(first, 'run', capsule=cap)['error']
         assert failure['code'] == 'step_failed'
-    cap, run = (failure['details'][field] for field in ('capsule_id', 'run_id'))
+    run = failure['details']['run_id']
+    assert failure['details']['capsule_id'] == cap
     assert runtime_fingerprint(first, data) != runtime_fingerprint(second, data)
     lookup = dict(capsule=cap, run=run, include_failed=True)
     assert call(first, 'result', **lookup)['record']['checkpoint']['completed'] == 1

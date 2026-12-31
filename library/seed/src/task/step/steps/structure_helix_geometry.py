@@ -149,7 +149,7 @@ def helix_geometry(points: np.ndarray) -> dict:
 class StructureHelixGeometryStep(Step):
     """Measures rise, radius and twist for every helix in a structure."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_helix_geometry.StructureHelixGeometryStep.parameters.json"
 
     definition = {

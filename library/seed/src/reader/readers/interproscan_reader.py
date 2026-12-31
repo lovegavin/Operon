@@ -17,7 +17,7 @@ FIELDS = [
 
 
 class InterProScanReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """InterProScan tabular output reader."""
     parameters_file = 'interproscan_reader.InterProScanReader.parameters.json'
     definition = {

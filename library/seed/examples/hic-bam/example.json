@@ -1,12 +1,12 @@
 {
-  "schema": "operon.example/1",
+  "schema": "operonsi.example/1",
   "id": "hic-bam",
   "title": "Hi-C from BAM",
   "description": "",
   "tags": [],
   "version": 1,
   "source": "route:hic_bam",
-  "graph_format": "operon.graph/1",
+  "graph_format": "operonsi.graph/1",
   "graph_sha256": "bd316f7d95d7e7650093e0a8e589c2bafee99a59339e9e9151b998d30d81126b",
   "plan_id": "3fbd43e1721ab1581281046863372dfa5cf10109155bc114005c1a8fb9491ad8",
   "plan_scope": "example",
@@ -19,17 +19,17 @@
   "requires": [
     {
       "kind": "library",
-      "name": "operon-core",
+      "name": "operonsi-core",
       "version": "1.0.0"
     },
     {
       "kind": "library",
-      "name": "operon-hic",
+      "name": "operonsi-hic",
       "version": "1.0.0"
     },
     {
       "kind": "library",
-      "name": "operon-plots",
+      "name": "operonsi-plots",
       "version": "1.0.0"
     },
     {

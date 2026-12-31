@@ -9,7 +9,7 @@ from src.task.step.base import Step
 
 
 class KrippendorffAlphaStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'krippendorff_alpha.KrippendorffAlphaStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

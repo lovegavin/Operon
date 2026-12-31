@@ -15,7 +15,7 @@ _STATISTICS = ["coef", "se", "z", "P", "CI_low", "CI_high"]
 
 
 class ArimaStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Fit a non-seasonal ARIMA(p, d, q) model by maximum likelihood."""
     parameters_file = 'arima.ArimaStep.parameters.json'
     definition = {

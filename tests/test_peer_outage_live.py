@@ -14,8 +14,8 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from operon import analysis
-from operon.capsules import exchange
+from operonsi import analysis
+from operonsi.capsules import exchange
 from test_analysis_exchange_flow import analysis_cli
 from test_codex_https_portable_transfer_live import _execute
 from test_portable_https_spatial import _pair
@@ -66,18 +66,18 @@ class _LocalLink:
                 assert not thread.is_alive()
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_OUTAGE_OUT"), reason="Requires two packaged roots and a public run")
+@pytest.mark.skipif(not os.getenv("OPERONSI_OUTAGE_OUT"), reason="Requires two packaged roots and a public run")
 def test_interrupted_peer_link_retains_progress_until_collection(tmp_path, record_property):
-    output = Path(os.environ["OPERON_OUTAGE_OUT"])
+    output = Path(os.environ["OPERONSI_OUTAGE_OUT"])
     task = "spatial_domains"
-    root = Path(os.environ["OPERON_CASE_" + ("WINDOWS" if sys.platform == "win32" else "LINUX")]) / task
+    root = Path(os.environ["OPERONSI_CASE_" + ("WINDOWS" if sys.platform == "win32" else "LINUX")]) / task
     original = (root / "record.json").read_bytes()
     ref = json.loads(original)["record"]
     meta = _verify(ref, root, task, _graphs()[task], _raw(task), root / (task + ".opgraph"))
     archive = root / exchange.NAME
     plan = exchange.unpack(archive.read_bytes())
     cap, steps = meta["capsule"], ref["steps"]
-    build = int(os.environ["OPERON_TEST_CANVAS_BUILD"])
+    build = int(os.environ["OPERONSI_TEST_CANVAS_BUILD"])
     link = _LocalLink()
     with _pair(tmp_path, build, record_property, steps=len(steps), runs=1, link=link.connect) as pair:
         source, peer, web, roots, limits = pair

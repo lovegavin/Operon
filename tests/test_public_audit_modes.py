@@ -9,13 +9,51 @@ from time import perf_counter_ns
 
 import pytest
 
-from operon import analysis
-from operon.capsules import exchange
+from operonsi import analysis
+from operonsi.capsules import exchange
 from runtime_assets import supply_portable
 from test_analysis_exchange_flow import analysis_cli
 from test_codex_library_graph_live import _change
 from test_codex_portable_peer_live import Initiator
 from test_public_case_matrix import _graphs, _hash, _raw, _verify, _write, seed_library
+from test_workspace_contract_review import build_personal_example, site
+
+
+@pytest.mark.parametrize("writers", [True, False], ids=["two-writers", "log-only"])
+def test_personal_capsule_audit_preserves_results_and_prior_record(site, writers):
+    capsule = build_personal_example(site, writers=writers)
+    auth = site.headers(site.call("api-token.issue", scope="@all")["key"])
+    normal = site.cli("analysis", "run", "--args", json.dumps({
+        "capsule": capsule, "request_id": "ordinary"}))["result"]
+    saved = site.call("capsule.save-record", auth=auth, capsule=capsule, run=normal["run_id"],
+                      path="~/data/ordinary.json")
+    audit = site.mcp("analysis__run", capsule=capsule, request_id="audit", retain_forms=True)
+    assert normal["run_id"] != audit["run_id"] and normal["revision"] == audit["revision"]
+    assert "retain_forms" not in normal and audit["retain_forms"] is True
+    assert normal["result"] == audit["result"]
+    assert normal["result"].keys() == ({"chart", "report"} if writers else set())
+    assert normal["result_sha256"] == audit["result_sha256"] == analysis._digest(normal["result"])
+    assert normal["file_sha256"] == audit["file_sha256"] == {
+        name: sha256(content.encode()).hexdigest() for name, content in normal["result"].items()}
+    assert audit["steps"][0]["outputs"].keys() == {"groups", "form"}
+    for compact, full in zip(normal["steps"], audit["steps"], strict=True):
+        assert compact == dict(full, outputs={k: v for k, v in full["outputs"].items() if k != "form"})
+        assert full["port_sha256"] == {k: analysis._digest(v) for k, v in full["outputs"].items()}
+
+    for record in (normal, audit):
+        assert record["status"] == "succeeded" and record["capsule_id"] == capsule
+        assert not record.get("reused_steps") and "resume_from" not in record
+        run = record["run_id"]
+        assert site.call("analysis.result", auth=auth, capsule=capsule, run=run) == record
+        receipt = site.call("workspace.receipt", auth=auth, run=run)
+        assert receipt["state"] == "succeeded" and receipt["result_sha256"] == record["result_sha256"]
+        assert receipt["completed"] == receipt["total"] == len(record["steps"])
+    original = site.download(saved["path"], auth).raise_for_status().content
+    assert sha256(original).hexdigest() == saved["sha256"] and json.loads(original)["record"] == normal
+    comparison = site.cli("analysis", "compare", "--source-path", saved["path"], "--args",
+                          json.dumps({"capsule": capsule, "run": audit["run_id"]}))["result"]
+    assert comparison["run_id"] == audit["run_id"] and comparison["reference_run_id"] == normal["run_id"]
+    assert comparison["match"] and comparison["result_match"] and not comparison["port_differences"]
 
 
 def _timed(action, *args, **kwargs):
@@ -81,11 +119,11 @@ def _check_pair(app, folder, original, reference, graph, operators, frozen):
     return rows
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_LOCAL_AUDIT_OUT"), reason="Needs public case archives and delivered package")
+@pytest.mark.skipif(not os.getenv("OPERONSI_LOCAL_AUDIT_OUT"), reason="Needs public case archives and delivered package")
 def test_normal_and_audit_costs_and_writer_free_graph(tmp_path, record_property):
-    out = Path(os.environ["OPERON_LOCAL_AUDIT_OUT"])
+    out = Path(os.environ["OPERONSI_LOCAL_AUDIT_OUT"])
     out.mkdir()
-    source = Path(os.environ["OPERON_CASE_" + ("WINDOWS" if sys.platform == "win32" else "LINUX")])
+    source = Path(os.environ["OPERONSI_CASE_" + ("WINDOWS" if sys.platform == "win32" else "LINUX")])
     app = Initiator(tmp_path, record_property)
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
     app.login("owner", app.owner)
@@ -117,7 +155,7 @@ def test_normal_and_audit_costs_and_writer_free_graph(tmp_path, record_property)
     app.login("owner", app.owner)
     try:
         wheel = seed_library.build(tmp_path / "wheel")
-        published = Path(os.environ["OPERON_TEST_LIBRARY_DIR"]) / wheel.name
+        published = Path(os.environ["OPERONSI_TEST_LIBRARY_DIR"]) / wheel.name
         assert wheel.read_bytes() == published.read_bytes()
         assert _change(app, "install", "--file", str(published))["digest"] == _hash(published)
     finally:

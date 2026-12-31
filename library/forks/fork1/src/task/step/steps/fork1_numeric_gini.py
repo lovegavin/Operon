@@ -30,7 +30,7 @@ def gini_summary(values) -> dict:
 
 
 class Fork1NumericGiniStep(Step):
-    provider = "operon-fork1"
+    provider = "operonsi-fork1"
     parameters_file = "fork1_numeric_gini.Fork1NumericGiniStep.parameters.json"
 
     definition = {

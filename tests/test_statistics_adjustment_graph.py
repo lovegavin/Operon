@@ -6,9 +6,9 @@ import json
 
 import pytest
 
-from operon import analysis
-from operon.capsules import frozen, interpreter, validation
-from operon.libraries import install_library, uninstall_library
+from operonsi import analysis
+from operonsi.capsules import frozen, interpreter, validation
+from operonsi.libraries import install_library, uninstall_library
 from scripts import build_statistics_library as stats
 from scripts.check_form_info import check_output
 from test_analysis_checkpoints import _fail_at

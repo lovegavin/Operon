@@ -9,9 +9,9 @@ from pathlib import Path
 import pytest
 
 from legacy_gateway_fixture import LocalGatewayTransport
-from operon.capsule import service as capsule_service
-from operon.capsule.service import CapsuleService
-from operon.remote_ops import (
+from operonsi.capsule import service as capsule_service
+from operonsi.capsule.service import CapsuleService
+from operonsi.remote_ops import (
     ManagerTransport,
     _translate,
     REMOTE_CONFLICT,
@@ -208,22 +208,22 @@ def test_reconnect_retries_after_transport_failure(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(
-    not os.environ.get("OPERON_REMOTE_TEST_HOST"),
-    reason="no remote peer configured (set OPERON_REMOTE_TEST_HOST to a host running the 6.0 peer)",
+    not os.environ.get("OPERONSI_REMOTE_TEST_HOST"),
+    reason="no remote peer configured (set OPERONSI_REMOTE_TEST_HOST to a host running the 6.0 peer)",
 )
 def test_real_remote_capsule_submission(tmp_path: Path) -> None:
-    from operon.remote_ops import ManagerTransport, RemoteOps as Ops
+    from operonsi.remote_ops import ManagerTransport, RemoteOps as Ops
     from src.web.remote_service import RemoteManager
 
-    from operon.application import Application
-    from operon.settings import Settings
+    from operonsi.application import Application
+    from operonsi.settings import Settings
 
     application = Application(Settings(directory=tmp_path / "app"))
     manager = RemoteManager(application.service)
     profile = manager.save({
-        "name": "peer", "host": os.environ["OPERON_REMOTE_TEST_HOST"],
-        "port": int(os.environ.get("OPERON_REMOTE_TEST_PORT", "22")),
-        "username": os.environ.get("OPERON_REMOTE_TEST_USER", "operon"),
+        "name": "peer", "host": os.environ["OPERONSI_REMOTE_TEST_HOST"],
+        "port": int(os.environ.get("OPERONSI_REMOTE_TEST_PORT", "22")),
+        "username": os.environ.get("OPERONSI_REMOTE_TEST_USER", "operonsi"),
     })
     key = str(profile["id"] if isinstance(profile, dict) else profile.get("id") or profile)
     ops = Ops(ManagerTransport(manager, key), key=key, capsule_service=application.capsules)

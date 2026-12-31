@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from operon import command_tasks
+from operonsi import command_tasks
 from test_asset_install_cli import local_mirror
 from test_library_plan_labels import _list, _reports
 from test_selected_library_assets import _resolve
@@ -187,7 +187,7 @@ UNAVAILABLE = PICK + r"""
 
 @pytest.mark.parametrize("live_studio", [UNAVAILABLE], indirect=True, ids=["uninstalled"])
 def test_studio_only_labels_confirmed_releases_and_keeps_explicit_plan_ids(two_versions, live_studio, tmp_path):
-    from operon.libraries import uninstall_library
+    from operonsi.libraries import uninstall_library
     from sales_library import NAME
 
     observations, resume, accounts, _ = live_studio

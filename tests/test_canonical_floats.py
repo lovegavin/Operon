@@ -1,5 +1,5 @@
-from operon.assets.canonical import canonical_bytes
-from operon.assets.errors import AssetError
+from operonsi.assets.canonical import canonical_bytes
+from operonsi.assets.errors import AssetError
 import pytest
 
 

@@ -58,7 +58,7 @@ def _statistics(eigs, df_h, df_e, test):
 
 
 class ManovaStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "manova.ManovaStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

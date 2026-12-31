@@ -66,7 +66,7 @@ def _fit(x, y, tol):
 
 
 class LdaStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "lda.LdaStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

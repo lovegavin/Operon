@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from scripts.build_official_library import SEED
-from src.core import Form
+from src.core import Form, StepError, ValidationError
 from test_seed_observation_statistics import _Context
 from test_source_file_measurements import _sha, _source
 from test_source_partition_measurements import _snapshot
@@ -112,7 +112,7 @@ def _reference(name, f, p):
     a = f.data
     labels, dims = deepcopy(f.labels), list(f.dims)
     if name == BLOB:
-        mask = a > .5
+        mask = (a if f.dims[0] == p["row_dim"] else a.T) > .5
         ids, n = ndimage.label(mask)
         rows = []
         for index, (ys, xs) in enumerate(ndimage.find_objects(ids), 1):
@@ -147,7 +147,11 @@ def _reference(name, f, p):
         values = np.array([_otsu(a)])
         dims = ["entry", "statistic"]
         labels = dict(entry={"otsu": 0}, statistic=_labels(["threshold", "between_class_variance", "foreground_fraction"]))
-    return _snapshot(Form(values, dims, labels))
+    info, axes = dict(missing_code=np.nan), {}
+    if name not in (BLOB, OTSU):
+        info["original_id"] = f.info["original_id"]
+        axes = f.axis_info
+    return _snapshot(Form(values, dims, labels, info=info, axis_info=axes))
 
 
 def _measure(name, expected, observed):
@@ -172,22 +176,21 @@ def test_historical_grayscale(name, case, isolated_runtime, record_property):
     step, proof = _source(name)
     f, params = _fixture(name, case)
     folder = (SEED / proof["source"]).parent
-    helper = "_b95_common.py" if name == BLUR else "_b84_common.py"
+    helper = "_b84_common.py"
     proof.update(case=case, parameters=deepcopy(params), input=_snapshot(f), test_sha256=_sha(Path(__file__)),
                  provenance="Synthetic two-dimensional intensity arrays, no external inputs",
-                 helper_sha256={helper: _sha(folder / helper)}, python=isolated_runtime["python"],
+                 helper_sha256={h: _sha(folder / h) for h in (helper, "_observed_values.py")}, python=isolated_runtime["python"],
                  runtime_sha256=isolated_runtime["asset_sha256"], wheels=isolated_runtime["wheels"],
                  reference=REFERENCES[name], versions={k: version(k) for k in ("numpy", "scipy")},
-                 limitations="Archived source only. Missing markers and auxiliary axis annotations are dropped. "
-                             "Array coordinates are positional. Empty components use a c0 sentinel. "
+                 limitations="Archived source only. Summary tables drop pixel annotations, images keep them. "
+                             "Component coordinates follow row_dim and field_dim. Empty components use a c0 sentinel. "
                              "No protocol credit or claim for other ranges or image formats.")
     ctx = _Context(**params)
     if case == "missing" and name == OTSU:
-        with pytest.raises(UnboundLocalError, match=r"\bfg\b") as err:
+        with pytest.raises(StepError, match="finite image") as err:
             step.run(ctx, [f])
         assert not ctx
-        proof.update(conclusion="discrepancy", expected="Reject nonfinite histogram input",
-                     observed=str(err.value), exception=type(err.value).__name__, reason="uninitialized_fraction")
+        proof.update(conclusion="rejected", expected="Reject nonfinite histogram input", observed=str(err.value))
     elif case == "missing" and name == EQUALIZE:
         with pytest.raises(ValueError) as err:
             step.run(ctx, [f])
@@ -208,17 +211,50 @@ def test_historical_grayscale(name, case, isolated_runtime, record_property):
             passed = passed and not proof["membership_changes"]
         proof.update(conclusion="pass" if passed else "discrepancy")
         if case == "tiny":
-            # Reproduce the original discrepancy. A positive rescaling preserves the minimizing split.
+            # A positive rescaling preserves the minimizing split.
             baseline, _ = _fixture(OTSU, "unscaled")
             assert np.array_equal(f.data * 2**40, baseline.data)
             before = _otsu(baseline.data)
             assert before == [4., 14.0625, .5]
             assert expected["data"] == [[before[0] / 2**40, before[1] / 2**80, before[2]]]
-            assert proof["membership_changes"] == 3 and errors["max_abs"] == .25 and not passed
-            assert actual["data"][0][0] == .5 / 2**40 and actual["data"][0][2] == .75
-            proof.update(reason="scale_dependent_split", baseline=before, scale=2**-40,
+            assert proof["membership_changes"] == 0 and passed
+            assert actual["data"] == expected["data"]
+            proof.update(baseline=before, scale=2**-40,
                          expected_mask=mask_a.tolist(), observed_mask=mask_b.tolist())
     assert ctx.step_params == proof["parameters"] and _snapshot(f) == proof["input"]
     record_property("source_image", json.dumps(proof, ensure_ascii=False, allow_nan=False, sort_keys=True))
-    known = name == OTSU and case in ("missing", "tiny")
-    assert (proof["conclusion"] == "discrepancy") == known, (name, case, proof.get("errors"))
+    assert proof["conclusion"] != "discrepancy", (name, case, proof.get("errors"))
+
+
+@pytest.mark.parametrize("name,fault", [
+    *((name, fault) for name in METHODS for fault in ("axis", "repeat", "positions", "infinite", "annotation")),
+    (BLOB, "area"), (BLUR, "negative_sigma"), (BLUR, "zero_truncate"), (BLUR, "boolean")])
+def test_image_preconditions(name, fault, isolated_runtime, record_property):
+    f, p = _fixture(name, "rectangle")
+    step, proof = _source(name)
+    proof.update(input=_snapshot(f), case=fault, test_sha256=_sha(Path(__file__)),
+                 helper_sha256={h: _sha((SEED/proof["source"]).parent/h)
+                                for h in ("_b84_common.py", "_observed_values.py")},
+                 environment=isolated_runtime, limitations="Synthetic 5 by 7 intensity rectangle.")
+    if fault == "axis":
+        p["row_dim"] = "absent"
+    if fault == "repeat":
+        p["field_dim"] = p["row_dim"]
+    if fault == "positions":
+        f.labels["row"]["extra"] = 0
+    if fault == "infinite":
+        f.data[0, 1] = np.inf
+    if fault == "annotation":
+        f.info["original_id"].pop()
+    if fault == "area":
+        p["min_area"] = 1.25
+    if fault in ("negative_sigma", "boolean"):
+        p["sigma"] = -1 if fault == "negative_sigma" else True
+    if fault == "zero_truncate":
+        p["truncate"] = 0
+    ctx = _Context(**p)
+    with pytest.raises((StepError, ValidationError), match="axes|multiple labels|length|finite|min_area|sigma|truncate") as err:
+        step.run(ctx, [f])
+    assert not ctx
+    proof.update(parameters=p, rejected=dict(mutation=fault, message=str(err.value)), conclusion="rejected")
+    record_property("source_image", json.dumps(proof, ensure_ascii=False, sort_keys=True, allow_nan=False))

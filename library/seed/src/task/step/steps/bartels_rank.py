@@ -13,7 +13,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class BartelsRankStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Bartels rank von Neumann ratio test, normal approximation."""
     parameters_file = 'bartels_rank.BartelsRankStep.parameters.json'
     definition = {
@@ -80,7 +80,7 @@ class BartelsRankStep(Step):
         out = scalar_form(
             [rvn, z_value, mu, var, p_value, float(n), sum_d2],
             ["RVN", "z", "mu", "var", "p", "n", "sum_d2"],
-            "bartels_rank",
+            "bartels_rank", dtype=np.float64,
         )
         out.info.update({"alternative": "nonrandomness", "p_method": "normal"})
         ctx[out_name] = out

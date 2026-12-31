@@ -1,4 +1,4 @@
-namespace Operon.Desktop;
+namespace OperonSI.Desktop;
 
 internal sealed class RuntimeSelectionDialog : Form
 {
@@ -6,7 +6,7 @@ internal sealed class RuntimeSelectionDialog : Form
 
     public RuntimeSelectionDialog(string install, string diagnostic)
     {
-        Text = "Operon Studio · Python 环境";
+        Text = "OperonSI Studio · Python 环境";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(620, 340);

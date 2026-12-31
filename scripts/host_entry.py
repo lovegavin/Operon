@@ -1,13 +1,13 @@
-"""Launcher for one installed Operon release.
+"""Launcher for one installed OperonSI release.
 
 The installer copies this file to ``<install>/bin/host_entry.py`` (the packaged
 copy under ``<install>/releases/<build>/scripts/`` is available as a fallback)
-and writes thin ``bin/operon`` / ``bin/operon.cmd`` shims next to it.
+and writes thin ``bin/operonsi`` / ``bin/operonsi.cmd`` shims next to it.
 
 It resolves ``<install>/current.json``, puts that release first on ``sys.path``,
-exports ``OPERON_ROOT`` (the root directory the CLI already understands:
+exports ``OPERONSI_ROOT`` (the root directory the CLI already understands:
 ``<data> = <root>/data``, ``<secrets> = <root>/secrets``) and delegates to
-``operon.entry``.
+``operonsi.entry``.
 """
 
 from __future__ import annotations
@@ -70,19 +70,19 @@ def main(argv=None) -> int:
         return str(path if path.is_absolute() else (install / path).resolve())
 
     # An explicit ``--root`` must win over the installed root defaults.  The
-    # installer also records OPERON_DATA/OPERON_SECRETS; those environment
+    # installer also records OPERONSI_DATA/OPERONSI_SECRETS; those environment
     # overrides would otherwise silently redirect every data access (including
     # accounts and login state) back to the installation's own root.
     if not explicit_root(argv):
         if state.get("root_dir"):
-            os.environ["OPERON_ROOT"] = absolute(str(state["root_dir"]))
+            os.environ["OPERONSI_ROOT"] = absolute(str(state["root_dir"]))
             if state.get("data_root"):
-                os.environ["OPERON_DATA"] = absolute(str(state["data_root"]))
+                os.environ["OPERONSI_DATA"] = absolute(str(state["data_root"]))
             if state.get("secrets_root"):
-                os.environ["OPERON_SECRETS"] = absolute(str(state["secrets_root"]))
+                os.environ["OPERONSI_SECRETS"] = absolute(str(state["secrets_root"]))
         else:
-            os.environ.setdefault("OPERON_ROOT", str(install))
-    from operon.entry import main as entry_main
+            os.environ.setdefault("OPERONSI_ROOT", str(install))
+    from operonsi.entry import main as entry_main
 
     return entry_main(argv)
 

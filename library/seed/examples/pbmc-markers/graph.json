@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "PBMC3k markers: cluster rank genes, specificity and profiles",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/pbmc_markers",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/pbmc_markers",
     "nodes": [
       {
         "id": "clusters",
@@ -63,7 +63,7 @@
         "id": "sc_rank_genes_1",
         "kind": "operator",
         "operator": "sc_rank_genes",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "sc_rank_genes",
         "position": {
@@ -85,7 +85,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -110,7 +110,7 @@
         "id": "sc_marker_specificity_3",
         "kind": "operator",
         "operator": "sc_marker_specificity",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "sc_marker_specificity",
         "position": {
@@ -131,7 +131,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -156,7 +156,7 @@
         "id": "sc_cluster_profile_5",
         "kind": "operator",
         "operator": "sc_cluster_profile",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "sc_cluster_profile",
         "position": {
@@ -177,7 +177,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

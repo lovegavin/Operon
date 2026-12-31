@@ -7,7 +7,7 @@ from .levene_test import LeveneTestStep
 
 
 class BrownForsytheStep(LeveneTestStep):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Median-centered Levene test, known as the Brown-Forsythe test."""
     parameters_file = 'brown_forsythe.BrownForsytheStep.parameters.json'
     definition = {

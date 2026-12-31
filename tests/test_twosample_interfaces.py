@@ -7,8 +7,8 @@ import json
 
 import pytest
 
-from operon.capsules import frozen, interpreter, validation
-from operon.libraries import install_library
+from operonsi.capsules import frozen, interpreter, validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_twosample_library as library
 from scripts.build_operator_runtime import runtime_declaration
@@ -60,12 +60,12 @@ CANVAS = DRIVER + r"""
   const choose = key => q('#canvas-sources [data-source="' + key + '"]').click();
   edit(raw(), OBSERVATIONS);
   choose('reader');
-  op('operon-seed.read_table').click();
-  edit(port('text'), 'input.csv1', 'change');
+  op('operonsi-seed.read_table').click();
+  edit(port('text'), 'input.source1', 'change');
   edit(param('format'), 'csv_header');
   edit(param('info_columns'), 'sid,arm');
   choose('compute');
-  edit(c('search'), 'operon-twosample');
+  edit(c('search'), 'operonsi-twosample');
   const methods = [...c('palette').querySelectorAll('button[data-operator]')];
   check(methods.length === 4 && methods.every(enabled), 'all four two-sample methods available');
   const catalog = methods.map(item => [item.dataset.library,item.dataset.version,item.dataset.operator]);
@@ -89,7 +89,7 @@ CANVAS = DRIVER + r"""
   await wait('reload palette', () => enabled(op('twosample.yuen_test')));
   edit(c('search'), '');
   choose('writer');
-  op('operon-seed.to_csv').click();
+  op('operonsi-seed.to_csv').click();
   edit(port('form'), 'n2.form', 'change');
   edit(output('csv'), 'probabilities');
   const saved = await saveGraph();
@@ -115,7 +115,7 @@ def test_yuen_studio_csv(installed_tests, live_studio, tmp_path, record_property
     pytest.importorskip("scipy.stats")
     seen = live_studio[0].get(timeout=65)
     assert "csv" in seen, seen
-    assert sorted(seen["catalog"]) == [["operon-twosample", "1.0.0", "twosample." + n] for n in sorted(REFERENCES)]
+    assert sorted(seen["catalog"]) == [["operonsi-twosample", "1.0.0", "twosample." + n] for n in sorted(REFERENCES)]
     for lang, hint in [("zh", "每端截去"), ("en", "each tail")]:
         assert hint in seen["hints"][lang]["trim"]
         assert seen["hints"][lang]["runtime"] == "Python 3.12.16 · cpython_3_12_16_x86_64"

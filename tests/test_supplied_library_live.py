@@ -10,8 +10,8 @@ import time
 
 import httpx
 
-from operon.accounts import Accounts
-from operon.receipts import ReceiptStore
+from operonsi.accounts import Accounts
+from operonsi.receipts import ReceiptStore
 from src.web.v0 import create_app
 from sales_library import RUNTIME, asset_bytes
 from scripts.build_operator_runtime import FILENAME

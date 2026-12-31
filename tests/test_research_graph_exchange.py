@@ -9,9 +9,9 @@ import sys
 
 import pytest
 
-from operon import analysis
-from operon.capsules import exchange, frozen
-from operon.graphs.bindings import normalize
+from operonsi import analysis
+from operonsi.capsules import exchange, frozen
+from operonsi.graphs.bindings import normalize
 from runtime_assets import supply_portable
 from test_analysis_exchange_flow import analysis_cli, compare_cli
 from test_codex_portable_peer_live import Initiator
@@ -134,13 +134,13 @@ def _failed_source(folder, pin, item):
     return obs, graph
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_RESEARCH_FAILURE_INDEX"), reason="Requires a pinned failed run")
+@pytest.mark.skipif(not os.getenv("OPERONSI_RESEARCH_FAILURE_INDEX"), reason="Requires a pinned failed run")
 def test_failed_proposals_cannot_claim_results_or_switch_steps(tmp_path):
     from copy import deepcopy
     import shutil
 
-    index = Path(os.environ["OPERON_RESEARCH_FAILURE_INDEX"])
-    assert _hash(index) == os.environ["OPERON_RESEARCH_FAILURE_SHA256"]
+    index = Path(os.environ["OPERONSI_RESEARCH_FAILURE_INDEX"])
+    assert _hash(index) == os.environ["OPERONSI_RESEARCH_FAILURE_SHA256"]
     cases = {x["id"]: x for x in _cases()}
     rows = json.loads(index.read_bytes())["items"]
     assert rows
@@ -173,14 +173,14 @@ def test_failed_proposals_cannot_claim_results_or_switch_steps(tmp_path):
                 _failed_source(folder, _hash(file), item)
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_RESEARCH_FAILURE_INDEX"), reason="Requires a pinned failed run")
+@pytest.mark.skipif(not os.getenv("OPERONSI_RESEARCH_FAILURE_INDEX"), reason="Requires a pinned failed run")
 def test_failed_model_capsule_stops_at_the_same_step(tmp_path, record_property):
-    index = Path(os.environ["OPERON_RESEARCH_FAILURE_INDEX"])
-    assert _hash(index) == os.environ["OPERON_RESEARCH_FAILURE_SHA256"]
+    index = Path(os.environ["OPERONSI_RESEARCH_FAILURE_INDEX"])
+    assert _hash(index) == os.environ["OPERONSI_RESEARCH_FAILURE_SHA256"]
     rows = json.loads(index.read_bytes())
     assert rows["items"] and rows["acceptance"] is False
     cases = {x["id"]: x for x in _cases()}
-    target = Path(os.environ["OPERON_RESEARCH_FAILURE_OUT"])
+    target = Path(os.environ["OPERONSI_RESEARCH_FAILURE_OUT"])
     target.mkdir()
     app = _receiver(tmp_path, record_property)
     results, seen = {}, set()
@@ -232,15 +232,15 @@ def test_failed_model_capsule_stops_at_the_same_step(tmp_path, record_property):
     record_property("rejections", json.dumps(proof))
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_RESEARCH_EXCHANGE"), reason="Requires pinned research recordings")
+@pytest.mark.skipif(not os.getenv("OPERONSI_RESEARCH_EXCHANGE"), reason="Requires pinned research recordings")
 def test_independent_research_graph_exchange(tmp_path, record_property):
-    index = Path(os.environ["OPERON_RESEARCH_EXCHANGE"])
-    assert _hash(index) == os.environ["OPERON_RESEARCH_EXCHANGE_SHA256"]
+    index = Path(os.environ["OPERONSI_RESEARCH_EXCHANGE"])
+    assert _hash(index) == os.environ["OPERONSI_RESEARCH_EXCHANGE_SHA256"]
     spec = json.loads(index.read_bytes())
     assert {spec["platform"], sys.platform} == {"linux", "win32"}
     assert spec["acceptance"] is False and spec["researcher_review"] is None
     cases = {x["id"]: x for x in _cases()}
-    out = Path(os.environ["OPERON_RESEARCH_EXCHANGE_OUT"])
+    out = Path(os.environ["OPERONSI_RESEARCH_EXCHANGE_OUT"])
     out.mkdir()
     app = _receiver(tmp_path, record_property)
     results = {}

@@ -7,9 +7,9 @@ import sys
 
 import pytest
 
-from operon import analysis, mcp_server
-from operon.accounts import Accounts
-from operon.analysis_trace import _audit, _partition
+from operonsi import analysis, mcp_server
+from operonsi.accounts import Accounts
+from operonsi.analysis_trace import _audit, _partition
 from test_analysis_metric_review import CSV, _graph as metric
 from test_analysis_named_outputs import _json, _node
 from test_analysis_surfaces import analysts, provisioned

@@ -6,7 +6,7 @@ const reply = (status: number, value: unknown) => ({ok: status < 400, status, js
 
 describe('UI bearer token', () => {
   it('uses the token injected by the desktop shell for HTTP and EventSource URLs', async () => {
-    vi.stubGlobal('window', {__OPERON_UI_TOKEN__: 'shell-token'});
+    vi.stubGlobal('window', Object.assign(new EventTarget(), {__OPERONSI_UI_TOKEN__: 'shell-token'}));
     const fetchMock = vi.fn().mockResolvedValue(reply(200, {token: 'studio-token'}));
     vi.stubGlobal('fetch', fetchMock);
     const {api} = await import('./api');

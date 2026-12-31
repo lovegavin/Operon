@@ -5,10 +5,10 @@ import json
 
 import pytest
 
-from operon import analysis, root_inventory, root_modules
-from operon.assets import AssetError, blob_store, plan, requirements
-from operon.capsules import build, frozen, interpreter
-from operon.libraries import LibraryError, deploy_assets, fetch_library_assets
+from operonsi import analysis, root_inventory, root_modules
+from operonsi.assets import AssetError, blob_store, plan, requirements
+from operonsi.capsules import build, frozen, interpreter
+from operonsi.libraries import LibraryError, deploy_assets, fetch_library_assets
 from test_capsules_v0 import _module_ctx, _saved, resolver
 
 

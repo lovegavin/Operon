@@ -68,7 +68,7 @@ def residue_profile(form: Form, field_dim: str, exclude: set[str]) -> list[tuple
 
 
 class StructureBfactorProfileStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_bfactor_profile.StructureBfactorProfileStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

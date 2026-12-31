@@ -34,7 +34,7 @@ param(
     [string]$Action = 'deploy',
 
     [string]$RepoRoot,
-    [string]$RemoteRoot = '/public/home/lihj/.operon/github-proxy',
+    [string]$RemoteRoot = '/public/home/lihj/.operonsi/github-proxy',
     [string]$SshConfig = (Join-Path $env:USERPROFILE '.ssh\config'),
     [string]$HostAlias = 'srv',
     [int]$Port = 18080,
@@ -46,8 +46,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$staging = 'C:\OperonTemp\proxy-deploy'
-$tunnelScript = Join-Path $env:USERPROFILE '.operon\tunnel.ps1'
+$staging = 'C:\OperonSITemp\proxy-deploy'
+$tunnelScript = Join-Path $env:USERPROFILE '.operonsi\tunnel.ps1'
 $tunnelSource = Join-Path $PSScriptRoot 'tunnel.ps1'
 
 function Write-Step {
@@ -117,7 +117,7 @@ function Send-RemoteFile {
 }
 
 function Get-LocalConfig {
-    $path = Join-Path $env:USERPROFILE '.operon\github_proxy.json'
+    $path = Join-Path $env:USERPROFILE '.operonsi\github_proxy.json'
     if (-not (Test-Path -LiteralPath $path)) {
         throw "local proxy config not found: $path (run -Action deploy)"
     }
@@ -249,7 +249,7 @@ with open(path, "w", encoding="utf-8") as handle:
     }
     $client['url'] = "http://{0}:{1}@{2}:{3}" -f $user, $password, $client['host'], $client['port']
 
-    $configDirectory = Join-Path $env:USERPROFILE '.operon'
+    $configDirectory = Join-Path $env:USERPROFILE '.operonsi'
     New-Item -ItemType Directory -Force -Path $configDirectory | Out-Null
     $configPath = Join-Path $configDirectory 'github_proxy.json'
     $json = ($client | ConvertTo-Json) + "`n"
@@ -310,7 +310,7 @@ function Show-Status {
         Write-Host ("    proxy:  {0}:{1}" -f $config.host, $config.port)
         Write-Host ("    relay:  {0}:{1}" -f $config.remote_host, $config.port)
         Write-Host ("    user:   {0}" -f $config.username)
-        Write-Host ("    config: {0}" -f (Join-Path $env:USERPROFILE '.operon\github_proxy.json'))
+        Write-Host ("    config: {0}" -f (Join-Path $env:USERPROFILE '.operonsi\github_proxy.json'))
     } catch {
         Write-Warning $_.Exception.Message
         return
@@ -344,7 +344,7 @@ function Show-Config {
 
 function Show-Environment {
     $config = Get-LocalConfig
-    $localScript = Join-Path $env:USERPROFILE '.operon\proxy-env.ps1'
+    $localScript = Join-Path $env:USERPROFILE '.operonsi\proxy-env.ps1'
     $sourceScript = Join-Path $PSScriptRoot 'proxy-env.ps1'
     $envScript = if (Test-Path -LiteralPath $localScript) { $localScript } else { $sourceScript }
     Write-Host 'Load the proxy into the current shell (dot-source keeps the variables):' -ForegroundColor Cyan

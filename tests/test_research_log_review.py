@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from operon import analysis
+from operonsi import analysis
 from test_public_case_matrix import _graphs, _hash, _write
 from test_research_graph_exchange import _source
 from test_research_model_evidence import CONDITIONS, _answer, _check_clock, _read
@@ -128,7 +128,7 @@ def test_review_compares_the_same_prompt_and_only_the_assigned_log(fault):
 
 def _design(root):
     pin = _hash(root / "review-schedule.json")
-    assert pin == os.environ["OPERON_RESEARCH_REVIEW_SHA256"]
+    assert pin == os.environ["OPERONSI_RESEARCH_REVIEW_SHA256"]
     plan = _read(root / "review-schedule.json")
     assert plan["review"] is None and plan["acceptance"] is plan["sampling"] is False
     assert plan["mode"] == "model_only" and plan["formal_task_credit"] == 0
@@ -137,7 +137,7 @@ def _design(root):
     assert scoring["model_review_only"] is True and scoring["researcher_review"] is None
     assert scoring["acceptance"] is False and scoring["driver_sha256"] == _hash(root / "review_design.py")
     assert scoring["metric"] == "changed_boolean_then_exact_node_and_key_then_exact_values"
-    assert _hash(root / "schedule.json") == os.environ["OPERON_RESEARCH_SCHEDULE_SHA256"]
+    assert _hash(root / "schedule.json") == os.environ["OPERONSI_RESEARCH_SCHEDULE_SHA256"]
     assert _hash(root / "scoring.json") == _read(root / "schedule.json")["controls_sha256"]
     cases = _read(root / "scoring.json")["cases"]
     requests = _read(root / "requests.json")
@@ -196,9 +196,9 @@ def _design(root):
     return pin, plan, subjects
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_RESEARCH_REVIEW_SHA256"), reason="Requires pinned log review design")
+@pytest.mark.skipif(not os.getenv("OPERONSI_RESEARCH_REVIEW_SHA256"), reason="Requires pinned log review design")
 def test_log_review_design_and_results(record_property):
-    root = Path(os.environ["OPERON_RESEARCH_MODEL"])
+    root = Path(os.environ["OPERONSI_RESEARCH_MODEL"])
     pin, plan, subjects = _design(root)
     results, calls, clocks = {}, set(), defaultdict(list)
     for i, row in enumerate(plan["trials"]):
@@ -227,7 +227,7 @@ def test_log_review_design_and_results(record_property):
                   local_api_charge_cny=0, hardware=None, electricity=None, schedule_sha256=pin,
                   batches=len(clocks), seconds=sum(_check_clock(v) for v in clocks.values()),
                   calls=results, statistics=stats)
-    if output := os.getenv("OPERON_RESEARCH_REVIEW_REPORT"):
+    if output := os.getenv("OPERONSI_RESEARCH_REVIEW_REPORT"):
         _write(Path(output), report)
     record_property("log_review", json.dumps(report))
 

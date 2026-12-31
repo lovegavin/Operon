@@ -11,7 +11,7 @@ from ._phylo_infer import aligned_sequences, distance_matrix, usable_columns
 
 
 class PhyloDistanceMatrixStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "phylo_distance_matrix.parameters.json"
     definition = {
         'protocol_revision': '1.0',

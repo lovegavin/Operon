@@ -1,4 +1,4 @@
-"""L2 (operator-level) tests for 12 Operon operators that lacked pytest coverage.
+"""L2 (operator-level) tests for 12 OperonSI operators that lacked pytest coverage.
 
 All inputs are SYNTHETIC and generated here (or written by the test into
 ``fixtures/l2_gap/`` next to this file).  Nothing is downloaded.
@@ -6,7 +6,7 @@ All inputs are SYNTHETIC and generated here (or written by the test into
 The test resolves fixtures relative to ``Path(__file__).parent`` so it can be
 copied to ``tests/test_l2_gap.py`` together with
 ``tests/fixtures/l2_gap/`` without any path edits.  Set ``L2_GAP_FIXTURES``
-or ``OPERON_REPO`` to override.
+or ``OPERONSI_REPO`` to override.
 
 Run examples:
     python -m pytest /tmp/l2_gap/test_l2_gap.py -q
@@ -24,7 +24,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-REPO = Path(os.environ.get("OPERON_REPO", "/home/gavin/Operon-7015-native")).resolve()
+REPO = Path(os.environ.get("OPERONSI_REPO", "/home/gavin/OperonSI-7015-native")).resolve()
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 

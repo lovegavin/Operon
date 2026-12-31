@@ -30,7 +30,7 @@ _ROWS = [
 
 
 class NetworkSummaryStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "network_summary.parameters.json"
     definition = {
         'protocol_revision': '1.0',

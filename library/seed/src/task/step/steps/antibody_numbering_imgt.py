@@ -229,7 +229,7 @@ def imgt_rows(sequence: str) -> list[dict]:
 class AntibodyNumberingImgtStep(Step):
     """Number a VH/VHH sequence with the IMGT scheme."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "antibody_numbering_imgt.AntibodyNumberingImgtStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

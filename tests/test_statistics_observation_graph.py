@@ -10,9 +10,9 @@ import sys
 
 import pytest
 
-from operon import analysis
-from operon.capsules import exchange, frozen, interpreter, validation
-from operon.libraries import install_library, uninstall_library
+from operonsi import analysis
+from operonsi.capsules import exchange, frozen, interpreter, validation
+from operonsi.libraries import install_library, uninstall_library
 from scripts import build_statistics_library as stats
 from test_analysis_surfaces import analysts
 from test_official_form_formats import official, workspace
@@ -87,7 +87,7 @@ def verify_output(record, name, version=stats.LIBRARY["version"]):
 def _save(ws, row, name, output, doc):
     output.mkdir(parents=True)
     cap, run = row["capsule_id"], row["run_id"]
-    files = ws.export_capsule(cap, run, format="operon")["files"]
+    files = ws.export_capsule(cap, run, format="operonsi")["files"]
     payloads = {doc["filename"]: doc["document"].encode(),
                 exchange.NAME: exchange.decode(files[exchange.NAME]["content"]),
                 "record.json": files["record.json"]["content"].encode(),
@@ -135,7 +135,7 @@ def test_frozen_observation_branches(workspace, inference_wheel, name, tmp_path,
     first = workspace.run(cap, retain_forms=True)
     checks = verify_output(first, name)
     assert path.read_bytes() == original
-    root = Path(os.getenv("OPERON_OBSERVATIONS_OUT", tmp_path / "out")) / name
+    root = Path(os.getenv("OPERONSI_OBSERVATIONS_OUT", tmp_path / "out")) / name
     meta = _save(workspace, first, name, root, doc)
     row = dict(meta, acceptance=False, system=sys.platform, wheel=_hash(inference_wheel),
                failed_run=failed["run_id"], checks=checks)
@@ -143,10 +143,10 @@ def test_frozen_observation_branches(workspace, inference_wheel, name, tmp_path,
     record_property("observations", json.dumps(row, ensure_ascii=False, allow_nan=False))
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_OBSERVATIONS_PEER"), reason="Requires the other system's frozen series")
+@pytest.mark.skipif(not os.getenv("OPERONSI_OBSERVATIONS_PEER"), reason="Requires the other system's frozen series")
 @pytest.mark.parametrize("name", sorted(METHODS.keys() | normality.METHODS.keys()))
 def test_observation_recompute_on_new_root(tmp_path, name, record_property):
-    peer = Path(os.environ["OPERON_OBSERVATIONS_PEER"]) / name
+    peer = Path(os.environ["OPERONSI_OBSERVATIONS_PEER"]) / name
     ws = analysis.Workspace(tmp_path / "receiver", {"username": "bob", "created_at": "test"})
     before = {p.name: _hash(p) for p in peer.iterdir()}
     proof = json.loads((peer / "proof.json").read_bytes())
@@ -164,7 +164,7 @@ def test_observation_recompute_on_new_root(tmp_path, name, record_property):
     assert report["match"] and report["result_match"] and not report["port_differences"], report["port_differences"]
     assert report["reused_steps"] == report["reference_reused_steps"] == 0 and not report["remote"]
     assert replay == dict(original, run_id=replay["run_id"]) and replay["run_id"] != original["run_id"]
-    root = Path(os.environ["OPERON_OBSERVATIONS_REPLAY"]) / name
+    root = Path(os.environ["OPERONSI_OBSERVATIONS_REPLAY"]) / name
     root.mkdir(parents=True)
     _write(root / "comparison.json", report)
     _write(root / "record.json", dict(record=replay, sha256=analysis._digest(replay)))

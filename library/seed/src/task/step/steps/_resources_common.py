@@ -323,7 +323,7 @@ def _fallback_root(resource: Resource) -> Path:
         return Path(str(os.environ[resource.env])).expanduser()
     if resource.roots:
         return Path(resource.roots[0]).expanduser()
-    return Path.home() / ".local" / "share" / "operon" / "resources" / resource.id
+    return Path.home() / ".local" / "share" / "operonsi" / "resources" / resource.id
 
 
 def _manifest_payload(

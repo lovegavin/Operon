@@ -86,7 +86,7 @@ def _recount_info(info_text, cells):
 
 
 class VcfMergeStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'vcf_merge.parameters.json'
     definition = {
         'protocol_revision': '1.0',

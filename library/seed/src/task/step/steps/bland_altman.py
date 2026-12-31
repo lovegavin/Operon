@@ -9,10 +9,11 @@ from src.task.context import Context
 from src.task.step.base import Step
 
 from ._ext_common import make_form
+from ._observed_values import observed_matrix
 
 
 class BlandAltmanStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'bland_altman.BlandAltmanStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -53,14 +54,10 @@ class BlandAltmanStep(Step):
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         a_name = ctx.step_params["method_a"]
         b_name = ctx.step_params["method_b"]
-        confidence = float(ctx.step_params.get("confidence", 0.95))
+        confidence = ctx.step_params.get("confidence", 0.95)
         out_name = ctx.step_params.get("output", self.name)
-        if form.data.ndim != 2:
-            raise StepError("bland_altman: input must be 2D")
-        for dim in (sample_dim, feature_dim):
-            if dim not in form.dims:
-                raise StepError(f"bland_altman: dim {dim!r} not in {form.dims}")
-        if not (0 < confidence < 1):
+        data = observed_matrix(form, sample_dim, feature_dim, self.name)
+        if not isinstance(confidence, (int, float)) or not 0 < confidence < 1:
             raise StepError("bland_altman: confidence must be in (0, 1)")
         if a_name == b_name:
             raise StepError("bland_altman: method_a and method_b must differ")
@@ -68,9 +65,8 @@ class BlandAltmanStep(Step):
         for name in (a_name, b_name):
             if name not in labels:
                 raise StepError(f"bland_altman: column {name!r} not found")
-        data = np.asarray(form.data, dtype=np.float64)
-        if form.dims.index(sample_dim) == 1:
-            data = data.T
+            if name in form.info.get("encoders", {}).get(feature_dim, {}):
+                raise StepError(f"bland_altman: column {name!r} must contain unencoded measurements")
         a = data[:, labels[a_name]]
         b = data[:, labels[b_name]]
         keep = np.isfinite(a) & np.isfinite(b)
@@ -82,7 +78,7 @@ class BlandAltmanStep(Step):
         mean_diff = float(np.mean(diff))
         sd_diff = float(np.std(diff, ddof=1))
         se_mean = sd_diff / np.sqrt(n)
-        tcrit = float(stats.t.ppf(1.0 - (1.0 - confidence) / 2.0, n - 1))
+        tcrit = float(stats.t.isf((1.0 - confidence) / 2.0, n - 1))
         ci_low = mean_diff - tcrit * se_mean
         ci_high = mean_diff + tcrit * se_mean
         loa_low = mean_diff - 1.96 * sd_diff
@@ -94,11 +90,14 @@ class BlandAltmanStep(Step):
             ("loa_low", loa_low), ("loa_high", loa_high),
             ("n", float(n)),
         ]
+        if not np.isfinite([value for _, value in values]).all():
+            raise StepError("bland_altman: nonfinite agreement statistics")
         out = make_form(
             [[value] for _, value in values],
             ["statistic", "value"],
             {"statistic": {name: i for i, (name, _) in enumerate(values)},
              "value": {"value": 0}},
+            dtype=np.float64,
         )
         ctx[out_name] = out
         self._export_data = {

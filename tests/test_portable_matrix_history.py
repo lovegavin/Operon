@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from operon.capsules import exchange
+from operonsi.capsules import exchange
 from test_analysis_exchange_flow import analysis_cli, replay_cli
 from test_codex_portable_peer_live import Initiator
 from test_public_case_matrix import _hash, _write
@@ -20,7 +20,7 @@ def replay(app, folder, pins, version, out):
     plan = exchange.unpack(source.read_bytes())
     reference = (folder / "record.json").read_bytes()
     original = json.loads(reference)["record"]
-    methods = [s["operator"] for s in original["steps"] if s["operator"]["library_id"] == "operon-matrix"]
+    methods = [s["operator"] for s in original["steps"] if s["operator"]["library_id"] == "operonsi-matrix"]
     assert methods and {op["library_version"] for op in methods} == {version}
     assert original["status"] == "succeeded" and original["retain_forms"] and not original.get("reused_steps")
     assert not analysis_cli(app, "discover")["operators"]
@@ -42,13 +42,13 @@ def replay(app, folder, pins, version, out):
     return report
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_MATRIX_HISTORY"), reason="Requires pinned prior matrix exports")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_MATRIX_HISTORY"), reason="Requires pinned prior matrix exports")
 def test_portable_replays_prior_matrix_releases_without_libraries(tmp_path, record_property):
-    index = Path(os.environ["OPERON_TEST_MATRIX_HISTORY"])
-    assert _hash(index) == os.environ["OPERON_TEST_MATRIX_HISTORY_SHA256"]
+    index = Path(os.environ["OPERONSI_TEST_MATRIX_HISTORY"])
+    assert _hash(index) == os.environ["OPERONSI_TEST_MATRIX_HISTORY_SHA256"]
     prior = json.loads(index.read_bytes())
     assert prior.keys() == {"1.0.0", "1.1.0", "1.2.0"}
-    out = Path(os.environ["OPERON_TEST_MATRIX_HISTORY_OUT"])
+    out = Path(os.environ["OPERONSI_TEST_MATRIX_HISTORY_OUT"])
     out.mkdir()
     app = Initiator(tmp_path, record_property)
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0

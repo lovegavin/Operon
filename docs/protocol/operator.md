@@ -1,4 +1,4 @@
-# Operator protocol
+# OperonSI operator protocol
 
 An operator is an implementation of one computation together with the metadata
 required to build with it and execute it.
@@ -26,22 +26,15 @@ for any of the three fields.
 
 ## Operator files
 
-Each operator in a new library release supplies five kinds of files under its
-complete identity. They are the implementation source (including its entry
-module and any required modules), its own `operator.json` declaration, its
-`operator.md` description including relevant Form info definitions, its
-`asset-plan.json` and its `validation.json` with scientific validation evidence.
-Each [asset plan](asset-plan.md) includes at least the declared runtime
-asset, even for an operator with no imports. The plan describes acquisition
-only. Parameters and environment requirements belong to the declaration.
-
-In a published operator package, every asset in `asset-plan.json`, including
-the runtime, must have a `sources` list of at least two distinct public,
-official HTTPS download URLs. Each entry contains only `kind` set to `https`
-and `url` set to a download URL for the same artifact, verified against the
-declared size and digest. Published packages must omit local link sources
-and local source paths. The interface may show how to enter a local path.
-Only the user can supply a local link in their own copy of the plan.
+Deliver the complete implementation, entry module, internal modules,
+resources, build metadata and licenses, the `operator.json` declaration,
+the `operator.md` description including relevant Form definitions and
+`validation.json` scientific evidence. Declare asset requirements with
+identity, content digest and applicability, including the runtime even
+without imports. Never distribute a deployment plan or acquisition
+addresses as operator requirements. Keep reviewed acquisition sources
+in the root's managed catalog. Only [asset plans](asset-plan.md) generated
+by the root can direct downloads.
 
 ## Scientific validation evidence
 
@@ -53,8 +46,8 @@ For a computation operator, run the method author's reference implementation
 or a recognized implementation in the field directly under matching inputs,
 parameters and computational conditions. Compare outputs item by item,
 quantify numerical differences and check object correspondence and changes to
-metadata. For a wrapper, call the wrapped implementation outside Operon to
-check the effects of conversion, parameter passing and execution in Operon.
+metadata. For a wrapper, call the wrapped implementation outside OperonSI to
+check the effects of conversion, parameter passing and execution in OperonSI.
 
 For a writer, read its files back with appropriate independent software.
 Compare their contents, identifiers, units and annotations against the input
@@ -121,7 +114,7 @@ The operator adheres to the one fixed operator protocol. It receives only its
 declared parameters and inputs and returns only its declared outputs. Its outputs
 must match its declaration.
 
-The operator cannot select, supply or change the root's built-in Operon
+The operator cannot select, supply or change the root's built-in OperonSI
 operator interpreter. It does not install or modify environments, invoke
 another operator directly, or modify the capsule.
 

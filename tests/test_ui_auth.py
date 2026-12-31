@@ -15,7 +15,7 @@ import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
 
-from operon.accounts import Accounts, AccountsError
+from operonsi.accounts import Accounts, AccountsError
 from src.web.api import create_app
 from src.web.service import Settings
 from src.web.ui_auth import (
@@ -25,7 +25,7 @@ from src.web.ui_auth import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-PASSWORD_ENV = "OPERON_TEST_UI_PASSWORD"
+PASSWORD_ENV = "OPERONSI_TEST_UI_PASSWORD"
 
 
 def make_settings(base: Path) -> Settings:
@@ -217,10 +217,10 @@ def test_bootstrap_requires_a_one_time_token(tmp_path):
 
 # -- discovery + compatibility ---------------------------------------------
 
-def test_local_root_prefers_operon_root(monkeypatch, tmp_path):
-    monkeypatch.setenv("OPERON_ROOT", str(tmp_path / "root"))
+def test_local_root_prefers_operonsi_root(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPERONSI_ROOT", str(tmp_path / "root"))
     assert local_root() == tmp_path / "root"
-    assert local_root({"OPERON_ROOT": "/tmp/x"}) == Path("/tmp/x")
+    assert local_root({"OPERONSI_ROOT": "/tmp/x"}) == Path("/tmp/x")
 
 
 def test_testing_app_without_explicit_auth_stays_open(tmp_path):

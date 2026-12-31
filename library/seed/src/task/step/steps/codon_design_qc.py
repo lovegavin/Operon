@@ -13,7 +13,7 @@ from .codon_optimize import read_reference_cds_from_sequences
 
 
 class CodonDesignQcStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "codon_design_qc.parameters.json"
     definition = {
         'protocol_revision': '1.0',

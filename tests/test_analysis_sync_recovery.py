@@ -11,10 +11,10 @@ import time
 
 import pytest
 
-from operon import analysis
-from operon.accounts import Accounts
-from operon.analysis_queue import LocalQueue, work_once
-from operon.root_state import read_root_id
+from operonsi import analysis
+from operonsi.accounts import Accounts
+from operonsi.analysis_queue import LocalQueue, work_once
+from operonsi.root_state import read_root_id
 from runtime_assets import install
 from test_analysis_queue import build, failure, snapshot, stored
 
@@ -24,7 +24,9 @@ from test_analysis_queue import build, failure, snapshot, stored
 _PAUSE = """
 from pathlib import Path
 import sys, time
-from operon import analysis, entry
+from operonsi import analysis
+from operonsi.accounts import Accounts
+from operonsi.analysis_queue import LocalQueue
 
 signal, stage, *arguments = sys.argv[1:]
 def pause():
@@ -58,15 +60,18 @@ else:
         pause()
         return result
     setattr(analysis.interpreter, method, perform)
-sys.exit(entry.main(arguments))
+root, capsule, request_id = arguments
+accounts = Accounts(Path(root) / 'data', Path(root) / 'secrets')
+user = next(row for row in accounts.list() if row['username'] == 'alice')
+LocalQueue(accounts, user).workspace.run(capsule, request_id or None)
 """
 
 
 @contextmanager
-def paused_cli(root, marker, stage, *args):
+def paused_worker(root, marker, stage, capsule, request_id):
     command = [sys.executable, '-B', '-c', _PAUSE, str(marker), stage,
-               '--root', str(root), '--json', 'analysis', *args]
-    env = {k: v for k, v in os.environ.items() if not k.startswith('OPERON_')}
+               str(root), capsule, request_id or '']
+    env = {k: v for k, v in os.environ.items() if not k.startswith('OPERONSI_')}
     with subprocess.Popen(command, cwd=Path(__file__).resolve().parents[1],
                           stdin=subprocess.DEVNULL, env=env,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
@@ -85,30 +90,26 @@ def paused_cli(root, marker, stage, *args):
 @pytest.fixture
 def local(tmp_path):
     accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
-    accounts.create('owner', 'owner')
+    accounts.mint_bootstrap_token()
+    accounts.bootstrap('owner')
     user = accounts.create('alice', password='Temporary-Test-701')['account']
     install(accounts.data_root)
     queue = LocalQueue(accounts, user)
-    login = subprocess.run([sys.executable, '-B', '-m', 'operon.entry', '--root', str(tmp_path),
-                            '--json', 'login', '--user', 'alice', '--password-stdin'],
-                           input=b'Temporary-Test-701\n', cwd=Path(__file__).resolve().parents[1],
-                           env={k: v for k, v in os.environ.items() if not k.startswith('OPERON_')},
-                           capture_output=True, timeout=20)
-    assert login.returncode == 0 and json.loads(login.stdout)['logged_in']
+    from operonsi.tree_registry import root_id
+    assert root_id(tmp_path)
     return accounts, user, queue, queue.workspace, build(queue.workspace)
 
 
 @pytest.mark.parametrize('request_id', [None, 'sale_1'], ids=['anonymous', 'named'])
 @pytest.mark.parametrize('stage', ['preparing', 'first_step'])
-def test_lost_cli_is_recovered_without_retry_or_step_replay(local, tmp_path, monkeypatch, request_id, stage):
+def test_lost_worker_is_recovered_without_retry_or_step_replay(local, tmp_path, monkeypatch, request_id, stage):
     accounts, user, queue, ws, capsule = local
     plan = ws.capsules / capsule / 'plan.json'
     original = plan.read_bytes()
     stray = ws.base / 'cache' / 'run-orphan' / 'keep'
     stray.parent.mkdir(parents=True)
     stray.write_bytes(b'unknown')
-    options = ['--request-id', request_id] if request_id else []
-    with paused_cli(tmp_path, tmp_path / 'stage', stage, 'run', '--capsule', capsule, *options):
+    with paused_worker(tmp_path, tmp_path / 'stage', stage, capsule, request_id):
         assert not work_once(accounts)
         assert queue.jobs() == {'jobs': []}
         assert ws.list()['capsules'][0]['runs'] == []
@@ -155,8 +156,7 @@ def test_lost_cli_is_recovered_without_retry_or_step_replay(local, tmp_path, mon
 @pytest.mark.parametrize('key', [None, 'published'])
 def test_completed_run_survives_exit_before_index_retirement(local, tmp_path, monkeypatch, key):
     accounts, _, queue, ws, capsule = local
-    options = ['--request-id', key] if key else []
-    with paused_cli(tmp_path, tmp_path / 'ready', 'published', 'run', '--capsule', capsule, *options):
+    with paused_worker(tmp_path, tmp_path / 'ready', 'published', capsule, key):
         run, = ws.list()['capsules'][0]['runs']
         result = ws.result(capsule, run)
         assert result['status'] == 'succeeded'
@@ -176,13 +176,12 @@ def test_completed_run_survives_exit_before_index_retirement(local, tmp_path, mo
 @pytest.mark.parametrize('stage,prefix', [('progress-0-1', 0), ('progress-1-0', 0), ('progress-1-1', 1)])
 def test_killed_before_checkpoint_publication(local, tmp_path, monkeypatch, record_property, key, stage, prefix):
     accounts, user, _, ws, capsule = local
-    root_after_login = read_root_id(tmp_path)
+    root_after_init = read_root_id(tmp_path)
     running = ws.base / 'running'
     directory = ws.capsules / capsule
     frozen = (directory / 'plan.json').read_bytes()
     signal = tmp_path / 'paused'
-    options = ['--request-id', key] if key else []
-    with paused_cli(tmp_path, signal, stage, 'run', '--capsule', capsule, *options):
+    with paused_worker(tmp_path, signal, stage, capsule, key):
         marker, = running.glob('*.json')
         owner = analysis._read(marker)
         run = owner['run_id']
@@ -215,9 +214,9 @@ def test_killed_before_checkpoint_publication(local, tmp_path, monkeypatch, reco
     assert not any((ws.base / 'cache').iterdir())
     prior = directory / 'runs' / (run + '.json')
     before = prior.read_bytes()
-    # The fixture opens ws before CLI login initializes the root identity.
+    # The fixture opens ws before service startup initializes the root identity.
     reopened = analysis.Workspace(accounts.data_root, user)
-    assert root_after_login and read_root_id(tmp_path) == root_after_login
+    assert root_after_init and read_root_id(tmp_path) == root_after_init
     assert reopened.base == ws.base and reopened._checkpoint_scope != ws._checkpoint_scope
     if prefix:
         assert record['checkpoint_scope'] == reopened._checkpoint_scope

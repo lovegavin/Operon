@@ -9,7 +9,7 @@ from ._matrix_common import matrix, projection
 
 
 class FactorAnalysisStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'factor_analysis.FactorAnalysisStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

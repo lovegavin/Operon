@@ -55,7 +55,7 @@ def parse_models(text: str) -> list[str]:
 class ProteinmpnnEnsembleScoreStep(Step):
     """Negative log-likelihood of one structure under several ProteinMPNN models."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "proteinmpnn_ensemble_score.ProteinmpnnEnsembleScoreStep.parameters.json"
 
     definition = {
@@ -143,7 +143,7 @@ class ProteinmpnnEnsembleScoreStep(Step):
         if not proteinmpnn_path.is_dir():
             raise StepError(
                 "proteinmpnn_ensemble_score: proteinmpnn_path is not a directory "
-                "(set OPERON_PROTEINMPNN_PATH or the proteinmpnn_path parameter)"
+                "(set OPERONSI_PROTEINMPNN_PATH or the proteinmpnn_path parameter)"
             )
         layout_root, default_weights = proteinmpnn_layout(proteinmpnn_path)
         runner = layout_root / "protein_mpnn_run.py"
@@ -177,7 +177,7 @@ class ProteinmpnnEnsembleScoreStep(Step):
 
         columns: list[list[float]] = []
         started = time.monotonic()
-        out_dir = Path(tempfile.mkdtemp(prefix="operon-mpnn-ensemble-"))
+        out_dir = Path(tempfile.mkdtemp(prefix="operonsi-mpnn-ensemble-"))
         try:
             for model in models:
                 model_dir = out_dir / model

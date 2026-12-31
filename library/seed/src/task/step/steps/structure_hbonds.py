@@ -126,7 +126,7 @@ def hbond_energy(donor: dict, acceptor: dict, hydrogen: np.ndarray) -> float:
 
 
 class StructureHbondsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_hbonds.StructureHbondsStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

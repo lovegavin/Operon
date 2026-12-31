@@ -15,7 +15,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class TurningPointTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Turning point test for serial randomness.
 
     Counts local maxima/minima in the observed order. Under randomness,
@@ -73,7 +73,7 @@ class TurningPointTestStep(Step):
         differences = np.diff(values)
         if np.any(differences == 0):
             raise StepError("turning_point_test: consecutive ties are not supported")
-        turns = int(np.sum(differences[:-1] * differences[1:] < 0))
+        turns = int(np.sum(np.signbit(differences[:-1]) != np.signbit(differences[1:])))
         expected = 2.0 * (n - 2) / 3.0
         variance = (16.0 * n - 29.0) / 90.0
         if variance <= 0:
@@ -83,7 +83,7 @@ class TurningPointTestStep(Step):
         out = scalar_form(
             [float(turns), z_value, expected, variance, p_value, float(n)],
             ["turns", "z", "expected", "variance", "p", "n"],
-            "turning_point_test",
+            "turning_point_test", dtype=np.float64,
         )
         out.info.update({"alternative": "two-sided non-randomness"})
         ctx[out_name] = out

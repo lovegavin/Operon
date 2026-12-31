@@ -8,9 +8,9 @@ import os
 from pathlib import Path
 import sys
 
-from operon import analysis
-from operon.capsules import exchange, frozen, interpreter, validation
-from operon.libraries import install_library, uninstall_library
+from operonsi import analysis
+from operonsi.capsules import exchange, frozen, interpreter, validation
+from operonsi.libraries import install_library, uninstall_library
 from runtime_assets import install
 from scripts.build_operator_runtime import SHA256, runtime_declaration
 from test_classification_graph import _missing_runtime
@@ -114,7 +114,7 @@ def three_interfaces(analysts, official, tmp_path, library, graph, inputs, check
     filters = dict(library_id=library.LIBRARY["name"], library_version=library.LIBRARY["version"])
     listing = alice.cli("discover", **filters)
     assert listing == alice.http("discover", **filters) == alice.mcp("discover", **filters)
-    prefix = library.LIBRARY["name"].removeprefix("operon-")
+    prefix = library.LIBRARY["name"].removeprefix("operonsi-")
     assert graph["outputs"].keys() == library.METHODS.keys()
     expected = {prefix + "." + name for name in library.METHODS}
     assert {m["operator_id"] for m in listing["operators"]} == expected
@@ -143,7 +143,7 @@ def _export(workspace, graph, inputs, record, folder):
     assert json.loads(document["document"]) == dict(graph, inputs={k: {"type": "text"} for k in inputs})
     placeholders = {k: {"type": "text", "file": f"unbound-{i}.txt"} for i, k in enumerate(sorted(inputs), 1)}
     assert draft == dict(inputs={}, graph=dict(graph, inputs=placeholders))
-    files = workspace.export_capsule(cap, record["run_id"], format="operon")["files"]
+    files = workspace.export_capsule(cap, record["run_id"], format="operonsi")["files"]
     contents = {exchange.NAME: exchange.decode(files[exchange.NAME]["content"]),
                 "record.json": files["record.json"]["content"].encode()}
     assert all(sha256(v).hexdigest() == files[k]["sha256"] for k, v in contents.items())
@@ -174,7 +174,7 @@ def cross_system(tmp_path, env, library, graph, original, check):
     assert proof["files"] == {k: sha256(v).hexdigest() for k, v in files.items()}
     assert original == {k: files[row["file"]].decode() for k, row in graph["inputs"].items()}
     workspace = analysis.Workspace(tmp_path / "data", {"username": "peer", "created_at": "test"})
-    for lib in ("operon-seed", library.LIBRARY["name"]):
+    for lib in ("operonsi-seed", library.LIBRARY["name"]):
         assert not analysis.discover(data=workspace.data, library_id=lib)["operators"]
     raw = files[exchange.NAME]
     cap = proof["capsule"]

@@ -19,7 +19,7 @@ from src.task.step.steps._phylo_common import (
 class UnweightedUnifracStep(Step):
     """Unweighted UniFrac: fraction of unique branch length between two samples."""
 
-    provider = 'operon-microbiome'
+    provider = 'operonsi-microbiome'
     parameters_file = 'unweighted_unifrac.UnweightedUnifracStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

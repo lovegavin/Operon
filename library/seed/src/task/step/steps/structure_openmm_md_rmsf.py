@@ -199,7 +199,7 @@ def simulate(
 
 
 class StructureOpenmmMdRmsfStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_openmm_md_rmsf.StructureOpenmmMdRmsfStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

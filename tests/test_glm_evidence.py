@@ -11,8 +11,8 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import pytest
 
-from operon.capsules import interpreter, validation
-from operon.libraries.manifest import operator_declaration
+from operonsi.capsules import interpreter, validation
+from operonsi.libraries.manifest import operator_declaration
 from runtime_assets import install
 from scripts import build_glm_library as library
 from scripts.check_form_info import check_writes
@@ -284,7 +284,7 @@ def test_regression(name, tmp_path, record_property):
         raw = (stage / name / "operator.py").read_bytes()
         assert raw == library.source(name)
         pair = meta, raw.decode()
-        key = ("operon-glm", "1.0.0", "glm." + name)
+        key = ("operonsi-glm", "1.0.0", "glm." + name)
         interpreter.check_trusted({key: pair})
         receipt = install(data)
         assert meta["environment"] == [meta["python_runtime"]["asset"]] and len(meta["assets"]) == 1

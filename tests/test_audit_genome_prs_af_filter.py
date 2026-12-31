@@ -10,7 +10,7 @@ from src.core import FileArtifact, Form
 from src.task.step.steps.prs_af_filter import PrsAfFilterStep
 
 
-WORKSPACE = Path(os.environ.get("OPERON_WORKSPACE", r"D:/Operon Studio/Operon/workspace"))
+WORKSPACE = Path(os.environ.get("OPERONSI_WORKSPACE", r"D:/OperonSI Studio/OperonSI/workspace"))
 TASK = WORKSPACE / "T53-popgen-1kgp"
 VCF = TASK / "input/derived/chr22_2911.vcf"
 WEIGHTS = TASK / "input/prs_weights.csv"

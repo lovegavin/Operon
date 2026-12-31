@@ -9,12 +9,13 @@ from __future__ import annotations
 import numpy as np
 
 from src.core import Form, StepError
+from src.core.forms.metadata import project_metadata
 from src.task.context import Context
 from src.task.step.base import Step
 
 
 class BonferroniStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'bonferroni.BonferroniStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -54,7 +55,8 @@ class BonferroniStep(Step):
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         statistic_dim = ctx.step_params.get("statistic_dim", "statistic")
         value_dim = ctx.step_params.get("value_dim", "pvalue")
-        if feature_dim not in form.dims or statistic_dim not in form.dims:
+        if (form.data.ndim != 2 or feature_dim == statistic_dim or
+                feature_dim not in form.dims or statistic_dim not in form.dims):
             raise StepError(f"bonferroni: expected dims {feature_dim!r} and {statistic_dim!r}, got {form.dims}")
         labels = form.labels[statistic_dim]
         if value_dim not in labels:
@@ -62,22 +64,23 @@ class BonferroniStep(Step):
         axis = form.dims.index(statistic_dim)
         values = np.moveaxis(np.asarray(form.data, dtype=np.float64), axis, -1)
         pvalues = values[..., labels[value_dim]]
-        if np.any(~np.isfinite(pvalues)):
+        if not pvalues.size or np.any(~np.isfinite(pvalues)):
             raise StepError("bonferroni: p-values must be finite")
         if np.any((pvalues < 0.0) | (pvalues > 1.0)):
             raise StepError("bonferroni: p-values must be between 0 and 1")
         m = int(pvalues.size)
         qvalues = np.minimum(pvalues * m, 1.0)
         data = qvalues.reshape(-1, 1)
-        fdim = form.dims[0] if form.dims[0] != statistic_dim else form.dims[1]
+        info, axis_info = project_metadata(form, keep_dims=[feature_dim], derived=True)
+        info.update(missing_code=np.nan, correction="bonferroni", n_tests=m)
         ctx[ctx.step_params.get("output", self.name)] = Form(
-            data=np.asarray(data, dtype=np.float32),
-            dims=[fdim, statistic_dim],
+            data=data,
+            dims=[feature_dim, statistic_dim],
             labels={
-                fdim: dict(form.labels[fdim]),
+                feature_dim: dict(form.labels[feature_dim]),
                 statistic_dim: {"qvalue": 0},
             },
-            info={"missing_code": np.nan, "correction": "bonferroni", "n_tests": m},
+            info=info, axis_info=axis_info,
         )
         self._export = {"n_tests": m, "method": "bonferroni"}
         print(f"[bonferroni] {m} tests")

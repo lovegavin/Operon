@@ -24,7 +24,7 @@ CLS = "conformal_classification_sets"
 SEG = "changepoint_pelt"
 HMM = "hidden_markov_viterbi"
 LEVEL = "kalman_local_level"
-# Historical outputs are rounded to nine decimal places.
+# Keep the original absolute tolerance across the before/after comparison.
 ATOL = 5.1e-10
 INTEGER_FIELDS = {"start_index", "end_index", "length", "time", "state", "set_size", "predicted_label", "covered"}
 FIELDS = {
@@ -58,7 +58,7 @@ def _input(rows, fields, names=None, axis="row"):
 def _expected(name, ids, data):
     return dict(data=data, dims=["entry", "statistic"],
                 labels=dict(entry=_labels(ids), statistic=_labels(FIELDS[name].split())),
-                axis_info={}, info=dict(format="table"), dtype="float64")
+                axis_info={}, info=dict(format="table", missing_code=None), dtype="float64")
 
 
 def _compare(expected, actual):
@@ -84,7 +84,7 @@ def _compare(expected, actual):
                 labels_match=expected["labels"] == actual["labels"], differences=differences)
 
 
-def _check(record_property, env, name, case, forms, params, expected, conditions, issue=None):
+def _check(record_property, env, name, case, forms, params, expected, conditions, provenance=None):
     step, proof = _source(name)
     params = dict(params, output="checked")
     before = [_snapshot(f) for f in forms]
@@ -93,55 +93,29 @@ def _check(record_property, env, name, case, forms, params, expected, conditions
     try:
         step.run(ctx, forms)
     except StepError as exc:
-        assert not ctx and expected["reject"] in str(exc) and not issue
+        assert not ctx and expected["reject"] in str(exc)
         actual = dict(rejected=str(exc))
         state = "rejected"
     else:
         assert list(ctx) == ["checked"]
         actual = _snapshot(ctx["checked"])
-        if "reject" in expected:
-            assert issue and actual["data"] and actual["dims"] == ["entry", "statistic"]
-            assert actual["labels"]["statistic"] == _labels(FIELDS[name].split())
-        else:
-            choices = [expected, *conditions.get("alternatives", [])]
-            result = min((_compare(candidate, actual) for candidate in choices), key=lambda r: len(r["differences"]))
-            assert bool(issue) == bool(result["differences"] or not result["labels_match"]), (case, result)
-            if issue == "row_names_lost":
-                assert not result["differences"] and not result["labels_match"]
-            else:
-                assert result["labels_match"]
-        state = "discrepancy" if issue else "pass"
-    if issue == "clipped_probability_changed_path":
-        assert expected["data"][0][1] == 1 and actual["data"][0][1] == 0
-    elif issue == "segment_boundaries_changed":
-        assert expected["data"][0][1] == 4 and actual["data"][0][1] == 3
-    elif issue == "missing_value_propagates":
-        assert all(r[2] is None for r in actual["data"][2:]) and all(r[2] is not None for r in expected["data"])
-    elif issue == "different_order_statistic":
-        assert conditions["rank"] == 3 and actual["data"][0][5] != expected["data"][0][5]
-    elif issue == "missing_phase_used_as_test":
-        assert "1" in actual["labels"]["entry"]
-    elif issue == "missing_score_invalidates_cutoff":
-        assert all(row[2] is None for row in actual["data"])
-    elif issue == "nonfinite_segment_summary":
-        assert actual["data"][0][3:] == [None, None]
-    elif issue == "finite_cutoff_without_rank":
-        assert conditions["rank"] == conditions["n"] + 1
-        assert actual["data"][-1][3] == (1 if name == CLS else 7)
-    elif issue == "zero_likelihood_path":
-        assert len(actual["data"]) == 2 and all(math.isfinite(r[2]) for r in actual["data"])
+        assert "reject" not in expected
+        choices = [expected, *conditions.get("alternatives", [])]
+        result = min((_compare(candidate, actual) for candidate in choices), key=lambda r: len(r["differences"]))
+        assert result["labels_match"] and not result["differences"], (case, result)
+        state = "pass"
     assert before == [_snapshot(f) for f in forms] and params == ctx.step_params and not ctx.metadata
     helper = (SEED / proof["source"]).with_name("_b82_common.py")
     proof.update(test_sha256=_sha(Path(__file__)), helper_sha256=_sha(helper), case=case,
                  parameters=params, input=before, environment=env, reference=REFERENCES[name],
                  versions={k: version(k) for k in ("numpy", "statsmodels", "scipy")},
-                 provenance="Small synthetic tables with exact labels, including 001 and 1",
+                 provenance=provenance or "Small synthetic tables with exact labels, including 001 and 1",
                  metric="Compare integer fields, missingness, axes, label positions and metadata exactly. "
                         "Compare floats by absolute error, recording relative error at nonzero targets.",
                  tolerance=dict(float_absolute=ATOL, discrete=0), expected=expected, observed=actual, errors=result,
                  limitations="Source-level measurements only, no protocol identity. Positional column order. "
                              "No claim about population coverage, statistical power or general numerical stability.",
-                 conditions=conditions, issue=issue, conclusion=state)
+                 conditions=conditions, conclusion=state)
     record_property("source_prediction", json.dumps(proof, allow_nan=False, sort_keys=True))
 
 
@@ -160,6 +134,10 @@ def _conformal(name, case):
         data.reverse()
     elif case == "alternate":
         p["row_dim"] = "subject"
+    elif case == "bad_phase":
+        data[-1][2] = 2
+    elif case == "test_missing":
+        data[-1][0] = math.nan
     elif case == "few":
         p["alpha"] = .1
     elif case == "invalid_alpha":
@@ -179,6 +157,9 @@ def _conformal(name, case):
     axis = p.get("row_dim", "row")
     ids = ["a", "b", "c", "d", "001", "1"][-len(data):]
     form = _input(data, ["y", "score" if prob else "pred", "phase"], ids, axis)
+    if case == "transpose":
+        form.dims.reverse()
+        form.data = form.data.T
     return form, p, data, ids
 
 
@@ -209,26 +190,26 @@ def _split_reference(name, p, rows, ids):
 
 @pytest.mark.parametrize("name", [REG, CLS])
 @pytest.mark.parametrize("case", ["boundary", "reverse", "rank", "ties", "alternate", "few", "invalid_alpha",
-                                  "short", "no_test", "missing_phase", "missing_calibration"])
+                                  "short", "no_test", "missing_phase", "missing_calibration", "test_missing",
+                                  "bad_phase", "transpose"])
 def test_split_reference(name, case, isolated_runtime, record_property):
     f, p, rows, ids = _conformal(name, case)
-    issues = {"rank": "different_order_statistic", "few": "finite_cutoff_without_rank",
-              "alternate": "row_names_lost", "missing_phase": "missing_phase_used_as_test",
-              "missing_calibration": "missing_score_invalidates_cutoff"}
     reject = {"invalid_alpha": "alpha must be", "short": "need at least", "no_test": "need at least",
+              "bad_phase": "phase must be 0 or 1", "test_missing": "finite test",
               "missing_phase": "finite phase required", "missing_calibration": "finite calibration required"}
     if case in reject:
         expected, rule = dict(reject=reject[case]), dict(condition="finite split, calibrated scores and test rows")
     else:
         expected, rule = _split_reference(name, p, rows, ids)
-    _check(record_property, isolated_runtime, name, case, [f], p, expected, rule, issues.get(case))
+    _check(record_property, isolated_runtime, name, case, [f], p, expected, rule)
 
 
 @pytest.mark.parametrize("case", ["score_range", "class_range"])
 def test_binary_domain(case, isolated_runtime, record_property):
     f, p, _, _ = _conformal(CLS, case)
-    _check(record_property, isolated_runtime, CLS, case, [f], p, dict(reject=case),
-           dict(labels=[0, 1], probability=[0, 1]), "accepted_invalid_" + case)
+    error = "scores must lie" if case == "score_range" else "class labels must be"
+    _check(record_property, isolated_runtime, CLS, case, [f], p, dict(reject=error),
+           dict(labels=[0, 1], probability=[0, 1]))
 
 
 def _partition(values, minimum, penalty):
@@ -281,8 +262,7 @@ def test_partition_reference(case, isolated_runtime, record_property):
         expected, rule = dict(reject=reject[case]), dict(condition="finite series, valid penalty and minimum")
     else:
         expected, rule = _partition(values, p["min_size"], p["penalty"])
-    issue = {"huge_offset": "segment_boundaries_changed", "missing": "nonfinite_segment_summary"}.get(case)
-    _check(record_property, isolated_runtime, SEG, case, [f], p, expected, rule, issue)
+    _check(record_property, isolated_runtime, SEG, case, [f], p, expected, rule)
 
 
 def _path_reference(seq, transition, emission):
@@ -329,7 +309,8 @@ def _path_reference(seq, transition, emission):
 
 
 @pytest.mark.parametrize("case", ["ordered", "reverse", "single", "three", "tie", "rare", "impossible",
-                                  "negative", "fraction", "negative_prob", "row_sum", "nonsquare", "rows"])
+                                  "negative", "fraction", "negative_prob", "row_sum", "nonsquare", "rows",
+                                  "overflow", "mismatch", "shuffled_tables"])
 def test_path_reference(case, isolated_runtime, record_property):
     seq = [0, 0, 1, 1, 1, 0]
     transition = [[.875, .125], [.25, .75]]
@@ -351,6 +332,8 @@ def test_path_reference(case, isolated_runtime, record_property):
         assert all(transition[i][j] * emission[i][0] * emission[j][1] == 0 for i, j in product(range(2), repeat=2))
     elif case == "negative":
         seq[0] = -1
+    elif case == "overflow":
+        seq[0] = 2
     elif case == "fraction":
         seq[0] = .5
     elif case == "negative_prob":
@@ -364,17 +347,22 @@ def test_path_reference(case, isolated_runtime, record_property):
     forms = [_input([[i, y] for i, y in enumerate(seq)], ["time", "symbol"])]
     for matrix in (transition, emission):
         forms.append(_input(matrix, [str(i) for i in range(len(matrix[0]))], [str(i) for i in range(len(matrix))]))
-    issues = {"rare": "clipped_probability_changed_path", "impossible": "zero_likelihood_path",
-              "negative": "negative_index_wrap", "fraction": "symbol_truncated", "row_sum": "invalid_transition",
-              "negative_prob": "invalid_emission"}
-    reject = {"nonsquare": "square", "rows": "one row per state"}
-    if case in reject or (case in issues and case != "rare"):
-        expected = dict(reject=reject.get(case, issues.get(case)))
+    if case == "mismatch":
+        forms[2].labels["row"] = _labels(["0", "other"])
+    if case == "shuffled_tables":
+        forms[1].data = forms[1].data[:, ::-1]
+        forms[1].labels["field"] = _labels(["1", "0"])
+        forms[2] = _input(emission[::-1], ["0", "1"], ["1", "0"])
+    reject = {"nonsquare": "square", "rows": "one row per state", "impossible": "no positive probability path",
+              "negative": "symbol outside", "fraction": "symbols must be integers", "row_sum": "invalid transition",
+              "negative_prob": "invalid emission", "mismatch": "state labels must match", "overflow": "symbol outside"}
+    if case in reject:
+        expected = dict(reject=reject[case])
         rule = dict(condition="integer symbols, stochastic matrices, positive probability path")
     else:
         expected, rule = _path_reference(seq, transition, emission)
         assert len(rule["optimal_paths"]) == (2 if case == "tie" else 1)
-    _check(record_property, isolated_runtime, HMM, case, forms, {}, expected, rule, issues.get(case))
+    _check(record_property, isolated_runtime, HMM, case, forms, {}, expected, rule)
 
 
 def _state_reference(x, names, q, r):
@@ -386,7 +374,13 @@ def _state_reference(x, names, q, r):
                        "obs_cov": r, "state_cov": q}.items():
         model[key] = np.array([[value]])
     model.initialize_known(np.array([x[0]]), np.array([[1. + q]]))
+    default = model.filter()
+    # The source updates the covariance at every time. Disable the steady-state shortcut.
+    model.tolerance = 0.
     result = model.filter()
+    assert not result.converged
+    diagnostic = dict(default_steady_state=bool(default.converged), period=int(default.period_converged),
+                      max_innovation_change=float(np.nanmax(abs(default.forecasts_error - result.forecasts_error))))
     rows = []
     for i, y in enumerate(x):
         missing = math.isnan(y)
@@ -394,12 +388,29 @@ def _state_reference(x, names, q, r):
                      float(result.filtered_state_cov[0, 0, i]),
                      None if missing else float(result.forecasts_error[0, i]),
                      float(result.kalman_gain[0, 0, i])])
-    return _expected(LEVEL, names, rows), dict(prior_mean=x[0], prior_variance=1+q,
+    # Exact information-form calculation, independent of the state-space library.
+    m, variance = Fraction(x[0]), Fraction(1)
+    exact = []
+    for i, y in enumerate(x):
+        prior = variance + Fraction(q)
+        if math.isnan(y):
+            variance = prior
+            exact.append([i, None, float(m), float(variance), None, 0.])
+        else:
+            variance = 1 / (1 / prior + 1 / Fraction(r))
+            error = Fraction(y) - m
+            m = variance * (m / prior + Fraction(y) / Fraction(r))
+            exact.append([i, y, float(m), float(variance), float(error), float(variance / Fraction(r))])
+    direct, target = _expected(LEVEL, names, exact), _expected(LEVEL, names, rows)
+    check = _compare(direct, target)
+    assert not check["differences"] and check["labels_match"]
+    return target, dict(steady_state_tolerance=0, control=diagnostic, rational_information_form=check,
+                        prior_mean=x[0], prior_variance=1+q,
                                                missing="prediction only, gain zero")
 
 
 @pytest.mark.parametrize("case", ["ordered", "reverse", "one", "alternate", "constant", "missing",
-                                  "unequal", "small", "negative", "zero"])
+                                  "unequal", "small", "negative", "zero", "first_missing", "gap"])
 def test_filter_reference(case, isolated_runtime, record_property):
     x = [2., 5., -1., .25, 6., 1., -3.]
     p = dict(process_variance=.125, observation_variance=.25)
@@ -413,6 +424,10 @@ def test_filter_reference(case, isolated_runtime, record_property):
         x[2] = math.nan
     elif case == "alternate":
         p["row_dim"] = "subject"
+    elif case == "first_missing":
+        x[0] = math.nan
+    elif case == "gap":
+        x[2:5] = [math.nan] * 3
     elif case == "unequal":
         p.update(process_variance=.015625, observation_variance=12.)
     elif case == "small":
@@ -422,9 +437,78 @@ def test_filter_reference(case, isolated_runtime, record_property):
     elif case == "zero":
         p["observation_variance"] = 0
     f = _input([[i, y] for i, y in enumerate(x)], ["t", "measurement"], axis=p.get("row_dim", "row"))
-    if case in ("negative", "zero"):
+    if case == "first_missing":
+        expected, rule = dict(reject="finite initial observation"), dict(condition="prior centered on first value")
+    elif case in ("negative", "zero"):
         expected, rule = dict(reject="variances must be positive"), dict(condition="positive variances")
     else:
         expected, rule = _state_reference(x, f.info["origin"], p["process_variance"], p["observation_variance"])
-    issue = {"missing": "missing_value_propagates", "alternate": "row_names_lost"}.get(case)
-    _check(record_property, isolated_runtime, LEVEL, case, [f], p, expected, rule, issue)
+    _check(record_property, isolated_runtime, LEVEL, case, [f], p, expected, rule)
+
+
+@pytest.mark.parametrize("name", [LEVEL, HMM, SEG, REG, CLS])
+def test_public_predictions(name, isolated_runtime, record_property):
+    from field_observations import ID, MASS, PREDICTORS, observations, sequence
+
+    dataset = "penguins" if name in (REG, CLS) else "huairou"
+    _, frame, _, _, details = observations(dataset)
+    source = dict(details["source"], key=details["key"])
+    if name in (REG, CLS):
+        from statsmodels.discrete.discrete_model import Logit
+        from statsmodels.regression.linear_model import OLS
+
+        complete = frame.dropna(subset=[MASS, *PREDICTORS])
+        complete = complete.loc[complete.Sex.isin(["MALE", "FEMALE"])]
+        order = np.random.default_rng(271828).permutation(len(complete))
+        train, held = complete.iloc[order[:165]], complete.iloc[order[165:]]
+        assert len(train) == 165 and len(held) == 168 and set(train[ID]).isdisjoint(held[ID])
+        z = train[PREDICTORS]
+        center, scale = z.mean(), z.std(ddof=0)
+
+        def design(data):
+            return np.column_stack([np.ones(len(data)), (data[PREDICTORS] - center) / scale])
+
+        def outcome(data):
+            return data[MASS].to_numpy() if name == REG else (data.Sex == "MALE").astype(int).to_numpy()
+
+        model = (OLS if name == REG else Logit)(outcome(train), design(train))
+        fit = model.fit() if name == REG else model.fit(disp=False)
+        if name == CLS:
+            assert fit.mle_retvals["converged"]
+        prediction = fit.predict(design(held))
+        rows = np.column_stack([outcome(held), prediction, np.arange(len(held)) >= 84]).tolist()
+        ids = held[ID].tolist()
+        params = dict(alpha=.2, row_dim="observation")
+        source.update(training=train[ID].tolist(), calibration=ids[:84], evaluation=ids[84:],
+                      base_model=type(model).__name__, predictors=PREDICTORS, seed=271828,
+                      coefficients=fit.params.tolist(), target=MASS if name == REG else "Sex == MALE",
+                      standardization="training only, ddof=0", selection="complete predictors, mass and known sex")
+        forms = [_input(rows, ["y", "prediction", "phase"], ids, "observation")]
+        expected, rule = _split_reference(name, params, rows, ids)
+        assert len(expected["data"]) == 84
+    elif name == HMM:
+        samples, transition, emission, mapping = sequence(frame)
+        seq = samples.symbol.iloc[:9].tolist()
+        states = ["A", "B"]
+        ordered = transition.set_index(ID).loc[states, states].values.tolist()
+        emissions = emission.set_index(ID).loc[states, ["0", "1", "2", "3"]].values.tolist()
+        forms = [_input([[i, x] for i, x in enumerate(seq)], ["t", "symbol"], samples[ID].iloc[:9].tolist()),
+                 _input(ordered, states, states),
+                 _input(emission.drop(columns=ID).values, list(emission.columns[1:]), emission[ID].tolist())]
+        params = {}
+        expected, rule = _path_reference(seq, ordered, emissions)
+        source.update(selection="first 9 hourly wind directions, reordered emission axes", model=mapping)
+    else:
+        n = 12 if name == SEG else 168
+        values = frame.TEMP.iloc[:n].tolist()
+        ids = frame[ID].iloc[:n].tolist()
+        assert np.isfinite(values).all()
+        source.update(selection=f"first {n} hourly TEMP values in time order")
+        forms = [_input([[i, x] for i, x in enumerate(values)], ["hour", "TEMP"], ids)]
+        if name == SEG:
+            params = dict(min_size=3, penalty=2.25)
+            expected, rule = _partition(values, params["min_size"], params["penalty"])
+        else:
+            params = dict(process_variance=.125, observation_variance=.25)
+            expected, rule = _state_reference(values, ids, .125, .25)
+    _check(record_property, isolated_runtime, name, dataset, forms, params, expected, rule, source)

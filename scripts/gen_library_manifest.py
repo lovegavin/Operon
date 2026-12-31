@@ -13,12 +13,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from operon.libraries.manifest import SCHEMA_ID  # noqa: E402
-from operon_sdk.declarations import source_declarations  # noqa: E402
+from operonsi.libraries.manifest import SCHEMA_ID  # noqa: E402
+from operonsi_sdk.declarations import source_declarations  # noqa: E402
 
 SEED_DIR = REPO_ROOT / "library" / "seed"
 MANIFEST_PATH = SEED_DIR / "library.json"
-LIBRARY_NAME = "operon-seed"
+LIBRARY_NAME = "operonsi-seed"
 LIBRARY_VERSION = "1.0.0"
 PYTHON_REQUIRES = ">=3.10"
 ASSET_PLAN_SCHEMA = "asset-plan/1"

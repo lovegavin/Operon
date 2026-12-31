@@ -10,13 +10,13 @@ import ssl
 import httpx
 import pytest
 
-from operon import mcp_server
-from operon.accounts import Accounts, DEPLOY_ASSETS
-from operon.assets import blob_store, plan, saved
-from operon.assets.inspection import reference
-from operon.libraries import LibraryError, deploy_assets, uninstall_library
-from operon.receipts import ReceiptStore
-from operon.serve import create_gateway
+from operonsi import mcp_server
+from operonsi.accounts import Accounts, DEPLOY_ASSETS
+from operonsi.assets import blob_store, plan, saved
+from operonsi.assets.inspection import reference
+from operonsi.libraries import LibraryError, deploy_assets, uninstall_library
+from operonsi.receipts import ReceiptStore
+from operonsi.serve import create_gateway
 from sales_library import FILES, NAME, RUNTIME, VERSION, _install, asset_bytes
 from scripts.build_operator_runtime import FILENAME, SIZE
 from test_analysis_http_mcp import connect

@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from operon import analysis
-from operon.capsules import documentation, frozen, interpreter, validation
-from operon.graphs.bindings import reference_key
+from operonsi import analysis
+from operonsi.capsules import documentation, frozen, interpreter, validation
+from operonsi.graphs.bindings import reference_key
 
 
 def historical_plan(graph, inputs, operators, *, sources=None):
@@ -18,10 +18,9 @@ def historical_plan(graph, inputs, operators, *, sources=None):
     assert not any(key[:2] in validation.RELEASES for key in selected)
     files.update(frozen._descriptions(selected, documentation.build(graph, selected)))
     files.update(frozen._input_files(graph, inputs))
-    files[frozen.ASSET_PLAN] = frozen._asset_file(selected, sources)
     manifest = frozen._manifest(files)
     plan = {"files": files, "manifest": manifest, "capsule_id": frozen._identity(manifest)}
-    frozen.verify(plan)
+    frozen.inspect_history(plan)
     return plan
 
 
@@ -31,16 +30,18 @@ def seed_250_plan(graph, inputs, catalog):
     previous = {}
     for node in graph["nodes"]:
         key = reference_key(node["operator"])
-        assert key[0] == "operon-seed"
+        assert key[0] == "operonsi-seed"
         metadata, source = catalog[key]
-        original = dict(metadata, library_version="2.5.0", environment=[], assets=[])
+        # This archived release predates the rename. Verify the published pair exactly.
+        archived = dict(library_id="operon-seed", library_version="2.5.0",
+                        operator_id=key[2].replace("operonsi-seed.", "operon-seed.", 1))
+        original = dict(metadata, **archived, environment=[], assets=[])
         del original["python_runtime"]
-        node["operator"] = dict(node["operator"], library_version="2.5.0")
+        node["operator"] = archived
         previous[reference_key(node["operator"])] = original, source
     interpreter.check_trusted(previous, history=True)
     graph, files, selected = frozen._graph_files(graph, previous, history=True)
     files.update(frozen._input_files(graph, inputs))
-    files[frozen.ASSET_PLAN] = frozen._asset_file(selected, None)
     manifest = frozen._manifest(files)
     plan = {"files": files, "manifest": manifest, "capsule_id": frozen._identity(manifest)}
     frozen.inspect_history(plan)
@@ -48,9 +49,9 @@ def seed_250_plan(graph, inputs, catalog):
 
 
 def prior_form_pair():
-    if not os.getenv("OPERON_TEST_PRIOR_FORM_PAIR"):
+    if not os.getenv("OPERONSI_TEST_PRIOR_FORM_PAIR"):
         pytest.skip("Requires the original seed 2.4.1 two-writer export")
-    folder = Path(os.environ["OPERON_TEST_PRIOR_FORM_PAIR"])
+    folder = Path(os.environ["OPERONSI_TEST_PRIOR_FORM_PAIR"])
     plan, record = ((folder / name).read_bytes() for name in ("plan.json", "record.json"))
     assert sha256(plan).hexdigest() == "9ac847a265bb9dbb6235c7333f4152c75927950b26794161f9d16fb1062eb052"
     assert sha256(record).hexdigest() == "eaa6cfbc8ef258e58b09db69a663a0d55bce7f68df94a652d4fa6cf94f5db332"
@@ -60,7 +61,7 @@ def prior_form_pair():
 def current_two_writers(ws):
     graph = analysis._group_graph("id", "value")
     graph["outputs"] = {"x": "chart.svg"}
-    revision = ws.save(json.dumps(graph))["revision"]
+    revision = ws.save(json.dumps(graph), base_revision=ws._current_revision(graph["graph_id"]))["revision"]
     return ws.build(revision, json.dumps({"csv": "id,value\n001,4\n1,8\n0009,7\n"}))["capsule_id"]
 
 

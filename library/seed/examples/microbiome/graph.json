@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "microbiome_demo",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/microbiome",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/microbiome",
     "nodes": [
       {
         "id": "meta",
@@ -67,7 +67,7 @@
         "id": "filter_min_1",
         "kind": "operator",
         "operator": "filter_min",
-        "library": "operon-expression",
+        "library": "operonsi-expression",
         "library_version": "1.0.0",
         "title": "低表达过滤",
         "position": {
@@ -87,7 +87,7 @@
         "id": "transpose_2",
         "kind": "operator",
         "operator": "transpose",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "维度转置",
         "position": {
@@ -108,7 +108,7 @@
         "id": "normalize_3",
         "kind": "operator",
         "operator": "normalize",
-        "library": "operon-expression",
+        "library": "operonsi-expression",
         "library_version": "1.0.0",
         "title": "归一化",
         "position": {
@@ -128,7 +128,7 @@
         "id": "diversity_4",
         "kind": "operator",
         "operator": "diversity",
-        "library": "operon-microbiome",
+        "library": "operonsi-microbiome",
         "library_version": "1.0.0",
         "title": "Alpha diversity",
         "position": {
@@ -152,7 +152,7 @@
         "id": "distance_matrix_5",
         "kind": "operator",
         "operator": "distance_matrix",
-        "library": "operon-microbiome",
+        "library": "operonsi-microbiome",
         "library_version": "1.0.0",
         "title": "Distance matrix",
         "position": {
@@ -172,7 +172,7 @@
         "id": "distance_matrix_6",
         "kind": "operator",
         "operator": "distance_matrix",
-        "library": "operon-microbiome",
+        "library": "operonsi-microbiome",
         "library_version": "1.0.0",
         "title": "Distance matrix",
         "position": {
@@ -192,7 +192,7 @@
         "id": "reduce_7",
         "kind": "operator",
         "operator": "reduce",
-        "library": "operon-microbiome",
+        "library": "operonsi-microbiome",
         "library_version": "1.0.0",
         "title": "PCA / PCoA / UMAP / t-SNE",
         "position": {
@@ -214,7 +214,7 @@
         "id": "join_8",
         "kind": "operator",
         "operator": "join",
-        "library": "operon-microbiome",
+        "library": "operonsi-microbiome",
         "library_version": "1.0.0",
         "title": "Join",
         "position": {
@@ -239,7 +239,7 @@
         "id": "scatter_9",
         "kind": "operator",
         "operator": "scatter",
-        "library": "operon-plots",
+        "library": "operonsi-plots",
         "library_version": "1.0.0",
         "title": "散点图",
         "position": {
@@ -265,7 +265,7 @@
         "id": "scatter_10",
         "kind": "operator",
         "operator": "scatter",
-        "library": "operon-plots",
+        "library": "operonsi-plots",
         "library_version": "1.0.0",
         "title": "散点图",
         "position": {
@@ -291,7 +291,7 @@
         "id": "scatter_11",
         "kind": "operator",
         "operator": "scatter",
-        "library": "operon-plots",
+        "library": "operonsi-plots",
         "library_version": "1.0.0",
         "title": "散点图",
         "position": {
@@ -317,7 +317,7 @@
         "id": "permanova_12",
         "kind": "operator",
         "operator": "permanova",
-        "library": "operon-microbiome",
+        "library": "operonsi-microbiome",
         "library_version": "1.0.0",
         "title": "PERMANOVA",
         "position": {
@@ -340,7 +340,7 @@
         "id": "permanova_13",
         "kind": "operator",
         "operator": "permanova",
-        "library": "operon-microbiome",
+        "library": "operonsi-microbiome",
         "library_version": "1.0.0",
         "title": "PERMANOVA",
         "position": {
@@ -363,7 +363,7 @@
         "id": "permanova_14",
         "kind": "operator",
         "operator": "permanova",
-        "library": "operon-microbiome",
+        "library": "operonsi-microbiome",
         "library_version": "1.0.0",
         "title": "PERMANOVA",
         "position": {
@@ -386,7 +386,7 @@
         "id": "correlation_15",
         "kind": "operator",
         "operator": "correlation",
-        "library": "operon-microbiome",
+        "library": "operonsi-microbiome",
         "library_version": "1.0.0",
         "title": "Correlation",
         "position": {
@@ -407,7 +407,7 @@
         "id": "heatmap_16",
         "kind": "operator",
         "operator": "heatmap",
-        "library": "operon-plots",
+        "library": "operonsi-plots",
         "library_version": "1.0.0",
         "title": "Heatmap",
         "position": {
@@ -438,7 +438,7 @@
         "id": "aggregate_17",
         "kind": "operator",
         "operator": "aggregate",
-        "library": "operon-microbiome",
+        "library": "operonsi-microbiome",
         "library_version": "1.0.0",
         "title": "Aggregate",
         "position": {
@@ -458,7 +458,7 @@
         "id": "rename_dim_18",
         "kind": "operator",
         "operator": "rename_dim",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "重命名维度",
         "position": {
@@ -477,7 +477,7 @@
         "id": "barplot_19",
         "kind": "operator",
         "operator": "barplot",
-        "library": "operon-microbiome",
+        "library": "operonsi-microbiome",
         "library_version": "1.0.0",
         "title": "Composition barplot",
         "position": {
@@ -506,7 +506,7 @@
         "id": "describe_20",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {
@@ -521,7 +521,7 @@
         "id": "describe_21",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {
@@ -536,7 +536,7 @@
         "id": "describe_22",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {

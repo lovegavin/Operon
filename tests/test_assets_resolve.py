@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from operon.assets import resolver
-from operon.assets.errors import AssetError
-from operon import root_modules
+from operonsi.assets import resolver
+from operonsi.assets.errors import AssetError
+from operonsi import root_modules
 
 
 def _requirements(*items: dict) -> dict:
@@ -111,7 +111,7 @@ def test_mount_conflict_is_an_error(tmp_path):
 
 
 def test_command_surfaces_do_not_offer_raw_requirements(tmp_path):
-    from operon import command_catalog, mcp_server, module_cli
+    from operonsi import command_catalog, mcp_server, module_cli
     from src.web.v0 import commands
     from src.web.v0.errors import ApiError
 
@@ -156,7 +156,7 @@ def test_asset_resolution_requires_access_to_installed_library(tmp_path):
     root.mkdir()
     agent = {"root": str(root), "data": str(data), "account": "alice", "role": "agent"}
 
-    from operon.accounts import Accounts
+    from operonsi.accounts import Accounts
 
     request = {"module": "asset", "kind": "resolve", "library": "demo", "version": "1.0.0",
                "operators": ["example"], "save": True}

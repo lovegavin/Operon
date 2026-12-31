@@ -10,7 +10,7 @@ from ._matrix_common import grouped
 
 
 class TukeyHsdStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Tukey HSD across groups for every feature."""
     parameters_file = 'tukey_hsd.TukeyHsdStep.parameters.json'
     definition = {
@@ -57,6 +57,7 @@ class TukeyHsdStep(Step):
 
 
     def run(self, ctx: Context, inputs) -> None:
+        from itertools import combinations
         from statsmodels.stats.multicomp import pairwise_tukeyhsd
 
         data, meta = inputs
@@ -78,15 +79,11 @@ class TukeyHsdStep(Step):
                 np.full(len(v), g, dtype=object) for g, v in zip(groups, values)
             ])
             result = pairwise_tukeyhsd(all_values, all_groups, alpha=alpha)
-            table = result.summary()
-            for row in table.data[1:]:
-                comparisons.append(f"{feature}: {row[0]} vs {row[1]}")
-                rows.append([
-                    float(row[2]), float(row[3]), float(row[4]),
-                    float(row[5]), 1.0 if bool(row[6]) else 0.0,
-                ])
+            for j, (left, right) in enumerate(combinations(result.groupsunique, 2)):
+                comparisons.append(f"{feature}: {left} vs {right}")
+                rows.append([result.meandiffs[j], result.pvalues[j], *result.confint[j], float(result.reject[j])])
         ctx[ctx.step_params.get("output", self.name)] = Form(
-            data=np.asarray(rows, dtype=np.float32),
+            data=np.asarray(rows, dtype=np.float64),
             dims=["comparison", "statistic"],
             labels={
                 "comparison": {name: i for i, name in enumerate(comparisons)},

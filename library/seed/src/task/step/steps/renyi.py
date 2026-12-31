@@ -22,7 +22,7 @@ def _profile(p, alpha):
 
 
 class RenyiStep(Step):
-    provider = "operon-microbiome"
+    provider = "operonsi-microbiome"
     parameters_file = "renyi.RenyiStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

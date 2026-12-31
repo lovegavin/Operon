@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from operon import analysis, analysis_files
+from operonsi import analysis, analysis_files
 from test_stage_table_file import RAW
 from test_studio_analysis_live import live_studio, studio_chrome
 from test_studio_canvas_validation_live import numeric_library

@@ -39,6 +39,7 @@ import numpy as np
 from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
+from ._observed_values import observed_data
 from ._axis_contracts import estimate_axis
 from ._microbiome import metadata
 
@@ -48,7 +49,7 @@ _METHODS = ("kmeans", "hierarchical", "louvain")
 
 class ClusterAxisStep(Step):
     """Cluster positions along one axis."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'cluster_axis.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -94,9 +95,15 @@ class ClusterAxisStep(Step):
         dim = ctx.step_params.get("dim")
         method = ctx.step_params.get("method")
         n_clusters = ctx.step_params.get("n_clusters")
-        n_neighbors = int(ctx.step_params.get("n_neighbors", 15))
-        resolution = float(ctx.step_params.get("resolution", 1.0))
-        random_state = int(ctx.step_params.get("random_state", 0))
+        n_neighbors = ctx.step_params.get("n_neighbors", 15)
+        resolution = ctx.step_params.get("resolution", 1.0)
+        random_state = ctx.step_params.get("random_state", 0)
+        if type(random_state) is not int or not 0 <= random_state < 2**32:
+            raise StepError("cluster_axis: random_state must be a nonnegative 32-bit integer")
+        if type(n_neighbors) is not int or n_neighbors < 1:
+            raise StepError("cluster_axis: n_neighbors must be a positive integer")
+        if type(resolution) not in (float, int) or not np.isfinite(resolution) or resolution <= 0:
+            raise StepError("cluster_axis: resolution must be a positive finite number")
         out_name = ctx.step_params.get("output", self.name)
 
         if not dim:
@@ -121,34 +128,27 @@ class ClusterAxisStep(Step):
                 raise StepError(
                     f"cluster_axis/{method}: 'n_clusters' is required"
                 )
-            n_clusters = int(n_clusters)
+            if type(n_clusters) is not int:
+                raise StepError("cluster_axis: n_clusters must be an integer")
             if n_clusters < 2:
                 raise StepError(
                     f"cluster_axis: n_clusters must be >= 2, "
                     f"got {n_clusters}"
                 )
-        if method == "louvain":
-            if n_neighbors < 1:
-                raise StepError(
-                    f"cluster_axis: n_neighbors must be >= 1, "
-                    f"got {n_neighbors}"
-                )
-
+        if dim == "cluster":
+            raise StepError("cluster_axis: dimension conflicts with output axis")
         axis = form.dims.index(dim)
-        moved = np.moveaxis(form.data, axis, 0).astype(np.float64)
+        moved = np.moveaxis(observed_data(form), axis, 0)
         n_positions = moved.shape[0]
+        if n_positions < 2 or not moved.size:
+            raise StepError("cluster_axis: need at least two positions with features")
         flat = moved.reshape(n_positions, -1)
-
-        missing_code = form.info.get("missing_code", np.nan)
-        if isinstance(missing_code, float) and np.isnan(missing_code):
-            missing = np.isnan(flat)
-        else:
-            missing = flat == missing_code
-
-        with np.errstate(invalid="ignore"):
-            col_mean = np.nanmean(np.where(missing, np.nan, flat), axis=0)
-        col_mean = np.where(np.isfinite(col_mean), col_mean, 0.0)
-        filled = np.where(missing, col_mean, flat)
+        missing = np.isnan(flat)
+        if missing.all(axis=0).any():
+            raise StepError("cluster_axis: cannot impute an entirely missing feature")
+        filled = np.where(missing, np.nanmean(flat, axis=0), flat)
+        if method in ("kmeans", "hierarchical") and n_clusters > len(np.unique(filled, axis=0)):
+            raise StepError("cluster_axis: n_clusters exceeds distinct positions")
 
         if method == "kmeans":
             labels = _kmeans(filled, n_clusters, random_state)
@@ -259,9 +259,10 @@ def _louvain(X: np.ndarray, n_neighbors: int, resolution: float,
 
     G = nx.Graph()
     for i in range(n):
-        for j_pos in range(1, k + 1):
-            j = int(indices[i, j_pos])
-            d = float(distances[i, j_pos])
+        # A tied nearest point may precede self. Exclude by index.
+        neighbors = [(int(j), float(d)) for j, d in zip(indices[i], distances[i]) if i != j]
+        G.add_node(i)
+        for j, d in neighbors[:k]:
             weight = 1.0 / (d + 1e-9)
             if G.has_edge(i, j):
                 G[i][j]["weight"] = max(G[i][j]["weight"], weight)

@@ -11,11 +11,11 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from operon.contracts import (ContractError, FrozenParameters, ResourceRequestSpec, RunPlan,
+from operonsi.contracts import (ContractError, FrozenParameters, ResourceRequestSpec, RunPlan,
                               WorkflowSpec, canonical_json, domain_digest, sha256_hex)
-from operon.contracts.schemas import PUBLIC_MODELS, schemas
-from operon.planning import WorkflowCompiler, validate_run_plan, workflow_revision
-from operon.planning.legacy import LegacyPlanAdapter
+from operonsi.contracts.schemas import PUBLIC_MODELS, schemas
+from operonsi.planning import WorkflowCompiler, validate_run_plan, workflow_revision
+from operonsi.planning.legacy import LegacyPlanAdapter
 from src.web.operator_catalog import catalog_from_descriptors
 from src.web.service import JobService, Settings
 
@@ -56,7 +56,7 @@ def test_canonical_json_and_domain_vectors_are_frozen():
     assert canonical_json(CANONICAL_VECTOR) == (
         '{"float":1.5,"ints":[1,-2],"null":null,"order":{"a":1,"b":2},"text":"héllo"}')
     assert sha256_hex(CANONICAL_VECTOR) == 'c17441941519cee045183521e908ae9aea8ac3f1e814d776a9d144ef1a2d5ed9'
-    assert domain_digest('operon:run-plan:v1', CANONICAL_VECTOR) == (
+    assert domain_digest('operonsi:run-plan:v1', CANONICAL_VECTOR) == (
         'cf65486c6bdfbdaca612a04427de998b6c3c4b3274d00dbd3ad406f0876bbe5d')
     assert canonical_json({'a': ('x', 2)}) == '{"a":["x",2]}'
     with pytest.raises(ContractError):
@@ -64,7 +64,7 @@ def test_canonical_json_and_domain_vectors_are_frozen():
 
 
 def test_code_identity_excludes_declarations_but_retains_executable_content():
-    from operon.planning.identity import implementation_digest
+    from operonsi.planning.identity import implementation_digest
     record = {'id': 'pca', 'kind': 'operator', 'origin': 'bundled',
               'implementation': {'version': '1', 'package': 'core', 'code_sha': 'a' * 64,
                                  'declaration_sha': 'b' * 64, 'sha256': 'c' * 64}}
@@ -77,7 +77,7 @@ def test_code_identity_excludes_declarations_but_retains_executable_content():
 
 def test_web_compiler_is_the_same_planning_implementation():
     import src.web.graph as old
-    from operon.planning import graph_compiler
+    from operonsi.planning import graph_compiler
     assert old is graph_compiler
 
 
@@ -93,7 +93,7 @@ def test_strict_resources_and_unknown_fields():
 
 
 def test_public_contracts_do_not_coerce_or_expose_mutable_values(tmp_path):
-    from operon.contracts.run_plan import CacheContract, RetryPolicy, StorageRef, InvocationSpec, CodeRef
+    from operonsi.contracts.run_plan import CacheContract, RetryPolicy, StorageRef, InvocationSpec, CodeRef
     for model, fields in ((CacheContract, {'eligible': 'false'}),
                           (RetryPolicy, {'maximum_attempts': True}),
                           (RetryPolicy, {'maximum_attempts': '2'})):
@@ -122,7 +122,7 @@ def test_execution_payload_is_bound_to_plan_identity(service, tmp_path):
     changed = RunPlan.model_validate(value)
     with pytest.raises(ContractError, match='identity'):
         validate_run_plan(changed)
-    from operon.planning.identity import plan_identity
+    from operonsi.planning.identity import plan_identity
     assert plan_identity(plan) == plan.plan_id
 
 
@@ -145,7 +145,7 @@ def test_frozen_values_and_ui_coordinates_do_not_change_identity(tmp_path):
     two = WorkflowSpec.from_graph(simple_graph(tmp_path / 'elsewhere', positions=(900, 1000)))
     assert workflow_revision(one) == workflow_revision(two)
     values = FrozenParameters.from_values({
-        'format': 'operon.workflow-parameters', 'schema_version': 1,
+        'format': 'operonsi.workflow-parameters', 'schema_version': 1,
         'steps': {'pca': {'params': {'dim': 'feature', 'n_components': 0,
                                      'output': 'pcs', 'flag': False, 'optional': None}}},
         'sources': {'input': {'args': {'allow_pickle': False}}}})
@@ -176,7 +176,7 @@ def test_native_compiler_is_metadata_only_and_deterministic(service, tmp_path):
 def test_legacy_adapter_preserves_frozen_values_and_deterministic_plan(service, tmp_path):
     graph = simple_graph(tmp_path)
     values = FrozenParameters.from_values({
-        'format': 'operon.workflow-parameters', 'schema_version': 1,
+        'format': 'operonsi.workflow-parameters', 'schema_version': 1,
         'steps': {'pca': {'params': {'dim': 'feature', 'n_components': 1, 'output': 'pcs'}}}})
     compiler = WorkflowCompiler(LegacyPlanAdapter())
     first = compiler.compile(WorkflowSpec.from_graph(graph), values, service.catalog, root=tmp_path)
@@ -222,12 +222,12 @@ def test_generated_schemas_match_public_models():
     assert set(generated) == set(PUBLIC_MODELS)
     for name, model in PUBLIC_MODELS.items():
         assert generated[name] == model.model_json_schema()
-        path = ROOT / 'operon' / 'contracts' / 'schemas' / f'{name}.json'
+        path = ROOT / 'operonsi' / 'contracts' / 'schemas' / f'{name}.json'
         assert json.loads(path.read_text(encoding='utf-8')) == generated[name]
 
 
 def test_planning_import_boundary_has_no_web_or_scientific_import():
-    code = ("import sys, operon.planning, operon.contracts; "
+    code = ("import sys, operonsi.planning, operonsi.contracts; "
             "bad=[name for name in sys.modules if name.startswith(('src.web','src.task.step.steps','matplotlib','torch','paramiko','fastapi'))]; "
             "assert not bad, bad; print('ok')")
     completed = subprocess.run([sys.executable, '-c', code], cwd=ROOT, capture_output=True, text=True)
@@ -273,7 +273,7 @@ def test_default_and_application_adapter_share_converters_and_auto_reader(tmp_pa
 
 
 def test_compiled_script_dependencies_and_code_are_pinned(tmp_path):
-    from operon.script_operators import inspect_script
+    from operonsi.script_operators import inspect_script
     path = tmp_path / 'script.py'
     path.write_text('# /// script\n# dependencies = ["numpy==2.0.0"]\n# ///\n'
                     '# output: result file.txt\nraise RuntimeError("must not import")\n')
@@ -286,8 +286,8 @@ def test_compiled_script_dependencies_and_code_are_pinned(tmp_path):
 
 
 def test_defaults_freeze_once_and_new_defaults_do_not_rewrite_plan(service, tmp_path):
-    from operon.planning.legacy import freeze_spec
-    from operon.planning.resolver import as_catalog
+    from operonsi.planning.legacy import freeze_spec
+    from operonsi.planning.resolver import as_catalog
     value = simple_graph(tmp_path)
     del value['nodes'][1]['params']['n_components']
     metadata = deepcopy(service.catalog)
@@ -306,7 +306,7 @@ def test_defaults_freeze_once_and_new_defaults_do_not_rewrite_plan(service, tmp_
 
 
 def test_application_saved_values_do_not_refill_missing_current_defaults(service, tmp_path):
-    from operon.application import Application
+    from operonsi.application import Application
     app = Application.__new__(Application)
     app.service = service
     metadata = deepcopy(service.catalog)
@@ -324,7 +324,7 @@ def test_application_saved_values_do_not_refill_missing_current_defaults(service
 
 
 def test_source_bindings_preserve_subdirectories_and_distinguish_external_roots(tmp_path):
-    from operon.planning.compiler import _storage_bindings
+    from operonsi.planning.compiler import _storage_bindings
     value = simple_graph(tmp_path)
     source = value['nodes'][0]
     source['source']['path'] = 'nested/input.npy'
@@ -366,7 +366,7 @@ class BlockScience(importlib.abc.MetaPathFinder):
         if fullname == 'src.web' or fullname.startswith(('src.web.', 'src.reader.readers.', 'src.task.step.steps.')):
             raise AssertionError('Planning imported operator ' + fullname)
 sys.meta_path.insert(0, BlockScience())
-from operon.planning import WorkflowCompiler
+from operonsi.planning import WorkflowCompiler
 path = Path(sys.argv[1]); value = json.loads(path.read_text(encoding='utf-8'))
 plan = WorkflowCompiler().compile(value['graph'], None, value['catalog'], root=path.parent)
 assert plan.units and plan.implementations

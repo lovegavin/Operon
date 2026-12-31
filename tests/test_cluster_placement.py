@@ -3,10 +3,10 @@ import threading
 
 import pytest
 
-from operon.cluster.placement import (NodeCandidate, UnitCandidate, PlacementDefaults,
+from operonsi.cluster.placement import (NodeCandidate, UnitCandidate, PlacementDefaults,
     heartbeat_health, ineligible_reasons, plan_placements)
-from operon.cluster.service import BoundedExecutor
-from operon.engine.contracts import BusyError
+from operonsi.cluster.service import BoundedExecutor
+from operonsi.engine.contracts import BusyError
 
 
 def unit(**kwargs):

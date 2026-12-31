@@ -89,7 +89,7 @@ def run_cofold(
 
 
 class SequenceRnaCofoldStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "sequence_rna_cofold.SequenceRnaCofoldStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

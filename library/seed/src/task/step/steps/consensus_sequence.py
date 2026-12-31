@@ -25,7 +25,7 @@ def _wrap(sequence: str, width: int = 60) -> list:
 
 class ConsensusSequenceStep(Step):
     """Build a majority-allele consensus genome in FASTA format."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'consensus_sequence.parameters.json'
     definition = {
         'protocol_revision': '1.0',

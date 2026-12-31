@@ -1,6 +1,6 @@
-# Form info keywords
+# OperonSI Form info keywords
 
-Operon maintainers own this single, case-sensitive vocabulary for all operator
+OperonSI maintainers own this single, case-sensitive vocabulary for all operator
 libraries. Readers, computation operators and writers share its meanings under
 the [operator protocol](operator.md). The table is a development agreement.
 It is never selected, loaded or negotiated by a running capsule.

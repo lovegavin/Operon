@@ -6,8 +6,8 @@ import os
 import httpx
 import pytest
 
-from operon import command_tasks
-from operon.accounts import Accounts
+from operonsi import command_tasks
+from operonsi.accounts import Accounts
 from sales_library import RUNTIME, RUNTIME_REF, asset_bytes
 from scripts.build_operator_runtime import FILENAME
 from test_asset_install_cli import local_mirror
@@ -23,7 +23,7 @@ from test_supplied_library_live import _execute, approved_supply
 def test_codex_pinned_library_scope_and_reuse_across_accounts(tmp_path, local_mirror, record_property):
     app = Initiator(tmp_path, record_property)
     cli = app.call
-    app.env["OPERON_ASSET_CA_BUNDLE"] = os.environ["OPERON_ASSET_CA_BUNDLE"]
+    app.env["OPERONSI_ASSET_CA_BUNDLE"] = os.environ["OPERONSI_ASSET_CA_BUNDLE"]
     data = app.root / "data"
     url, files, calls = local_mirror
     files.update({"/" + name + ".csv": raw for name, raw in FILES.items() if name != "regions"})

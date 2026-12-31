@@ -12,7 +12,7 @@ from ._stats20_common import scalar_form
 
 
 class ZivotAndrewsStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'zivot_andrews.ZivotAndrewsStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -55,7 +55,9 @@ class ZivotAndrewsStep(Step):
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         value_label = ctx.step_params["value_label"]
         regression = ctx.step_params.get("regression", "c")
-        trim = float(ctx.step_params.get("trim", 0.15))
+        trim = ctx.step_params.get("trim", 0.15)
+        if type(trim) not in (int, float) or not 0.01 <= trim <= 0.33 or regression not in ("c", "t", "ct"):
+            raise StepError("zivot_andrews: invalid trim or regression")
         lags = ctx.step_params.get("lags")
         out_name = ctx.step_params.get("output", self.name)
 
@@ -63,7 +65,11 @@ class ZivotAndrewsStep(Step):
         n = int(values.size)
         if n < 10:
             raise StepError(f"{self.name}: need at least 10 finite values")
-        maxlag = None if lags is None else int(lags)
+        if np.ptp(values) == 0:
+            raise StepError("zivot_andrews: series must vary")
+        if lags is not None and (type(lags) is not int or lags < 0):
+            raise StepError("zivot_andrews: expected a nonnegative integer lag")
+        maxlag = lags
         if maxlag is not None and maxlag >= n - 2:
             raise StepError(f"{self.name}: lags must be less than n - 2")
         try:
@@ -72,12 +78,17 @@ class ZivotAndrewsStep(Step):
                 trim=trim,
                 maxlag=maxlag,
                 regression=regression,
-                autolag="AIC" if maxlag is None else None,
+                # statsmodels treats (0, None) as an unspecified lag. AIC over [0] forces zero.
+                autolag="AIC" if maxlag in (None, 0) else None,
             )
         except (ValueError, np.linalg.LinAlgError) as exc:
             raise StepError(f"{self.name}: Zivot-Andrews computation failed: {exc}") from exc
 
+        if maxlag is not None and baselag != maxlag:
+            raise StepError("zivot_andrews: requested lag was not used")
         keys = ["1%", "5%", "10%"]
+        if not np.isfinite([statistic, pvalue, *(critical.get(k, np.nan) for k in keys)]).all():
+            raise StepError("zivot_andrews: invalid statistic or critical values")
         values_out = [
             float(statistic),
             float(pvalue),
@@ -89,7 +100,7 @@ class ZivotAndrewsStep(Step):
         out = scalar_form(
             values_out,
             ["statistic", "p", "break_index", "lag", "n", "critical_1pct", "critical_5pct", "critical_10pct"],
-            "zivot_andrews",
+            "zivot_andrews", dtype=np.float64,
         )
         out.info.update({
             "regression": regression,

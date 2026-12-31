@@ -68,7 +68,7 @@ def redock_rows(report: "object", *, legend: dict) -> tuple[list[dict], dict]:
 
 
 class StructureLigandRedockQcStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_ligand_redock_qc.StructureLigandRedockQcStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

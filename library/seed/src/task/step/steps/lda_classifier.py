@@ -5,7 +5,7 @@ from ._ml_common import _ClassificationBase
 
 
 class LdaClassifierStep(_ClassificationBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'lda_classifier.LdaClassifierStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

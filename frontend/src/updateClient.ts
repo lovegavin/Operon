@@ -8,7 +8,7 @@ export type ReleaseAsset = {
   size_bytes?: number;
 };
 
-/** A receipt from `operon.updates`; every state carries a human sentence. */
+/** A receipt from `operonsi.updates`; every state carries a human sentence. */
 export type UpdateReceipt = {
   format?: string;
   state: string;

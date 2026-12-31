@@ -1,15 +1,19 @@
-# Asset plan protocol
+# OperonSI asset plan protocol
 
-An asset plan has one responsibility only: directing an asset library to download
-or link assets.
+Only a current administrator can generate a plan. Use the exact installed
+operator library on this root and its declared requirements. Resolve
+reviewed sources through the managed acquisition catalog. Identify each
+artifact by identity, size, digest and applicability. Direct download only.
+The [asset library](asset-library.md) controls destinations and verification.
 
-It is generated from the asset requirements of a capsule or an operator library.
-For each required asset it identifies the artifact and specifies its source
-and acquisition method. A download identifies the source to fetch. A link
-identifies the existing resource to use. The plan specifies no storage
-destination. The asset library controls storage and links.
+Store plans only under `@root/asset-plans/`. Bind each plan to the issuing
+root, installed source, exact content and provenance. A filename or location
+cannot establish authority. Permit administrator inspection and explicit
+confirmation of that generated version. Recheck role, source and digest
+before deployment. A change requires regeneration and confirmation.
 
-The asset library carries out those download or link operations and verifies the
-resulting artifacts. The asset plan does not assemble environments, choose a
-Python version, execute operators, make a run admission decision, or have its
-own lifecycle.
+Reject external plans, capsule-derived plans, import, editing, resource
+linking, export, generic reads, downloads, copies and mail attachments.
+No client, job or retry may supply a replacement plan or acquisition URL.
+Plans never select runtimes, assemble environments, admit jobs or execute
+operators.

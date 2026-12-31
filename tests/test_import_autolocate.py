@@ -81,7 +81,7 @@ def test_a_run_keeps_workflow_inputs_absolute():
     from src.web.graph import relative_manifest
     catalog = {'operators': [{
         'id': 'peak_annotate',
-        'parameters_schema': {'properties': {'blacklist': {'x-operon-path': 'workflow'}}},
+        'parameters_schema': {'properties': {'blacklist': {'x-operonsi-path': 'workflow'}}},
     }], 'readers': []}
     manifest = {
         'sources': {}, 'runtime': {'memory': {}},

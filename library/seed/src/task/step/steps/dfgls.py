@@ -11,7 +11,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class DfglsStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """DF-GLS test with local-to-unity demeaning or detrending."""
     parameters_file = 'dfgls.DfglsStep.parameters.json'
     definition = {

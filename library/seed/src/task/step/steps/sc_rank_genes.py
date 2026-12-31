@@ -32,7 +32,7 @@ STATS = [
 class ScRankGenesStep(Step):
     """Rank genes per cluster with a Wilcoxon rank-sum test."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "sc_rank_genes.parameters.json"
     definition = {
         'protocol_revision': '1.0',

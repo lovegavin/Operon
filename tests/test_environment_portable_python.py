@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from operon.contracts.base import ContractError
-from operon.environment_store import acquisition
+from operonsi.contracts.base import ContractError
+from operonsi.environment_store import acquisition
 
 
 def details(version=(3, 11, 18)):

@@ -23,7 +23,7 @@ _NAMES = [
 
 
 class PeakChromSummaryStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "peak_chrom_summary.PeakChromSummaryStep.parameters.json"
 
     definition = {

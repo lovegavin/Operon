@@ -121,7 +121,7 @@ def paratope_rows(
 class StructureParatopePredictStep(Step):
     """Report CDR residues that touch the antigen in a complex."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_paratope_predict.StructureParatopePredictStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

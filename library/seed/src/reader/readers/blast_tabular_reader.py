@@ -15,7 +15,7 @@ from src.reader.readers._table_common import table_form
 
 
 class BlastTabularReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """BLAST outfmt 6 reader."""
     parameters_file = 'blast_tabular_reader.BlastTabularReader.parameters.json'
     definition = {

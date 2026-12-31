@@ -4,7 +4,7 @@ import {LegacyLibraryAlert, LibrarySetupGuide} from './LibraryNotices';
 import {PluginPanel} from './PluginPanel';
 import {setLanguage} from './i18n';
 
-const LEGACY = 'This library bundle uses the legacy 8.x format.\nInstall an operon-library-v0.0.x bundle built for Operon 5.0.0.';
+const LEGACY = 'This library bundle uses the legacy 8.x format.\nInstall an operonsi-library-v0.0.x bundle built for OperonSI 5.0.0.';
 
 afterEach(() => setLanguage('system'));
 
@@ -16,7 +16,7 @@ describe('empty operator library', () => {
     expect(html).toContain('Import the operator library bundle first, then the route library.');
     expect(html).toContain('Operator library: .operon-library.zip');
     expect(html).toContain('Route library: .zip');
-    expect(html).not.toContain('operon-library-v0.0.0');
+    expect(html).not.toContain('operonsi-library-v0.0.0');
     expect(html).toContain('Import operator library');
     expect(html).toContain('Nothing is downloaded automatically.');
   });
@@ -48,7 +48,7 @@ describe('legacy 8.x rejection', () => {
     const html = renderToStaticMarkup(<LegacyLibraryAlert message={LEGACY} onChoose={() => {}}/>);
     expect(html).toContain('Legacy 8.x operator library cannot be imported');
     expect(html).toContain('This library bundle uses the legacy 8.x format.');
-    expect(html).toContain('Install an operon-library-v0.0.x bundle built for Operon 5.0.0.');
+    expect(html).toContain('Install an operonsi-library-v0.0.x bundle built for OperonSI 5.0.0.');
     expect(html).toContain('This application only accepts the current operator library bundle (.operon-library.zip).');
     expect(html).toContain('Choose operator library bundle');
   });

@@ -4,7 +4,7 @@
 for it, so it can never be installed from the declared source; the card said
 "1 依赖缺失" forever even though all 67 required dependencies were present.
 """
-from operon import environment_install
+from operonsi import environment_install
 
 
 ENTRY = {

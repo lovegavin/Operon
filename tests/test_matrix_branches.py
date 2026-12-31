@@ -10,9 +10,9 @@ import time
 
 import pytest
 
-from operon import analysis
-from operon.capsules import exchange, frozen
-from operon.libraries import install_library, uninstall_library
+from operonsi import analysis
+from operonsi.capsules import exchange, frozen
+from operonsi.libraries import install_library, uninstall_library
 from runtime_assets import install as install_runtime
 from scripts import build_matrix_library as matrix
 from scripts.check_form_info import check_output
@@ -127,7 +127,7 @@ def test_aligned_scores_survive_uninstall_and_branch_reordering(paired, record_p
     plan = json.loads(immutable)["files"]
     for key in ops:
         assert frozen._operator_dir(key) + "/validation.json" in plan
-        if key[0] == "operon-matrix":
+        if key[0] == "operonsi-matrix":
             description = plan[frozen._operator_dir(key) + "/operator.md"]
             assert "sample_key" in description and "info.encoders" in description and "unconfirmed" not in description
     base = ws.run(cap, retain_forms=True)
@@ -259,8 +259,8 @@ def test_reread_scaled_file_cannot_supply_unproven_state(paired, record_property
 _PAUSE_BEFORE_JOIN = """
 import sys, time
 from pathlib import Path
-from operon.analysis import Workspace
-from operon.capsules import interpreter
+from operonsi.analysis import Workspace
+from operonsi.capsules import interpreter
 
 data, capsule, audit = sys.argv[1:]
 ws = Workspace(Path(data), {"username": "alice", "created_at": "test"})
@@ -317,7 +317,7 @@ def test_killed_worker_preserves_both_branches_until_join(paired, audit, monkeyp
         assert denied.value.code == "resume_unavailable" and not calls
     new = ws.run(cap, resume_from=old, retain_forms=audit)
     assert new["resume_from"] == old and new["reused_steps"] == 4
-    assert calls == ["matrix.score_difference", "operon-seed.to_csv"]
+    assert calls == ["matrix.score_difference", "operonsi-seed.to_csv"]
     assert new["steps"] == reference["steps"] and new["result"] == reference["result"]
     assert len({old, new["run_id"], reference["run_id"]}) == 3
     assert path.read_bytes() == before and (directory / "plan.json").read_bytes() == plan
@@ -338,10 +338,10 @@ def _public(task):
     return _graph("spot", "spot,row,col,x,y,total", None, fields[6:][::-1]), text
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_MATRIX_PUBLIC"), reason="Requires both public data sets")
+@pytest.mark.skipif(not os.getenv("OPERONSI_MATRIX_PUBLIC"), reason="Requires both public data sets")
 @pytest.mark.parametrize("task", ["trees", "spatial"])
 def test_public_matrix_source_reference(paired, task, record_property):
-    dest = Path(os.environ["OPERON_MATRIX_PUBLIC"]) / task
+    dest = Path(os.environ["OPERONSI_MATRIX_PUBLIC"]) / task
     dest.mkdir(parents=True)
     graph, source = _public(task)
     doc = paired.export_graph(json.dumps(graph))
@@ -359,13 +359,13 @@ def test_public_matrix_source_reference(paired, task, record_property):
     record_property("paired_reference", json.dumps(evidence))
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_MATRIX_PEER"), reason="Requires exchanges from the other system")
+@pytest.mark.skipif(not os.getenv("OPERONSI_MATRIX_PEER"), reason="Requires exchanges from the other system")
 @pytest.mark.parametrize("task", ["trees", "spatial"])
 def test_new_workspace_replays_frozen_matrix_without_libraries(tmp_path, task, record_property):
-    folder = Path(os.environ["OPERON_MATRIX_PEER"]) / task
+    folder = Path(os.environ["OPERONSI_MATRIX_PEER"]) / task
     proof = json.loads((folder / "proof.json").read_bytes())
     assert {sys.platform, proof["platform"]} == {"win32", "linux"}
-    out = Path(os.environ["OPERON_MATRIX_REPLAY"]) / task
+    out = Path(os.environ["OPERONSI_MATRIX_REPLAY"]) / task
     assert set(proof["results"]) == {"difference"}
     comparison = _replay_peer(tmp_path, folder / "baseline", folder, proof, out)
     record_property("paired_replay", json.dumps(comparison))
@@ -376,7 +376,7 @@ def _replay_peer(tmp_path, source, results, proof, out, *, filenames=None):
     assert _hash(archive) == proof["files"][exchange.NAME]
     assert _hash(source / "record.json") == proof["files"]["record.json"]
     workspace = analysis.Workspace(tmp_path / "data", {"username": "receiver", "created_at": "test"})
-    for library in (matrix.LIBRARY["name"], "operon-seed"):
+    for library in (matrix.LIBRARY["name"], "operonsi-seed"):
         assert not analysis.discover(data=workspace.data, library_id=library)["operators"]
     raw = archive.read_bytes()
     cap = proof["capsule"]
@@ -402,7 +402,7 @@ def _replay_peer(tmp_path, source, results, proof, out, *, filenames=None):
     assert all(row["match"] for row in comparison["steps"] + comparison["outputs"])
     assert workspace.list()["capsules"] and not (workspace.capsules / cap / "runs" / (proof["run"] + ".json")).exists()
     out.mkdir(parents=True)
-    local = workspace.export_capsule(cap, replay["run_id"], format="operon")["files"]
+    local = workspace.export_capsule(cap, replay["run_id"], format="operonsi")["files"]
     with (out / "record.json").open("xb") as stream:
         stream.write(local["record.json"]["content"].encode())
     assert _hash(out / "record.json") == local["record.json"]["sha256"]

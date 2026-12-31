@@ -9,9 +9,9 @@ import httpx
 import pytest
 
 from legacy_graph_fixture import seed_graph
-from operon.accounts import Accounts
-from operon.receipts import ReceiptStore
-from operon.tree_registry import root_fingerprint
+from operonsi.accounts import Accounts
+from operonsi.receipts import ReceiptStore
+from operonsi.tree_registry import root_fingerprint
 from test_analysis_http_mcp import gateway
 from test_codex_mcp_live import _codex, _payload, native_client
 from test_codex_queue_live import _select

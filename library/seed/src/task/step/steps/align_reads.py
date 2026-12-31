@@ -3,7 +3,7 @@ from src.task.step.base import Step
 
 
 class AlignReadsStep(Step):
-    provider = 'operon-hic'
+    provider = 'operonsi-hic'
     parameters_file = 'align_reads.parameters.json'
     definition = {
         'protocol_revision': '1.0',

@@ -10,12 +10,12 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from operon.accounts import Accounts
-from operon.assets import blob_store, plan as selections, requirements as req, resolver
-from operon.assets.errors import AssetError
-from operon.assets.plan import load_any_plan
-from operon.libraries import LibraryError, deploy_assets
-from operon.root_cli import CLIError, RootApp
+from operonsi.accounts import Accounts
+from operonsi.assets import blob_store, plan as selections, requirements as req, resolver
+from operonsi.assets.errors import AssetError
+from operonsi.assets.plan import load_any_plan
+from operonsi.libraries import LibraryError, deploy_assets
+from operonsi.root_cli import CLIError, RootApp
 from src.web.v0 import create_app
 
 
@@ -97,7 +97,7 @@ def _resolved_plan(root):
 
 @pytest.mark.parametrize("key", ["interpreter", "required_slots", "environment_lock_sha256", "environment", "environments"])
 def test_resolved_plan_rejects_runtime_selection_before_edit_save_or_install(tmp_path, key):
-    from operon.assets.install import install_plan
+    from operonsi.assets.install import install_plan
 
     plan, _ = _resolved_plan(tmp_path)
     data = tmp_path / "data"
@@ -151,7 +151,7 @@ def test_historical_plan_is_visible_only_to_author_and_admin_and_stays_read_only
             ("/api/asset-plans/save", {"plan": plan, "upload": True}),
             ("/api/asset-plans/delete", {"plan_id": plan["plan_id"]}),
             ("/api/plans", {"document": plan}),
-            ("/api/plans", {"document": {**plan, "schema": "operon.asset-plan/1"}}),
+            ("/api/plans", {"document": {**plan, "schema": "operonsi.asset-plan/1"}}),
         ):
             denied = client.post(url, headers=headers, json=args)
             assert denied.status_code == 409, denied.text
@@ -189,9 +189,9 @@ def test_remote_history_cannot_be_copied_rewritten_deleted_or_deployed(tmp_path)
 
 @pytest.mark.parametrize("legacy_digest", [False, True])
 def test_historical_selection_keeps_its_asset_reference_and_installed_files(tmp_path, legacy_digest):
-    from operon import command_tasks
-    from operon.assets import fetch, install
-    from operon.libraries.installer import fetch_library_assets, fetch_status, verify_library_assets
+    from operonsi import command_tasks
+    from operonsi.assets import fetch, install
+    from operonsi.libraries.installer import fetch_library_assets, fetch_status, verify_library_assets
 
     data = tmp_path / "data"
     sample = tmp_path / "sample.csv"

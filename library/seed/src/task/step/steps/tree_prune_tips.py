@@ -18,7 +18,7 @@ from ._tree_ops_utils import (
 
 
 class TreePruneTipsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "tree_prune_tips.parameters.json"
     definition = {
         'protocol_revision': '1.0',

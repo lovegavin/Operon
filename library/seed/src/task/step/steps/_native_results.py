@@ -3,9 +3,9 @@ import tempfile
 from pathlib import Path
 from uuid import uuid4
 try:
-    from operon.bytecode import io_path
+    from operonsi.bytecode import io_path
 except ImportError:  # legacy application (<=3.1.0)
-    from operon.bytecode import io_path
+    from operonsi.bytecode import io_path
 
 
 def output_directory(ctx, name):

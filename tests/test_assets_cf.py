@@ -19,16 +19,16 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from operon.assets import download as asset_download
-from operon.assets.errors import AssetError
-from operon.assets.manifest import (
+from operonsi.assets import download as asset_download
+from operonsi.assets.errors import AssetError
+from operonsi.assets.manifest import (
     load_keyring,
     load_manifest,
     sign_manifest,
     verify_manifest,
 )
-from operon.assets.materialize import materialize
-from operon.assets.store import AssetStore
+from operonsi.assets.materialize import materialize
+from operonsi.assets.store import AssetStore
 
 ROOT = Path(__file__).resolve().parent
 PROTOCOLS = ROOT / "fixtures" / "protocols"

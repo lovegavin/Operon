@@ -12,7 +12,7 @@ from src.reader.readers._table_common import table_form
 
 
 class GrpReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """Reader for GSEA .grp gene-set files.
 
     The official layout is one gene-set name on the first line followed by

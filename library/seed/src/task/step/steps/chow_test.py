@@ -9,17 +9,21 @@ from src.task.context import Context
 from src.task.step.base import Step
 
 from ._stats20_common import scalar_form
-from ._stats21_common import design_matrix, numeric_column, table_frame
+from ._stats21_common import complete_design, table_frame
 
 
 def _rss(y: np.ndarray, x: np.ndarray) -> float:
-    beta = np.linalg.lstsq(x, y, rcond=None)[0]
+    beta, _, rank, _ = np.linalg.lstsq(x, y, rcond=None)
+    if rank != x.shape[1]:
+        raise StepError("chow_test: rank-deficient segment design")
     resid = y - x @ beta
+    if np.linalg.norm(resid) <= np.finfo(float).eps * len(y) * np.linalg.norm(y):
+        return 0.0
     return float(np.sum(resid * resid))
 
 
 class ChowTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'chow_test.ChowTestStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -58,18 +62,12 @@ class ChowTestStep(Step):
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         response_label = ctx.step_params["response_label"]
         predictors = list(ctx.step_params["predictors"])
-        fraction = float(ctx.step_params.get("break_fraction", 0.5))
+        fraction = ctx.step_params.get("break_fraction", 0.5)
         out_name = ctx.step_params.get("output", self.name)
-        if not 0.1 <= fraction <= 0.9:
+        if not isinstance(fraction, (int, float)) or not 0.1 <= fraction <= 0.9:
             raise StepError("chow_test: break_fraction must lie in [0.1, 0.9]")
         frame = table_frame(inputs[0], sample_dim, feature_dim, self.name)
-        y = numeric_column(frame, response_label, self.name)
-        keep = np.isfinite(y)
-        for name in predictors:
-            keep &= np.isfinite(numeric_column(frame, name, self.name))
-        frame = frame.loc[keep].reset_index(drop=True)
-        y = numeric_column(frame, response_label, self.name)
-        x, names = design_matrix(frame, predictors, [], self.name)
+        _, y, x, _ = complete_design(frame, response_label, predictors, [], self.name)
         n, k = x.shape
         cut = int(round(n * fraction))
         if cut < k + 1 or n - cut < k + 1:
@@ -82,8 +80,8 @@ class ChowTestStep(Step):
         if df2 <= 0:
             raise StepError("chow_test: not enough residual degrees of freedom")
         denom = (rss1 + rss2) / df2
-        if denom <= 0:
-            raise StepError("chow_test: zero residual variance in a segment")
+        if not np.isfinite([rss_pooled, denom]).all() or denom <= 0:
+            raise StepError("chow_test: nonfinite sums of squares or zero residual variance")
         f_stat = ((rss_pooled - rss1 - rss2) / df1) / denom
         f_stat = max(0.0, float(f_stat))
         p = float(stats.f.sf(f_stat, df1, df2))
@@ -98,7 +96,9 @@ class ChowTestStep(Step):
             ("n", float(n)),
             ("break_index", float(cut)),
         ]
-        ctx[out_name] = scalar_form([value for _, value in vals], [name for name, _ in vals], "chow_test")
+        ctx[out_name] = scalar_form(
+            [value for _, value in vals], [name for name, _ in vals], "chow_test", dtype=np.float64
+        )
         self._export = {
             "F": f_stat,
             "df1": df1,

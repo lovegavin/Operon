@@ -19,7 +19,7 @@ from src.task.step.steps._sequence_common import decode_sequences
 
 
 class RnaStructureConsensusStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "rna_structure_consensus.parameters.json"
     definition = {
         'protocol_revision': '1.0',

@@ -1,4 +1,4 @@
-"""Operon 1.0.0 HTTP API (v0).
+"""OperonSI 1.0.0 HTTP API (v0).
 
 One authenticated surface for the 1.0.0 Studio UI. Every mutating call goes
 through the same command implementation the CLI uses; this package only

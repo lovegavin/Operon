@@ -12,7 +12,7 @@ from ._ext_common import make_form
 
 
 class CochranArmitageStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'cochran_armitage.CochranArmitageStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

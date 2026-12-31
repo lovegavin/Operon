@@ -9,7 +9,7 @@ from src.reader.base import Reader
 
 
 class BamFileReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'bam_file.parameters.json'
     definition = {
         'protocol_revision': '1.0',

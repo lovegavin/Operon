@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from operon.tree_registry import (
+from operonsi.tree_registry import (
     TREE_FP_PREFIX,
     TreeRegistry,
     TreeRegistryError,
@@ -142,7 +142,7 @@ def test_payload_install_rewrites_stale_receipt(tmp_path):
     registry = TreeRegistry(tmp_path)
     archive = tmp_path / "payload.zip"
     with zipfile.ZipFile(archive, "w") as handle:
-        handle.writestr("Operon Studio.exe", "stub")
+        handle.writestr("OperonSI Studio.exe", "stub")
         handle.writestr("package-manifest.json", json.dumps({"files": []}))
         handle.writestr("installation.json",
                         json.dumps({"payload_sha256": "b" * 64}))
@@ -199,8 +199,8 @@ def test_legacy_v2_record_still_reads(tmp_path):
 def test_simultaneous_first_root_identity_and_legacy_location(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
-    from operon.root_state import read_data_root_id
-    from operon.tree_registry import data_root_id
+    from operonsi.root_state import read_data_root_id
+    from operonsi.tree_registry import data_root_id
 
     data = tmp_path / "data"
     gate = Barrier(12)

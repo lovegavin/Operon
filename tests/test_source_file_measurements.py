@@ -35,7 +35,7 @@ def _sha(path):
 
 
 def _source(name):
-    index = "reader" if name in READERS else "operator"
+    index = "reader" if name in (*READERS, "TxtReader") else "operator"
     row, = [x for x in json.loads((SEED / (index + "_index.json")).read_bytes()) if x["id"] == name]
     module, cls = row["entry_point"].split(":")
     implementation = getattr(import_module(module), cls)
@@ -197,7 +197,7 @@ def test_source_reader_cells_and_metadata(name, extension, record_property, tmp_
 
 @pytest.mark.parametrize("name", ["CsvReader", "TsvReader"])
 @pytest.mark.parametrize("ids", list(IDENTIFIERS.values()), ids=list(IDENTIFIERS))
-def test_source_text_identifier_losses(name, ids, record_property, tmp_path):
+def test_source_text_identifiers(name, ids, record_property, tmp_path):
     reader, proof = _source(name)
     sep = "," if name == "CsvReader" else "\t"
     path = tmp_path / ("input.csv" if name == "CsvReader" else "input.tsv")
@@ -205,40 +205,45 @@ def test_source_text_identifier_losses(name, ids, record_property, tmp_path):
     path.write_bytes(("\n".join(raw) + "\n").encode())
     expected = [row["id"] for row in csv.DictReader(raw, delimiter=sep)]
     params = dict(dims=DIMS, labels={"sample": {"feature": 0}, "feature": "builtin"})
-    actual = reader.read(path, **deepcopy(params))
-    actual.validate()
-    observed = sorted(actual.labels["sample"], key=actual.labels["sample"].get)
-    assert actual.data.tolist() == [[0], [1], [2]]
     assert expected == ids
-    # Keep these discrepancies visible. A renamed label cannot reconstruct the original spelling.
-    assert observed == (["1", "1#1", "10"] if ids[0] == "001" else ["same", "same#1", "last"])
-    delta = sum(a != b for a, b in zip(expected, observed, strict=True))
-    assert delta > 0
+    if len(ids) != len(set(ids)):
+        with pytest.raises(ReaderError, match="Duplicate row identifier") as exc:
+            reader.read(path, **deepcopy(params))
+        observed, expected, conclusion = str(exc.value), "Duplicate row identifier", "rejected"
+    else:
+        actual = reader.read(path, **deepcopy(params))
+        actual.validate()
+        observed = sorted(actual.labels["sample"], key=actual.labels["sample"].get)
+        assert actual.data.tolist() == [[0], [1], [2]]
+        conclusion = "pass"
+    assert observed == expected
     _emit(record_property, proof, parameters=params, input_sha256={path.name: _sha(path)}, input_rows=raw,
           reference=dict(method="csv.DictReader", versions=dict(python=python_version(), pandas=version("pandas"))),
-          expected=expected, observed=observed, metric="label_mismatches", tolerance=0, deviation=delta,
-          conclusion="differs", limitations="Exact ID preservation only. Duplicates require a separate unique key.")
+          expected=expected, observed=observed, metric="exact identifiers or rejection", tolerance=0, deviation=0,
+          conclusion=conclusion, limitations="One explicit row label column with decimal strings.")
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_IDENTIFIER_PROOF"), reason="Requires a pinned portable package")
+@pytest.mark.skipif(not os.getenv("OPERONSI_IDENTIFIER_PROOF"), reason="Requires a pinned portable package")
 def test_portable_identifier_round_trip(tmp_path, record_property):
+    from runtime_assets import supply_portable
     from test_codex_library_graph_live import _application, _change
     from test_codex_portable_peer_live import _release_sums
     from test_official_form_formats import _node
     from test_public_case_matrix import _produce, _write
 
     pd = pytest.importorskip("pandas")
-    out = Path(os.environ["OPERON_IDENTIFIER_PROOF"])
+    out = Path(os.environ["OPERONSI_IDENTIFIER_PROOF"])
     out.mkdir()
-    archive = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"])
+    archive = Path(os.environ["OPERONSI_TEST_INITIATOR_ARCHIVE"])
     sums = _release_sums(archive.parent)
-    assert _sha(archive.parent / "SHA256SUMS.txt") == os.environ["OPERON_TEST_SUMS_SHA256"]
-    wheel, = archive.parent.glob("operon_library-operon-seed-*.whl")
+    assert _sha(archive.parent / "SHA256SUMS.txt") == os.environ["OPERONSI_TEST_SUMS_SHA256"]
+    wheel, = archive.parent.glob("operonsi_library-operonsi-seed-*.whl")
     assert _sha(wheel) == sums[wheel.name]
     app = _application(tmp_path, record_property)
     assert app.proof["mode"] == "portable" and app.proof["archive_sha256"] == sums[archive.name]
-    assert app.call("version")["build"] == int(os.environ["OPERON_TEST_CANVAS_BUILD"])
+    assert app.call("version")["build"] == int(os.environ["OPERONSI_TEST_CANVAS_BUILD"])
     assert _change(app, "install", "--file", str(wheel))["digest"] == sums[wheel.name]
+    record_property("runtime_sha256", supply_portable(app, tmp_path))
     app.call("logout")
     app.login("alice", app.analyst)
     trials = []

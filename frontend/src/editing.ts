@@ -3,8 +3,8 @@ import type { Graph, GraphNode, GraphEdge, TargetRef } from "./types";
 import { clone } from "./graph";
 import {defaultTarget, executionConfig, withExecution} from './execution';
 
-const FORMAT = "operon/graph-fragment-v1";
-const LEGACY_FORMAT = "operon/graph-fragment-v1";
+const FORMAT = "operonsi/graph-fragment-v1";
+const LEGACY_FORMAT = "operonsi/graph-fragment-v1";
 export const isFragmentText = (text: string) => [FORMAT, LEGACY_FORMAT].some(format => text.includes(`"${format}"`));
 export type Fragment = { format: typeof FORMAT; base_dir?: string; nodes: GraphNode[]; edges: GraphEdge[];
   node_targets?: Record<string, TargetRef>; file_locations?: Record<string, TargetRef> };
@@ -21,7 +21,7 @@ export function parseFragment(text: string): Fragment {
   const value = JSON.parse(text) as Fragment;
   if (![FORMAT, LEGACY_FORMAT].includes(value.format) || !Array.isArray(value.nodes) || !Array.isArray(value.edges) ||
       value.nodes.length > 1000 || value.edges.length > 5000 || !value.nodes.every(n => n.id && n.position && ["source", "operator", "route", "script"].includes(n.kind)))
-    throw Error(t("剪贴板中没有 Operon 节点。"));
+    throw Error(t("剪贴板中没有 OperonSI 节点。"));
   return {...value, format: FORMAT};
 }
 function rebaseSource(path: string, from: string, to: string): string {

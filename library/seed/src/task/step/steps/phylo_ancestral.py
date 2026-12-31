@@ -13,7 +13,7 @@ from src.task.step.steps._phylo_compare_utils import (
 class PhyloAncestralStep(Step):
     """GLS/REML estimates of internal-node trait values under Brownian motion."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "phylo_ancestral.parameters.json"
     definition = {
         'protocol_revision': '1.0',

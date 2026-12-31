@@ -2,7 +2,7 @@ import importlib
 
 import pytest
 
-from operon import mcp_compat
+from operonsi import mcp_compat
 
 
 def test_installed_sdk_is_supported():

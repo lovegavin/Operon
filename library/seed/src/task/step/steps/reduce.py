@@ -77,7 +77,7 @@ _COMPONENT_PREFIX = {
 
 class ReduceStep(Step):
     """Reduce one axis of a 2D form to a small number of components."""
-    provider = 'operon-microbiome'
+    provider = 'operonsi-microbiome'
     parameters_file = 'reduce.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -347,7 +347,7 @@ class ReduceStep(Step):
         eigvecs = eigvecs[:, order]
 
         # Keep only positive eigenvalues.
-        positive = eigvals > 1e-10
+        positive = eigvals > np.finfo(eigvals.dtype).eps * n * np.max(np.abs(eigvals))
         if not positive.any():
             raise StepError(
                 "reduce/pcoa: no positive eigenvalues; the distance "

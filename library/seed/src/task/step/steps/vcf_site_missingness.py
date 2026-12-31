@@ -11,7 +11,7 @@ STATISTICS = ("n_called", "n_missing", "call_rate")
 
 
 class VcfSiteMissingnessStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     """One row per site with called/missing sample counts and call rate."""
 
     definition = {

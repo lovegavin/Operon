@@ -15,8 +15,8 @@ PROBE = '''
 import json, sys
 from pathlib import Path
 from types import SimpleNamespace
-from operon import github_release as gh, updates
-from operon.__build__ import BUILD
+from operonsi import github_release as gh, updates
+from operonsi.__build__ import BUILD
 
 doc = json.load(sys.stdin)
 sources = {}
@@ -36,14 +36,14 @@ print(json.dumps(dict(build=BUILD, host=gh.current_platform(), sources=sources, 
 '''
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_INITIATOR_ARCHIVE"), reason="Requires pinned portable files")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_INITIATOR_ARCHIVE"), reason="Requires pinned portable files")
 def test_setup_selection_in_the_portable_interpreter(tmp_path, record_property):
-    archive = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"])
+    archive = Path(os.environ["OPERONSI_TEST_INITIATOR_ARCHIVE"])
     folder = archive.resolve().parent
-    digest = os.environ["OPERON_TEST_SUMS_SHA256"]
+    digest = os.environ["OPERONSI_TEST_SUMS_SHA256"]
     assert hashlib.sha256((folder / "SHA256SUMS.txt").read_bytes()).hexdigest() == digest
     pins = _release_sums(folder)
-    assert pins[archive.name] == os.environ["OPERON_TEST_INITIATOR_SHA256"]
+    assert pins[archive.name] == os.environ["OPERONSI_TEST_INITIATOR_SHA256"]
     for name, pin in pins.items():
         with (folder / name).open("rb") as stream:
             assert hashlib.file_digest(stream, "sha256").hexdigest() == pin
@@ -54,13 +54,13 @@ def test_setup_selection_in_the_portable_interpreter(tmp_path, record_property):
                             cwd=app.cwd, env=app.env, input=json.dumps(pins).encode(),
                             capture_output=True, check=True, timeout=30)
     data = json.loads(result.stdout)
-    assert data["build"] == int(os.environ["OPERON_TEST_CANVAS_BUILD"])
+    assert data["build"] == int(os.environ["OPERONSI_TEST_CANVAS_BUILD"])
     assert data["host"] == ["windows" if os.name == "nt" else "linux", "x64"]
     assert data["platforms"][archive.name] == data["host"]
     assert data["platforms"][setup] == ["windows", "x64"]
     assert data["matrix"] == {p + "/" + a: setup if (p, a) == ("windows", "x64") else None
                               for p in ("linux", "windows", "darwin") for a in ("x64", "x86", "arm64")}
-    source = Path(__file__).resolve().parents[1] / "operon"
+    source = Path(__file__).resolve().parents[1] / "operonsi"
     assert data["sources"] == {n: hashlib.sha256((source / n).read_bytes()).hexdigest()
                                for n in ("github_release.py", "updates.py")}
     record_property("setup_selection", json.dumps(dict(

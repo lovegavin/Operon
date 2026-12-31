@@ -15,24 +15,24 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from operon.version import release_stamp
+from operonsi.version import release_stamp
 from scripts.build_portable import _publish, build_stamp, verify_build
 
 
 def build_wheel(out: Path, build: int = release_stamp()) -> dict:
     stamp = build_stamp(build)
-    with tempfile.TemporaryDirectory(prefix="operon-wheel-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="operonsi-wheel-") as temporary:
         stage = Path(temporary).resolve()
         for name in ("pyproject.toml", "README.md", "LICENSE", "NOTICE"):
             shutil.copyfile(ROOT / name, stage / name)
         ignore = shutil.ignore_patterns(".git", "__pycache__", "*.pyc", "*.egg-info", "build", "dist", "__build__.py")
-        for name in ("operon", "operon_sdk", "operon_library_builder", "src", "THIRD_PARTY_NOTICES"):
+        for name in ("operonsi", "operonsi_sdk", "operonsi_library_builder", "src", "THIRD_PARTY_NOTICES"):
             shutil.copytree(ROOT / name, stage / name, ignore=ignore)
-        (stage / "operon/__build__.py").write_bytes(stamp)
+        (stage / "operonsi/__build__.py").write_bytes(stamp)
         dist = stage / "dist"
         subprocess.run([sys.executable, "-m", "build", "--no-isolation", "--wheel", "--outdir", dist],
                        cwd=stage, stdout=sys.stderr, check=True, timeout=120)
-        wheel, = dist.glob("operon_studio-*-py3-none-any.whl")
+        wheel, = dist.glob("operonsi_studio-*-py3-none-any.whl")
         member = verify_build(wheel, build)
         out.mkdir(parents=True, exist_ok=True)
         row = _publish(out, {wheel.name: wheel.read_bytes()})[wheel.name]

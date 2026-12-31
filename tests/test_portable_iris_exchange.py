@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from operon.capsules.exchange import unpack
+from operonsi.capsules.exchange import unpack
 from test_analysis_exchange_flow import analysis_cli, compare_cli, replay_cli
 from test_codex_portable_peer_live import _browser
 from test_iris_table_capsule import _check_groups, _json
@@ -30,12 +30,12 @@ def _check_outputs(comparison, record):
     assert comparison["outputs"] == expected
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_IRIS_PEER"), reason="Requires opposite-platform Iris evidence")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_IRIS_PEER"), reason="Requires opposite-platform Iris evidence")
 def test_replay_peer_iris_plans_without_library(tmp_path, record_property):
-    peer = Path(os.environ["OPERON_TEST_IRIS_PEER"])
+    peer = Path(os.environ["OPERONSI_TEST_IRIS_PEER"])
     proof = json.loads((peer / "canvas.json").read_bytes())
     assert proof["package"]["mode"] == "portable"
-    assert proof["package"]["archive_sha256"] == os.environ["OPERON_TEST_IRIS_PEER_SHA256"]
+    assert proof["package"]["archive_sha256"] == os.environ["OPERONSI_TEST_IRIS_PEER_SHA256"]
     assert proof["package"]["platform"] == ("linux" if os.name == "nt" else "win32")
     app = iris_installation(tmp_path, record_property)
     assert app.proof["runtime_sha256"] == proof["package"]["runtime_sha256"]
@@ -89,13 +89,13 @@ def test_replay_peer_iris_plans_without_library(tmp_path, record_property):
                                                               plans=reports, network_transfer=False)))
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_IRIS_PEER"), reason="Requires opposite-platform Iris evidence")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_IRIS_PEER"), reason="Requires opposite-platform Iris evidence")
 @pytest.mark.parametrize("changed", [False, True], ids=["original-150", "changed-75"])
 def test_open_peer_downloads_in_studio(studio_chrome, tmp_path, record_property, changed):
-    peer = Path(os.environ["OPERON_TEST_IRIS_PEER"])
+    peer = Path(os.environ["OPERONSI_TEST_IRIS_PEER"])
     proof = json.loads((peer / "canvas.json").read_bytes())
     assert proof["package"]["mode"] == "portable"
-    assert proof["package"]["archive_sha256"] == os.environ["OPERON_TEST_IRIS_PEER_SHA256"]
+    assert proof["package"]["archive_sha256"] == os.environ["OPERONSI_TEST_IRIS_PEER_SHA256"]
     assert proof["package"]["platform"] == ("linux" if os.name == "nt" else "win32")
     app = iris_installation(tmp_path, record_property)
     assert app.proof["runtime_sha256"] == proof["package"]["runtime_sha256"]
@@ -122,7 +122,7 @@ def _receive_iris(app, peer, proof, studio_chrome, tmp_path, record_property, *,
     reference = peer / f"{run}.json"
     assert hashlib.sha256(plan.read_bytes()).hexdigest() == proof["plans"][plan.name]
     assert hashlib.sha256(reference.read_bytes()).hexdigest() == proof["records"][reference.name]
-    shots = Path(os.environ.get("OPERON_TEST_CANVAS_FRAMES", tmp_path / "frames"))
+    shots = Path(os.environ.get("OPERONSI_TEST_CANVAS_FRAMES", tmp_path / "frames"))
     if changed:
         shots = shots / "changed-input"
     shots.mkdir(parents=True, exist_ok=True)

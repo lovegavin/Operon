@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "iBAQ, codon adaptation and PTM occupancy",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/proteomics_ibaq_cai_ptm",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/proteomics_ibaq_cai_ptm",
     "nodes": [
       {
         "id": "cds",
@@ -113,7 +113,7 @@
         "id": "proteomics_ibaq_1",
         "kind": "operator",
         "operator": "proteomics_ibaq",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "iBAQ protein abundance",
         "position": {
@@ -132,7 +132,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -157,7 +157,7 @@
         "id": "sequence_cai_3",
         "kind": "operator",
         "operator": "sequence_cai",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Codon adaptation index",
         "position": {
@@ -177,7 +177,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -202,7 +202,7 @@
         "id": "ptm_occupancy_5",
         "kind": "operator",
         "operator": "ptm_occupancy",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "PTM site occupancy",
         "position": {
@@ -221,7 +221,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -301,7 +301,7 @@
     "params": {},
     "runtime": {},
     "manifest_extra": {
-      "format": "operon.task",
+      "format": "operonsi.task",
       "version": 1
     },
     "plugin_lock": {}

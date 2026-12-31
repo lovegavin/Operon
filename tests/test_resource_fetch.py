@@ -170,19 +170,19 @@ def test_manifest_accepts_mirror_lists():
 def test_every_resource_declares_its_canonical_download_root():
     # The first declared root may be an upstream cache or an already installed
     # binary directory; every resource still has to expose the canonical root
-    # so that a fresh install lands under ~/.local/share/operon/resources/<id>.
-    canonical = Path('~/.local/share/operon/resources').expanduser()
+    # so that a fresh install lands under ~/.local/share/operonsi/resources/<id>.
+    canonical = Path('~/.local/share/operonsi/resources').expanduser()
     for resource in load_resources().values():
         roots = [Path(root).expanduser() for root in resource.roots]
         assert canonical / resource.id in roots, resource.id
 
 
 def test_target_root_uses_first_declared_root_even_when_missing(tmp_path, monkeypatch):
-    monkeypatch.delenv('OPERON_DEMO_ROOT', raising=False)
+    monkeypatch.delenv('OPERONSI_DEMO_ROOT', raising=False)
     resource = Resource.from_entry({
         'id': 'demo',
         'files': ['x.pt'],
-        'env': 'OPERON_DEMO_ROOT',
+        'env': 'OPERONSI_DEMO_ROOT',
         'roots': [str(tmp_path / 'canonical'), str(tmp_path / 'fallback')],
     })
     assert _target_root(resource, None) == tmp_path / 'canonical'

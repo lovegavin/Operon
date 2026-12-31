@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from operon.analysis import _digest
+from operonsi.analysis import _digest
 from test_analysis_exchange_flow import replay_cli
 from test_codex_portable_peer_live import Initiator
 from test_portable_https_spatial import _reference
@@ -15,17 +15,17 @@ from test_spatial_capsule import check_domain_csv, check_public_rows
 from test_studio_spatial_live import INPUT_DIGEST, studio_chrome
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_SPATIAL_PEER"), reason="Requires the other OS's Studio downloads")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_SPATIAL_PEER"), reason="Requires the other OS's Studio downloads")
 def test_replay_spatial_downloads_without_installed_libraries(tmp_path, record_property):
-    peer = Path(os.environ["OPERON_TEST_SPATIAL_PEER"])
+    peer = Path(os.environ["OPERONSI_TEST_SPATIAL_PEER"])
     _replay_downloads(tmp_path, record_property, peer, portable=True)
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_SPATIAL_SOURCE_PEER"), reason="Requires opposite OS source Studio downloads")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_SPATIAL_SOURCE_PEER"), reason="Requires opposite OS source Studio downloads")
 def test_replay_source_spatial_downloads_without_seed_or_spatial(tmp_path, record_property, monkeypatch):
-    monkeypatch.delenv("OPERON_TEST_INITIATOR_ARCHIVE", raising=False)
-    monkeypatch.delenv("OPERON_TEST_INITIATOR_SHA256", raising=False)
-    peer = Path(os.environ["OPERON_TEST_SPATIAL_SOURCE_PEER"])
+    monkeypatch.delenv("OPERONSI_TEST_INITIATOR_ARCHIVE", raising=False)
+    monkeypatch.delenv("OPERONSI_TEST_INITIATOR_SHA256", raising=False)
+    peer = Path(os.environ["OPERONSI_TEST_SPATIAL_SOURCE_PEER"])
     _replay_downloads(tmp_path, record_property, peer, portable=False)
 
 
@@ -34,7 +34,7 @@ def _replay_downloads(tmp_path, record_property, peer, *, portable):
     source = studio["package"]
     assert source["platform"] == ("linux" if os.name == "nt" else "win32")
     if portable:
-        assert source["mode"] == "portable" and source["archive_sha256"] == os.environ["OPERON_TEST_SPATIAL_PEER_SHA256"]
+        assert source["mode"] == "portable" and source["archive_sha256"] == os.environ["OPERONSI_TEST_SPATIAL_PEER_SHA256"]
     else:
         assert source["mode"] == "source"
     files = json.loads(plan)["files"]
@@ -58,7 +58,7 @@ def _replay_downloads(tmp_path, record_property, peer, *, portable):
         report_digest = studio["files"][archive.name]
         assert sha256(archive.read_bytes()).hexdigest() == report_digest
         replay, report = replay_cli(app, original, plan, record, capsule_file=archive)
-        report["operon_sha256"] = report_digest
+        report["operonsi_sha256"] = report_digest
         assert check_public_rows(raw, replay) == checked
         assert all(item["match"] for item in report["comparison"]["outputs"])
         assert not report["comparison"]["port_differences"]
@@ -109,20 +109,20 @@ def _ordinary_run(app, audited, reference, data, tmp_path):
                 port_sha256={s["id"]: s["port_sha256"] for s in ordinary["steps"]}, comparison=compared)
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_SPATIAL_WRITER_PEER"), reason="Requires opposite OS writer downloads")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_SPATIAL_WRITER_PEER"), reason="Requires opposite OS writer downloads")
 def test_studio_keeps_received_plan_bytes_across_spatial_run(studio_chrome, tmp_path, record_property):
     from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
-    from operon.capsules import exchange
+    from operonsi.capsules import exchange
     from test_codex_portable_peer_live import _browser
     from test_studio_spatial_live import check_run, digest
 
-    peer = Path(os.environ["OPERON_TEST_SPATIAL_WRITER_PEER"])
+    peer = Path(os.environ["OPERONSI_TEST_SPATIAL_WRITER_PEER"])
     studio, canonical, original = _reference(peer)
     assert studio["entry"] == "writer"
     source = studio["package"]
     assert source["platform"] == ("linux" if os.name == "nt" else "win32")
-    assert source["archive_sha256"] == os.environ["OPERON_TEST_SPATIAL_PEER_SHA256"]
+    assert source["archive_sha256"] == os.environ["OPERONSI_TEST_SPATIAL_PEER_SHA256"]
     cap, reference_run = original["capsule_id"], original["run_id"]
     reference = peer / (reference_run + ".json")
     document = json.loads(canonical, object_pairs_hook=lambda items: dict(reversed(items)))
@@ -139,7 +139,7 @@ def test_studio_keeps_received_plan_bytes_across_spatial_run(studio_chrome, tmp_
     files = document["files"]
     raw = {name: files["inputs/" + sha256(name.encode()).hexdigest() + ".txt"] for name in ("counts", "reference")}
     assert _digest(raw) == studio["input_sha256"] == INPUT_DIGEST
-    shots = Path(os.getenv("OPERON_TEST_CANVAS_FRAMES", tmp_path / "frames")).resolve()
+    shots = Path(os.getenv("OPERONSI_TEST_CANVAS_FRAMES", tmp_path / "frames")).resolve()
     shots.mkdir(parents=True)
     initial = tmp_path / "Downloads"
     downloads = tmp_path / "exports"
@@ -154,8 +154,8 @@ def test_studio_keeps_received_plan_bytes_across_spatial_run(studio_chrome, tmp_
     base = app.root / "data/analysis"
     with app.serve() as web, _browser(web, tmp_path, studio_chrome) as browser:
         build = web.get("/api/status").raise_for_status().json()["product"]["build"]
-        if os.getenv("OPERON_TEST_CANVAS_BUILD"):
-            assert build == int(os.environ["OPERON_TEST_CANVAS_BUILD"])
+        if os.getenv("OPERONSI_TEST_CANVAS_BUILD"):
+            assert build == int(os.environ["OPERONSI_TEST_CANVAS_BUILD"])
         static = Path(__file__).resolve().parents[1] / "src/web/v0/studio"
         served = {}
         for name in ("app.js", "style.css", "index.html"):

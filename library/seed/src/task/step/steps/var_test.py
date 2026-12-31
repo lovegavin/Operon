@@ -7,11 +7,11 @@ from scipy import stats
 from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
-from ._matrix_common import grouped
+from ._matrix_common import alternative, observed_feature, observed_groups
 
 
 class VarTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'var_test.VarTestStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -57,9 +57,11 @@ class VarTestStep(Step):
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         group_dim = ctx.step_params.get("group_dim", "sample")
-        alternative = ctx.step_params.get("alternative", "two-sided")
+        tail = alternative(ctx.step_params)
         conf_level = float(ctx.step_params.get("conf_level", 0.95))
-        columns, features, groups = grouped(
+        if not 0.5 <= conf_level <= 0.999:
+            raise StepError("conf_level must be between 0.5 and 0.999")
+        columns, features, groups = observed_groups(
             data, meta, sample_dim, feature_dim, group_dim,
             ctx.step_params["group_label"],
         )
@@ -67,11 +69,8 @@ class VarTestStep(Step):
             raise StepError(f"var_test needs exactly two groups, got {len(groups)}")
         rows = []
         for i in range(len(features)):
-            x = np.asarray(columns[0][:, i], dtype=np.float64)
-            y = np.asarray(columns[1][:, i], dtype=np.float64)
-            x = x[np.isfinite(x)]
-            y = y[np.isfinite(y)]
-            rows.append(self._test(x, y, alternative, conf_level))
+            x, y = observed_feature(columns, i)
+            rows.append(self._test(x, y, tail, conf_level))
         block = np.asarray(rows, dtype=np.float32)
         ctx[ctx.step_params.get("output", self.name)] = Form(
             data=block,
@@ -79,7 +78,7 @@ class VarTestStep(Step):
             labels={feature_dim: {name: i for i, name in enumerate(features)},
                     "statistic": {"F": 0, "df1": 1, "df2": 2, "p_value": 3,
                                   "ci_low": 4, "ci_high": 5}},
-            info={"missing_code": np.nan, "method": "var_test"},
+            info={"missing_code": np.nan},
         )
         self._export = {
             "method": "var_test",
@@ -103,12 +102,13 @@ class VarTestStep(Step):
         df1 = nx - 1
         df2 = ny - 1
         lower_tail = float(stats.f.cdf(f_stat, df1, df2))
+        upper_tail = float(stats.f.sf(f_stat, df1, df2))
         if alternative == "less":
             p_value = lower_tail
         elif alternative == "greater":
-            p_value = 1.0 - lower_tail
+            p_value = upper_tail
         else:
-            p_value = min(1.0, 2.0 * min(lower_tail, 1.0 - lower_tail))
+            p_value = min(1.0, 2.0 * min(lower_tail, upper_tail))
         alpha = 1.0 - conf_level
         ci_low = f_stat / float(stats.f.ppf(1.0 - alpha / 2.0, df1, df2))
         ci_high = f_stat / float(stats.f.ppf(alpha / 2.0, df1, df2))

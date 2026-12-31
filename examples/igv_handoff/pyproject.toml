@@ -3,16 +3,16 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "operon-igv-example"
+name = "operonsi-igv-example"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["operon-studio>=3.0.0,<5"]
+dependencies = ["operonsi-studio>=3.0.0,<5"]
 
-[project.entry-points."operon.operators"]
-genome_tracks = "operon_igv_example.tracks:GenomeTracks"
+[project.entry-points."operonsi.operators"]
+genome_tracks = "operonsi_igv_example.tracks:GenomeTracks"
 
 [tool.setuptools.packages.find]
-include = ["operon_igv_example*"]
+include = ["operonsi_igv_example*"]
 
 [tool.setuptools.package-data]
-operon_igv_example = ["*.parameters.json", "*.md"]
+operonsi_igv_example = ["*.parameters.json", "*.md"]

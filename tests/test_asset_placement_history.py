@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from operon.assets import AssetError, blob_store, fetch, inspection, plan, saved
-from operon.assets.sources import supply_files
-from operon.capsules import frozen
-from operon.libraries import deploy_assets
+from operonsi.assets import AssetError, blob_store, fetch, inspection, plan, saved
+from operonsi.assets.sources import supply_files
+from operonsi.capsules import exchange, frozen
+from operonsi.libraries import deploy_assets
 from runtime_assets import install, select_links, stage_runtime
 from scripts.build_operator_runtime import SHA256, SIZE
 from test_asset_file_selection import SOURCE
@@ -31,15 +31,15 @@ def test_local_store_owns_links_for_both_frozen_layouts(actors, tmp_path, monkey
     accounts, user, admin, ws = actors
     access = saved.PlanAccess(accounts, user, saved.local_identity(tmp_path, ws.data))
     current = _build(ws)
-    original = ws.export_capsule(current)["files"]["plan.json"]["content"]
+    original = exchange.unpack(exchange.decode(ws.export_capsule(current)["files"][exchange.NAME]["content"]))
     files = json.loads(original)["files"]
     body = json.loads(files[FILE])
     old = repack({**files, FILE: canonical(_historical(body))})
     prior = old["capsule_id"]
     assert prior != current
     serialized = canonical(old)
-    assert ws.inspect_capsule(serialized)["capsule_id"] == prior
-    ws.import_capsule(serialized, prior)
+    assert ws.inspect_capsule(exchange.pack(serialized.encode()))["capsule_id"] == prior
+    ws.import_capsule(exchange.pack(serialized.encode()), prior)
     path = ws.capsules / prior / "plan.json"
     before = path.read_bytes()
     assert before == serialized.encode()
@@ -99,8 +99,9 @@ def test_local_store_owns_links_for_both_frozen_layouts(actors, tmp_path, monkey
         receipts.append(dict(capsule=cap, historical=cap == prior, plan_ref=approval, run=record["run_id"],
                              result_sha256=record["result_sha256"], installed=supply["bytes_installed"]))
     assert receipts[0]["result_sha256"] == receipts[1]["result_sha256"]
-    assert path.read_bytes() == before and ws.export_capsule(prior)["files"]["plan.json"]["content"] == serialized
-    assert ws.export_capsule(current)["files"]["plan.json"]["content"] == original
+    assert path.read_bytes() == before
+    assert ws.export_capsule(prior)["files"][exchange.NAME] == exchange.attachment(serialized.encode())
+    assert ws.export_capsule(current)["files"][exchange.NAME] == exchange.attachment(original)
     assert len(blob_store.list_assets(ws.data)) == 2 and not list((ws.base / "cache").iterdir())
     record_property("storage_independence", json.dumps(dict(acceptance=False, receipts=receipts,
                     reused_verified_asset=sha, original_bytes_retained=True, library_chose_path=True)))
@@ -138,14 +139,15 @@ def test_original_download_does_not_apply_historical_locations(actors, tmp_path,
     _, _, admin, ws = actors
     base, files, calls = local_mirror
     files["/download.csv"] = SOURCE.read_bytes()
-    current = json.loads(ws.export_capsule(_build(ws))["files"]["plan.json"]["content"])["files"]
+    attachment = ws.export_capsule(_build(ws))["files"][exchange.NAME]
+    current = json.loads(exchange.unpack(exchange.decode(attachment["content"])))["files"]
     body = _historical(json.loads(current[FILE]))
     assert body["entries"][1]["id"] == "m49_regions"
     body["entries"][1]["sources"] = [{"kind": "https", "url": base + "/download.csv"}]
     install(ws.data)
     old = repack({**current, FILE: canonical(body)})
     capsule = old["capsule_id"]
-    ws.import_capsule(canonical(old), capsule)
+    ws.import_capsule(exchange.pack(canonical(old).encode()), capsule)
     selected = _resolve(tmp_path, capsule, save=True)
     approval = inspection.reference(selected["plan"])
     options = dict(account=admin, expected_plan=approval, plan=selected["plan_path"])
@@ -155,7 +157,7 @@ def test_original_download_does_not_apply_historical_locations(actors, tmp_path,
     assert all("placement" not in row for row in result["entries"] + result["installed"])
     assert not deploy_assets(ws.data, **options)["installed"] and calls == ["/download.csv"]
     assert ws.run(capsule)["status"] == "succeeded"
-    assert ws.export_capsule(capsule)["files"]["plan.json"]["content"] == canonical(old)
+    assert ws.export_capsule(capsule)["files"][exchange.NAME] == exchange.attachment(canonical(old).encode())
 
 
 @pytest.mark.parametrize("field", ["placement", "python_runtime"])

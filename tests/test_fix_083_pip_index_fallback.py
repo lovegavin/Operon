@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from operon import environment_install as install  # noqa: E402
+from operonsi import environment_install as install  # noqa: E402
 
 MISS = ("ERROR: Could not find a version that satisfies the requirement torch==2.3.1 "
         "(from versions: none)")
@@ -27,7 +27,7 @@ def _official_only(monkeypatch):
 
 
 def test_user_mirror_is_ignored_in_favour_of_the_official_index(monkeypatch):
-    monkeypatch.delenv("OPERON_PIP_INDEX", raising=False)
+    monkeypatch.delenv("OPERONSI_PIP_INDEX", raising=False)
     monkeypatch.setenv("PIP_INDEX_URL", TSUNA)
     _official_only(monkeypatch)
 
@@ -38,7 +38,7 @@ def test_user_mirror_is_ignored_in_favour_of_the_official_index(monkeypatch):
 
 
 def test_product_override_precedes_the_official_index(monkeypatch):
-    monkeypatch.setenv("OPERON_PIP_INDEX", "https://mirror.internal/simple")
+    monkeypatch.setenv("OPERONSI_PIP_INDEX", "https://mirror.internal/simple")
     monkeypatch.setenv("PIP_INDEX_URL", TSUNA)
 
     attempts = install._pip_index_attempts()
@@ -48,7 +48,7 @@ def test_product_override_precedes_the_official_index(monkeypatch):
 
 
 def test_pip_run_uses_the_official_index_without_configuration(monkeypatch):
-    monkeypatch.delenv("OPERON_PIP_INDEX", raising=False)
+    monkeypatch.delenv("OPERONSI_PIP_INDEX", raising=False)
     monkeypatch.delenv("PIP_INDEX_URL", raising=False)
     _official_only(monkeypatch)
     calls = []
@@ -67,7 +67,7 @@ def test_pip_run_uses_the_official_index_without_configuration(monkeypatch):
 
 
 def test_pip_run_retries_a_transient_index_miss(monkeypatch):
-    monkeypatch.delenv("OPERON_PIP_INDEX", raising=False)
+    monkeypatch.delenv("OPERONSI_PIP_INDEX", raising=False)
     monkeypatch.setenv("PIP_INDEX_URL", TSUNA)
     _official_only(monkeypatch)
     calls = []

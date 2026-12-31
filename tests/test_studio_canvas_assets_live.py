@@ -6,8 +6,8 @@ import json
 import httpx
 import pytest
 
-from operon.assets.plan import list_plans
-from operon.capsules import interpreter
+from operonsi.assets.plan import list_plans
+from operonsi.capsules import interpreter
 from test_analysis_surfaces import Analyst
 from test_asset_request_workflow import _approve_and_deploy
 from test_stage_table_file import DIGEST
@@ -22,7 +22,7 @@ RECOVER = SETUP.replace(json.dumps(CSV), json.dumps(SALES)) + r"""
   win.frameElement.width = 1280;
   win.frameElement.height = 900;
   operator('table.m49_region').click();
-  edit(inspector('[data-connection="csv"]'), 'input.csv1');
+  edit(inspector('[data-connection="csv"]'), 'input.source1');
   edit(inspector('[data-param="column"]'), '地区');
   edit(inspector('[data-param="value"]'), '金额');
 """ + BUILD + r"""
@@ -59,14 +59,20 @@ RECOVER = SETUP.replace(json.dumps(CSV), json.dumps(SALES)) + r"""
       a('verification').querySelector('[data-asset-check="' + state + '"]'));
   }
   await verify('missing');
+  win.confirm = () => true;
+  check(visible(a('plan-request')), 'request from a saved capsule plan');
+  a('plan-request').click();
+  await wait('explicit request', () => a('send-status').textContent.includes('申请已发送'));
+  check(calls('request-plan').length === 1, 'one request');
   await observe({lease:'missing', failed, reason, selection, original});
-  // The administrator saved a new revision with local links. Reopen that exact copy.
+  // Reopen the author's original. The administrator's links belong to a separate copy.
   a('editor-close').click();
   a('saved-refresh').click();
   await wait('refresh latest selection', () => a('saved-status').innerText.includes('已读取'));
   q('[data-plan-id="' + selection + '"] [data-asset-plan-action="edit"]').click();
-  await wait('administrator selection', () => !a('plan-editor').hidden &&
-    a('resources-list').querySelectorAll('.asset-tag-link').length === 2);
+  await wait('private selection', () => !a('plan-editor').hidden && visible(a('plan-verify')));
+  check(!a('resources-list').querySelector('.asset-tag-link') &&
+    doc.querySelectorAll('.asset-plan-row').length === 1, 'administrator links stay private');
   await verify('verified');
   check(asset.plan.entries.every(entry => a('verification').innerText.includes(entry.sha256)),
     'verified runtime and resource digests');
@@ -144,10 +150,15 @@ def test_canvas_zero_steps_then_admin_supplies_and_user_reruns(live_studio, tmp_
         admin = Analyst(tmp_path, accounts, client, 'curator', role='admin')
         assert admin.http('list') == {'graphs': [], 'capsules': []}
         response = client.get('/api/asset-plans', headers={'Authorization': 'Bearer ' + admin.token})
-        row, = response.raise_for_status().json()['plans']
-        approved = {key: row[key] for key in selection}
-        assert approved == selection and '北店' not in str(row)
+        assert response.raise_for_status().json()['plans'] == []
+        row, = admin.http('asset-requests')['requests']
+        assert row['account'] == 'alice' and row['capsule_id'] == capsule and '北店' not in str(row)
+        approved = admin.http('save-asset-request', asset_request=row['request_id'],
+                              asset_plan_sha256=row['asset_plan_sha256'])['plan']
+        assert approved['created_by']['username'] == 'curator' and approved['plan_id'] != selection['plan_id']
+        assert approved['entries'] == selection['entries'] and approved['asset_request_id'] == row['request_id']
         deployment = _approve_and_deploy(admin, accounts, approved)
+    assert selection in list_plans(accounts.data_root)
     assert len(deployment['installed']) == 2
     assert deployment['installed'][1]['sha256'] == DIGEST
     assert not attempted and list(runs.glob('*.json')) == [first]

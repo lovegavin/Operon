@@ -19,7 +19,7 @@ _PSL_COLUMNS = [
 
 
 class PslReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """UCSC PSL reader, one row per alignment."""
     parameters_file = 'psl_reader.PslReader.parameters.json'
     definition = {

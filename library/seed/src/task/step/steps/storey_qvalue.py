@@ -9,7 +9,7 @@ from src.task.step.base import Step
 
 
 class StoreyQvalueStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Storey's q-value procedure for a column of p-values."""
     parameters_file = 'storey_qvalue.StoreyQvalueStep.parameters.json'
     definition = {
@@ -28,7 +28,7 @@ class StoreyQvalueStep(Step):
                                'numeric': True,
                                'info': {},
                                'dims': [{'param': 'feature_dim', 'default': 'feature'},
-                                        {'param': 'value_dim', 'default': 'statistic'}],
+                                        {'param': 'value_dim', 'default': 'pvalue'}],
                                'labels': [],
                                'parallel': [],
                                'ndim': 2}],
@@ -47,7 +47,7 @@ class StoreyQvalueStep(Step):
     def run(self, ctx: Context, inputs) -> None:
         form = inputs[0]
         feature_dim = ctx.step_params.get("feature_dim", "feature")
-        value_dim = ctx.step_params.get("value_dim", "statistic")
+        value_dim = ctx.step_params.get("value_dim", "pvalue")
         if form.data.ndim != 2:
             raise StepError("storey_qvalue expects a 2D form")
         if feature_dim not in form.dims or value_dim not in form.dims:
@@ -72,6 +72,8 @@ class StoreyQvalueStep(Step):
 
         pi0 = float(np.mean(p >= lam) / (1.0 - lam)) if lam < 1.0 else 1.0
         pi0 = float(np.clip(pi0, 0.0, 1.0))
+        if pi0 <= 0:
+            raise StepError("storey_qvalue: no p-values in the upper tail, nonpositive pi0")
         order = np.argsort(p, kind="mergesort")
         ranked = p[order]
         q = np.empty(n, dtype=np.float64)

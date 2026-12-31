@@ -15,8 +15,8 @@ import re
 import sys
 from pathlib import Path
 
-PLAN = Path(r"C:/OperonTrial/root-gw54/data/libraries/operon-seed/0.0.0/operon_library/operon-seed/asset-plan.json")
-DEST = Path("D:/OperonAssets")
+PLAN = Path(r"C:/OperonSITrial/root-gw54/data/libraries/operonsi-seed/0.0.0/operonsi_library/operonsi-seed/asset-plan.json")
+DEST = Path("D:/OperonSIAssets")
 TARGETS = {
     "uniref30_2302.tar.gz",
     "colabfold_envdb_202108.tar.gz",

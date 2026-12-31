@@ -36,7 +36,7 @@ from src.task.step.steps._plot_helpers import setup_style, save_figure, figure_r
 
 class EnrichmentPlotStep(Step):
     """Horizontal bar plot of enrichment results."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'enrichment_plot.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -126,17 +126,14 @@ class EnrichmentPlotStep(Step):
         n_terms = data.shape[0]
         term_names = [pos_to_term[i] for i in range(n_terms)]
 
-        finite = np.isfinite(q_values)
-        if not finite.any():
-            raise StepError(
-                "enrichment_plot: no finite Q values to plot"
-            )
-
-        finite_q = q_values.copy()
-        finite_q[~finite] = 1.0
-        order = np.argsort(finite_q, kind="stable")
-        kept = order[:top_n]
-
+        if term_dim == statistic_dim:
+            raise StepError("enrichment_plot: expected distinct axes")
+        if ((q_values < 0) | (q_values > 1)).any() or (sizes < 0).any():
+            raise StepError("enrichment_plot: invalid probability or size")
+        selected = np.flatnonzero(np.isfinite(q_values) & np.isfinite(sizes))
+        if not selected.size:
+            raise StepError("enrichment_plot: no finite Q values and sizes to plot")
+        kept = selected[np.argsort(q_values[selected], kind="stable")[:top_n]]
         kept_q = q_values[kept]
         kept_sizes = sizes[kept]
         kept_names = [term_names[int(i)] for i in kept]
@@ -180,6 +177,7 @@ class EnrichmentPlotStep(Step):
         path = save_figure(fig, ctx, filename)
 
         self._export_data = {
+            "kind": "enrichment_plot",
             "term_dim": term_dim,
             "statistic_dim": statistic_dim,
             "q_column": q_column,

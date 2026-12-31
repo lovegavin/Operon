@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Non-coding RNA and RNA editing",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/noncoding_rna_editing",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/noncoding_rna_editing",
     "nodes": [
       {
         "id": "junctions",
@@ -90,7 +90,7 @@
         "id": "circrna_detect_1",
         "kind": "operator",
         "operator": "circrna_detect",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Circular RNA junction detection",
         "position": {
@@ -109,7 +109,7 @@
         "id": "rna_editing_detect_2",
         "kind": "operator",
         "operator": "rna_editing_detect",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "RNA editing candidate detection",
         "position": {
@@ -128,7 +128,7 @@
         "id": "motif_discovery_em_3",
         "kind": "operator",
         "operator": "motif_discovery_em",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Motif discovery by EM",
         "position": {
@@ -148,7 +148,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -173,7 +173,7 @@
         "id": "export_results_5",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -198,7 +198,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -272,7 +272,7 @@
     "runtime": {},
     "manifest_extra": {
       "description": "Synthetic final panel",
-      "format": "operon.task",
+      "format": "operonsi.task",
       "id": "final",
       "title": "final panel",
       "version": "1.0.0"

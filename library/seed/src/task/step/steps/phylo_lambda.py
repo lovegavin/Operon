@@ -14,7 +14,7 @@ from src.task.step.steps._phylo_compare_utils import (
 class PhyloLambdaStep(Step):
     """Estimate Pagel's lambda by maximum likelihood under Brownian motion."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "phylo_lambda.parameters.json"
     definition = {
         'protocol_revision': '1.0',

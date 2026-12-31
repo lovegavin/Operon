@@ -12,7 +12,7 @@ from ._metric_common import label_series
 
 
 class SilhouetteSamplesStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Silhouette coefficient for each sample in a clustering."""
     parameters_file = 'silhouette_samples.SilhouetteSamplesStep.parameters.json'
     definition = {

@@ -85,7 +85,7 @@ class GenomeSyntenyBlocksStep(Step):
         field_dim = str(params.get("field_dim", "field"))
         out_name = str(params.get("output", "blocks"))
 
-        temporary = Path(tempfile.mkdtemp(prefix="operon_genome_synteny_"))
+        temporary = Path(tempfile.mkdtemp(prefix="operonsi_genome_synteny_"))
         try:
             query_path = temporary / "query.fasta"
             reference_path = temporary / "reference.fasta"

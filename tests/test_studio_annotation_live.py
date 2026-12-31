@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from operon.capsules import frozen, interpreter, validation
-from operon.libraries import install_library
+from operonsi.capsules import frozen, interpreter, validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_annotation_library as library
 from scripts.build_operator_runtime import runtime_declaration
@@ -32,7 +32,7 @@ def canvas(mode):
 def test_annotation_csv(annotation_root, live_studio, name, tmp_path, record_property):
     seen = live_studio[0].get(timeout=75)
     assert "csv" in seen, seen
-    assert seen["catalog"] == [["operon-annotation", "1.0.0", "annotation.expand"]]
+    assert seen["catalog"] == [["operonsi-annotation", "1.0.0", "annotation.expand"]]
     for lang, text in zip(("zh", "en"), ("跳过空项", "Drop empty items"), strict=True):
         hint = seen["hints"][lang]
         assert text in hint["argument"]

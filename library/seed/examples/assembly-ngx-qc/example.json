@@ -1,5 +1,5 @@
 {
-  "schema": "operon.example/1",
+  "schema": "operonsi.example/1",
   "id": "assembly-ngx-qc",
   "title": "Assembly NGx and length-profile QC",
   "description": "NGx/auN metrics, cumulative Nx curves and contig length bins for a yeast assembly.",
@@ -10,7 +10,7 @@
   ],
   "version": 1,
   "source": "route:assembly_ngx_qc",
-  "graph_format": "operon.graph/1",
+  "graph_format": "operonsi.graph/1",
   "graph_sha256": "7c10cc1956b88107696112cf417c665abe6e366d2d0254a518a2c2d9802b5b33",
   "plan_id": "83f496eb72ca841f82c93f57507f9a6757a5b3cc90185d97397da5d585d99e6b",
   "plan_scope": "example",
@@ -23,7 +23,7 @@
   "requires": [
     {
       "kind": "library",
-      "name": "operon-core",
+      "name": "operonsi-core",
       "version": "1.0.0"
     },
     {

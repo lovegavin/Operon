@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from operon.pins import refresh_missing
+from operonsi.pins import refresh_missing
 from src.web.models import Graph
 from src.web.service import JobService
 
@@ -32,8 +32,8 @@ def test_csv_table_accepts_tsv_and_bounds_limit(tmp_path):
 
 
 def test_refresh_missing_replaces_only_stale_bundled_pins():
-    state = {"packages": [{"name": "operon-core", "origin": "bundled", "sha256": "new", "code_sha": "code-new"}],
-             "descriptors": [{"id": "describe", "distribution": "operon-core", "origin": "bundled",
+    state = {"packages": [{"name": "operonsi-core", "origin": "bundled", "sha256": "new", "code_sha": "code-new"}],
+             "descriptors": [{"id": "describe", "distribution": "operonsi-core", "origin": "bundled",
                               "code_sha": "code-new", "implementation": {"sha256": "impl-new", "code_sha": "code-new"}}]}
     graph = Graph.model_validate({
         "nodes": [{"id": "summary", "kind": "operator", "operator": "describe",

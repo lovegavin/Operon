@@ -14,7 +14,7 @@ from src.reader.readers._table_common import table_form
 
 
 class BamReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """Binary Alignment/Map reader."""
     parameters_file = 'bam_reader.BamReader.parameters.json'
     definition = {

@@ -26,7 +26,7 @@ import test_twosample_evidence as twosample
 
 
 def _add(case, name, key, opts, method, out, summary, tolerance, relative, *, module=statistics):
-    prefix = module.LIBRARY["name"].removeprefix("operon-")
+    prefix = module.LIBRARY["name"].removeprefix("operonsi-")
     node = published(module, prefix + "." + name, dict(form=key + ".form"), **opts)
     case.add(name, node, method, out, summary, atol=tolerance)
     case.expected[name].update(positive_relative={name + "_p": relative}, numeric_lists=["summary/values"])
@@ -117,7 +117,7 @@ def penguin_groups():
         out = form(pd.DataFrame({label: expected, "test_id": fields}), [label], ["test_id"], transform=name)
         log = dict(tests=len(p), adjustment=name, source_column="ttest_independent_p", adjusted_column=label)
         # The upstream t distribution is independently evaluated. Test the adjustment again on the exact
-        # Operon values below to distinguish upstream rounding from adjustment error.
+        # OperonSI values below to distinguish upstream rounding from adjustment error.
         _add(case, name, "ttest_independent", correction.PARAMS, method["implementation"] + " " + rule,
              out, log, correction.LIMIT, samples.REL_TOL)
         case.expected[name]["recheck_adjustment"] = True
@@ -141,8 +141,8 @@ def chick_blocks():
     from test_public_case_matrix import DATA_COMMIT, FILES
 
     case = Case("chick_blocks")
-    if not (folder := os.getenv("OPERON_PUBLIC_INPUTS")):
-        pytest.skip("Set OPERON_PUBLIC_INPUTS to the pinned public data")
+    if not (folder := os.getenv("OPERONSI_PUBLIC_INPUTS")):
+        pytest.skip("Set OPERONSI_PUBLIC_INPUTS to the pinned public data")
     path = Path(folder) / "ChickWeight.csv"
     count, pin = FILES["ChickWeight"]
     assert digest(path) == pin

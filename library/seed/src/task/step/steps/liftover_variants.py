@@ -27,7 +27,7 @@ def vcf_path(artifact, operator):
 
 
 class LiftoverVariantsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
 
     definition = {
         'protocol_revision': '1.0',

@@ -9,12 +9,12 @@ from zipfile import ZipFile
 
 import pytest
 
-from operon import analysis, analysis_files, analysis_queue
-from operon.accounts import Accounts
-from operon.analysis import AnalysisError, Workspace
-from operon.libraries import LibraryError, install_library
+from operonsi import analysis, analysis_files, analysis_queue
+from operonsi.accounts import Accounts
+from operonsi.analysis import AnalysisError, Workspace
+from operonsi.libraries import LibraryError, install_library
 from library_fixtures import legacy_wheel
-from operon.workspace_actions import perform, validate, validate_result
+from operonsi.workspace_actions import perform, validate, validate_result
 
 
 PRIVATE = 'ordinary-synthetic-note-0123456789'
@@ -407,7 +407,7 @@ def _install_previous_tables(ws, root):
     # Only their installed-library packaging changes (docs/protocol/operator-library.md).
     (root / 'operators').mkdir(parents=True)
     entries = []
-    with ZipFile(os.environ['OPERON_TEST_TABLES_102_WHEEL']) as wheel:
+    with ZipFile(os.environ['OPERONSI_TEST_TABLES_102_WHEEL']) as wheel:
         for node in _with_releases('1.0.2', '1.0.2', '1.0.2')['nodes']:
             ref = node['operator']
             name = ref['operator_id']
@@ -581,7 +581,7 @@ def test_exporting_root_checks_whole_artifact_against_its_bound_writer(local, mo
     _denied('integrity_error', _call, accounts, 'export', **args)
 
 
-@pytest.mark.skipif(not os.getenv('OPERON_TEST_TABLES_102_WHEEL'), reason='Published tables 1.0.2 wheel required')
+@pytest.mark.skipif(not os.getenv('OPERONSI_TEST_TABLES_102_WHEEL'), reason='Published tables 1.0.2 wheel required')
 @pytest.mark.parametrize('releases', [
     ('1.0.2', '1.0.2', '1.0.2'), ('1.0.2', '1.1.0', '1.0.2'),
     ('1.0.2', '1.0.2', '1.1.0'), ('1.0.2', '1.1.0', '1.1.0'),
@@ -592,7 +592,7 @@ def test_previous_table_bindings_cannot_create_new_json_connections(local, tmp_p
     accounts, ws, _ = local
     from test_tables_102_replay import _pins
     from pathlib import Path
-    source = Path(os.environ['OPERON_TEST_TABLES_102_WHEEL'])
+    source = Path(os.environ['OPERONSI_TEST_TABLES_102_WHEEL'])
     original = _pins(source)
     with pytest.raises(LibraryError):
         _install_previous_tables(ws, tmp_path / 'previous')

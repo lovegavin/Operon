@@ -41,7 +41,7 @@ def _integer(params: dict, name: str, default: int, low: int, high: int) -> int:
 
 
 class RdkitMurckoFingerprintStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "rdkit_murcko_fingerprint.RdkitMurckoFingerprintStep.parameters.json"
 
     definition = {

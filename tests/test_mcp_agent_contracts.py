@@ -14,8 +14,8 @@ from types import SimpleNamespace
 import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from operon.accounts import Accounts
-from operon.mcp_server import build_server
+from operonsi.accounts import Accounts
+from operonsi.mcp_server import build_server
 
 
 async def tool_json(session, tool_name, **args):
@@ -33,14 +33,14 @@ def descriptor(key, kind='operator', category='Statistics', title=None, summary=
 
 
 def docs_with(tmp_path, monkeypatch, items):
-    from operon.operator_docs import OperatorDocs
-    monkeypatch.setattr('operon.plugins.active_descriptors', lambda state: items)
+    from operonsi.operator_docs import OperatorDocs
+    monkeypatch.setattr('operonsi.plugins.active_descriptors', lambda state: items)
     return OperatorDocs(SimpleNamespace(directory=tmp_path, state=lambda: {'generation': 'g'}))
 
 
 def test_remote_sessions_always_return_a_profiles_envelope(tmp_path):
     """The current remote session collection has one profiles array, even when empty."""
-    from operon.root_remote import RemoteAdapter
+    from operonsi.root_remote import RemoteAdapter
 
     accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
     accounts.create('owner', 'owner')
@@ -51,7 +51,7 @@ def test_remote_sessions_always_return_a_profiles_envelope(tmp_path):
     password = 'Worker-Test-12345'
     remote.create('supervisor', 'owner')
     remote.create('worker', 'agent', password=password)
-    command = shlex.join([sys.executable, '-B', '-m', 'operon.root_cli', '--root', str(peer), '__remote-exec'])
+    command = shlex.join([sys.executable, '-B', '-m', 'operonsi.root_cli', '--root', str(peer), '__remote-exec'])
 
     async def journey():
         controller = RemoteAdapter(tmp_path, tmp_path / 'data', actor='owner')
@@ -126,7 +126,7 @@ def test_graph_revisions_list_labels_and_allow_exact_readback(tmp_path):
 
 
 def test_brief_workflow_projection_drops_stored_contracts():
-    from operon.application import WorkflowService, brief_workflow
+    from operonsi.application import WorkflowService, brief_workflow
     inputs = [{'node_id': f'in{i}', 'label': f'input-{i}.csv',
                'contract': {'ndim': 2, 'columns': [f'c{j}' for j in range(20)]}}
               for i in range(20)]
@@ -201,7 +201,7 @@ def test_operator_search_browses_a_filter_and_answers_a_miss(tmp_path, monkeypat
 
 
 def test_pin_conflicts_keep_their_exception_type(monkeypatch):
-    import operon.pins as pins
+    import operonsi.pins as pins
 
     class TypedConflict(ValueError):
         pass
@@ -219,8 +219,8 @@ def test_pin_conflicts_keep_their_exception_type(monkeypatch):
 
 
 def test_canvas_context_names_the_window_and_the_document(tmp_path, monkeypatch):
-    from operon.documents import DocumentHub
-    monkeypatch.setattr('operon.documents.analyze_graph', lambda *a, **k: {'nodes': {}, 'edges': []})
+    from operonsi.documents import DocumentHub
+    monkeypatch.setattr('operonsi.documents.analyze_graph', lambda *a, **k: {'nodes': {}, 'edges': []})
     service = SimpleNamespace(directory=tmp_path, root=tmp_path, base_catalog={},
         settings=SimpleNamespace(input_roots=[]), routes=SimpleNamespace(save_workspace=lambda *a: None),
         plugins=SimpleNamespace(pin=lambda x: x, catalog_for=lambda *a: {}))
@@ -237,8 +237,8 @@ def test_canvas_context_names_the_window_and_the_document(tmp_path, monkeypatch)
 
 
 def test_canvas_context_bounds_a_large_document_list(tmp_path, monkeypatch):
-    from operon.documents import DocumentHub
-    monkeypatch.setattr('operon.documents.analyze_graph', lambda *a, **k: {'nodes': {}, 'edges': []})
+    from operonsi.documents import DocumentHub
+    monkeypatch.setattr('operonsi.documents.analyze_graph', lambda *a, **k: {'nodes': {}, 'edges': []})
     service = SimpleNamespace(directory=tmp_path, root=tmp_path, base_catalog={},
         settings=SimpleNamespace(input_roots=[]), routes=SimpleNamespace(save_workspace=lambda *a: None),
         plugins=SimpleNamespace(pin=lambda x: x, catalog_for=lambda *a: {}))

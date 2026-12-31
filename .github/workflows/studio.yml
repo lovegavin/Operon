@@ -1,0 +1,51 @@
+name: Studio release checks
+
+on:
+  push:
+    tags: ['studio-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  studio:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the Studio application and test dependencies
+        run: python -m pip install -e . "pytest>=8" "build>=1.2" "setuptools>=77" wheel "pandas>=2"
+      - name: Check the product version and signed document boundary
+        run: |
+          python scripts/check_docs.py --strict
+          python scripts/check_version_consistency.py --strict
+          python -c "import os,sys; from operonsi.version import PRODUCT; sys.exit(os.environ['GITHUB_REF_TYPE']=='tag' and os.environ['GITHUB_REF_NAME']!='studio-v'+PRODUCT)"
+      - name: Check access, HTTPS, personal mail and shared materials
+        run: >-
+          python -m pytest -q --junitxml=studio.xml
+          tests/test_documentation_policy.py tests/test_mail_notifications.py
+          tests/test_lan_identity.py tests/test_workspace_plan_boundary.py
+          tests/test_personal_mail.py::test_admin_reviews_verified_capsule_then_wheel_separately
+          tests/test_unified_access.py::test_mail_workspace_and_receipt_scopes_cover_actual_payload
+          tests/test_unified_access.py::test_create_and_review_account_scopes_and_revoke
+          tests/test_unified_access.py::test_cli_block_resume_and_verified_local_delivery
+      - name: Build the versioned application wheel
+        run: python scripts/build_portable_wheel.py --out dist
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: studio-tests-${{ matrix.os }}
+          path: studio.xml
+          if-no-files-found: warn

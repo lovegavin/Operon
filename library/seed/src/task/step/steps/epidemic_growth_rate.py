@@ -11,7 +11,7 @@ from src.task.step.steps._epi_common import metric_form, numeric_column
 from src.task.step.steps._epi_common import metric_form, numeric_column, time_values, simulate_sir, simulate_seir
 
 class EpidemicGrowthRateStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "epidemic_growth_rate.EpidemicGrowthRateStep.parameters.json"
 
     definition = {'protocol_revision': '1.0', 'required_assets': [], 'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}], 'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]}, 'protocol_version': 1, 'id': 'epidemic_growth_rate', 'version': '1.0.0', 'kind': 'operator', 'title': 'Early epidemic growth rate', 'description': 'Fit exponential growth to the early phase of an incidence series.', 'category': 'Epidemiology', 'icon': 'ChartLine', 'contracts': {'version': 1, 'inputs': [{'version': 1, 'numeric': True, 'dims': [{'param': 'time_dim', 'default': 'time'}, {'param': 'field_dim', 'default': 'field'}], 'labels': [], 'parallel': [], 'ndim': 2, 'info': {'missing_code': {'type': ['number', 'null']}}}], 'output': {'mode': 'declare', 'schema': {'ndim': 2, 'numeric': True, 'info_open': True, 'axis_info_open': True, 'info': {'missing_code': {'type': ['number', 'null']}}}}}, 'resources': {'memory_modes': ['full'], 'supports_cuda': False, 'estimate': 'estimate_memory'}, 'inputs_arity': 1, 'outputs': [], 'output_parameter': 'output'}

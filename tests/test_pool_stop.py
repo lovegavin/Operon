@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from operon import managed_pool
-from operon.remote import server as remote_server
+from operonsi import managed_pool
+from operonsi.remote import server as remote_server
 from src.web import remote_service
 
 
@@ -168,11 +168,11 @@ def test_remote_manager_pool_stop_clears_cache():
 
 
 def test_mcp_does_not_advertise_retired_pool_controls():
-    from operon import mcp_server
+    from operonsi import mcp_server
 
     names = {tool.name for tool in mcp_server.tool_definitions()}
     assert 'analysis__status' in names
-    for name in ('operon_pool_status', 'operon_pool_stop', 'operon_remote_pool_stop',
+    for name in ('operonsi_pool_status', 'operonsi_pool_stop', 'operonsi_remote_pool_stop',
                  'pool__status', 'pool__stop', 'remote__pool_stop'):
         assert name not in names
 
@@ -209,7 +209,7 @@ def test_force_never_signals_an_unrelated_process(monkeypatch, tmp_path, differe
     owner['host'] = 'other-host' if different == 'host' else socket.gethostname()
     path = root / 'instance.json'
     path.write_text(json.dumps(record), encoding='utf-8')
-    args = [sys.executable, '-m', 'operon.managed_pool', '--root', str(root),
+    args = [sys.executable, '-m', 'operonsi.managed_pool', '--root', str(root),
             '--admission', str(admission), '--code-root', str(code)]
     if different == 'installer':
         args[8] = str(tmp_path / 'other-installation')
@@ -254,7 +254,7 @@ def test_local_and_remote_controls_keep_the_selected_pool_and_only_forward_true(
     from types import SimpleNamespace
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from operon.bridge import Bridge
+    from operonsi.bridge import Bridge
     from src.web.pool_api import mount_pool
     from src.web.remote_api import mount_remote
 
@@ -310,10 +310,10 @@ def test_incomplete_records_are_never_evidence_of_a_confirmed_stop(pool, tmp_pat
 
 def test_local_cli_stop_uses_the_same_confirmed_retirement(monkeypatch):
     from types import SimpleNamespace
-    from operon import cli, gateway
+    from operonsi import cli, gateway
 
-    monkeypatch.delenv('OPERON_POOL_ADDRESS', raising=False)
-    monkeypatch.delenv('OPERON_POOL_TOKEN', raising=False)
+    monkeypatch.delenv('OPERONSI_POOL_ADDRESS', raising=False)
+    monkeypatch.delenv('OPERONSI_POOL_TOKEN', raising=False)
     monkeypatch.setattr(managed_pool, 'inspect_pool', lambda **kw: {'stale': True, 'running': True})
     monkeypatch.setattr(gateway, 'stop_gateway', lambda **kw: pytest.fail('unconfirmed pool shutdown'))
     expected = {'running': False, 'stopped': True, 'forced': False}

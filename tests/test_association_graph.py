@@ -7,9 +7,9 @@ import json
 
 import pytest
 
-from operon import analysis
-from operon.capsules import frozen, interpreter, validation
-from operon.libraries import install_library, uninstall_library
+from operonsi import analysis
+from operonsi.capsules import frozen, interpreter, validation
+from operonsi.libraries import install_library, uninstall_library
 from runtime_assets import install
 from scripts import build_association_library as library
 from scripts.build_operator_runtime import SHA256, runtime_declaration

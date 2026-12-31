@@ -13,7 +13,7 @@ _FIELDS = ["flux", "fraction_of_maximum", "is_active"]
 
 
 class FbaFluxDistributionStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "fba_flux_distribution.parameters.json"
     definition = {
         'protocol_revision': '1.0',

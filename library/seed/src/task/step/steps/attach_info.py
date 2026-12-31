@@ -11,6 +11,8 @@ Data is never modified.
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 import numpy as np
 
 from src.core import Form, StepError
@@ -31,7 +33,7 @@ class AttachInfoStep(Step):
         target_dim : dimension of the target to align against
         output     : context key for the result
     """
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'attach_info.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -160,7 +162,10 @@ class AttachInfoStep(Step):
             except (ValueError, TypeError):
                 numeric = False
 
-            if not numeric:
+            inherited = source.info.get("encoders", {}).get(source_dim, {})
+            if f in inherited:
+                new_info["encoders"].setdefault(target_dim, {})[f] = deepcopy(inherited[f])
+            elif not numeric:
                 encoder = get_encoder("labelencoder")
                 str_vals = [
                     str(v) if v is not None else "__missing__"

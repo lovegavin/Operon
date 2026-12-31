@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from operon.remote.client import RemoteError
-from operon.remote.provision import _retire_old_servers
+from operonsi.remote.client import RemoteError
+from operonsi.remote.provision import _retire_old_servers
 
 
 class Shell:
@@ -31,7 +31,7 @@ def test_retires_idle_daemon_and_reports_progress():
     messages = []
     _retire_old_servers(shell, '/home/u', messages.append)
     assert messages == ['已释放 1 个旧版服务端']
-    assert shell.uploads and b'operon.remote.server' in shell.uploads[0][1]
+    assert shell.uploads and b'operonsi.remote.server' in shell.uploads[0][1]
     assert 'command -v python3' in shell.commands[0]
 
 
@@ -51,7 +51,7 @@ def test_blocks_upgrade_when_state_is_unknown():
 
 def test_force_retires_active_daemon_and_pool():
     shell = Shell(result(retired=[], forced=[{'pid': 12, 'workspace': '/home/u/ws'}], blocked=[],
-                              skipped=[], pools=[{'pid': 33, 'record': '/home/u/.operon/admission/x/managed-pool/instance.json'}]))
+                              skipped=[], pools=[{'pid': 33, 'record': '/home/u/.operonsi/admission/x/managed-pool/instance.json'}]))
     messages = []
     _retire_old_servers(shell, '/home/u', messages.append, force=True)
     assert messages == ['已强制停止 1 个旧版服务端', '已关闭 1 个旧版共享池']

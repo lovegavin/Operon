@@ -12,8 +12,8 @@ import time
 import httpx
 import pytest
 
-from operon.accounts import Accounts
-from operon.analysis import _worker_lease
+from operonsi.accounts import Accounts
+from operonsi.analysis import _worker_lease
 from test_analysis_http_mcp import gateway
 from test_codex_lost_response_live import _DISCONNECTS, _drop_first_reply
 from test_codex_mcp_live import CSV, _codex, _failed, _payload, _read_groups, native_client
@@ -28,7 +28,7 @@ def _select(cli, owner, scope, account="alice"):
     key = issued["key_id"]
     selection = owner.post("/api/mcp-service", json={"key_id": key}).raise_for_status().json()
     assert selection["capability"]["effective_key_id"] == key
-    return issued["mcp_config"]["mcpServers"]["operon"], key
+    return issued["mcp_config"]["mcpServers"]["operonsi"], key
 
 
 def _denied(call, verb, **args):
@@ -113,8 +113,8 @@ def test_codex_queue_disconnection_restart_and_retry(tmp_path, record_property):
     accounts = Accounts(root / "data", root / "secrets")
     accounts.create("owner", "owner", password="Owner-Test-12345")
     accounts.create("alice", "agent", password="Alice-Test-12345")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("OPERON_")}
-    base = [sys.executable, "-B", "-m", "operon.entry", "--root", str(root)]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("OPERONSI_")}
+    base = [sys.executable, "-B", "-m", "operonsi.entry", "--root", str(root)]
 
     def cli(*args, stdin=""):
         proc = subprocess.run([*base, "--json", *args], cwd=SOURCE, env=env,

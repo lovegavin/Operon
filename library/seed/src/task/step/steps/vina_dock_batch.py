@@ -108,7 +108,7 @@ def run_ligand(
 class VinaDockBatchStep(Step):
     """Dock a list of PDBQT ligands and rank their best affinities."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "vina_dock_batch.VinaDockBatchStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

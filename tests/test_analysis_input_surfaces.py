@@ -6,9 +6,9 @@ import json
 
 import pytest
 
-from operon import analysis, mcp_server
-from operon.accounts import Accounts
-from operon.capsules import frozen
+from operonsi import analysis, mcp_server
+from operonsi.accounts import Accounts
+from operonsi.capsules import exchange, frozen
 from test_analysis_json_stdin import _dual_graph, _json, _pipe
 from test_analysis_stdio_live import live_root
 from test_analysis_surfaces import analysts, provisioned
@@ -49,13 +49,13 @@ def test_new_input_checks_do_not_rewrite_preexisting_capsules(tmp_path):
     catalog = analysis._graph_catalog(saved["graph"], data=ws.data, building=True)
     plan = frozen.freeze(saved["graph"], inputs, catalog)
     capsule = plan["capsule_id"]
-    content = analysis._encode(plan).decode()
-    ws.import_capsule(content, capsule)
+    content = analysis._encode(plan)
+    ws.import_capsule(exchange.pack(content), capsule)
     with pytest.raises(analysis.AnalysisError) as error:
         ws.build(saved["revision"], _json(inputs))
     assert error.value.code == "invalid_inputs"
     assert ws.preview(capsule)["revision"] == saved["revision"]
-    assert ws.export_capsule(capsule)["files"]["plan.json"]["content"] == content
+    assert ws.export_capsule(capsule)["files"][exchange.NAME] == exchange.attachment(content)
 
 
 @pytest.mark.usefixtures("provisioned")

@@ -13,7 +13,7 @@ from src.reader.readers._labels import unique_labels
 
 class PngReader(Reader):
     """Read a PNG image as a rows by columns numeric matrix."""
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'png_reader.PngReader.parameters.json'
     definition = {
         'protocol_revision': '1.0',

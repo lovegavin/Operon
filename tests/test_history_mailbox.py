@@ -4,10 +4,10 @@ import json
 
 import pytest
 
-from operon import module_cli, module_runtime, root_modules, run_service
-from operon.mailbox import Mailbox, MailboxError
-from operon.root_loop import RootLoop
-from operon.root_state import root_fingerprint
+from operonsi import module_cli, module_runtime, root_modules, run_service
+from operonsi.mailbox import Mailbox, MailboxError
+from operonsi.root_loop import RootLoop
+from operonsi.root_state import root_fingerprint
 from test_retired_slot_plans import _queued
 
 
@@ -79,7 +79,7 @@ def test_pending_requests_settle_once_and_done_history_survives(tmp_path, monkey
     def unexpected(*args):
         pytest.fail("An old queue entry reached a handler")
 
-    monkeypatch.setattr("operon.root_loop.handle", unexpected)
+    monkeypatch.setattr("operonsi.root_loop.handle", unexpected)
     loop = RootLoop(tmp_path, account_resolver=lambda name: {"username": name, "role": role, "status": "active"})
     mailbox = loop.mailbox
     done = _queued(mailbox, "run", "run", {}, "completed")
@@ -180,7 +180,7 @@ def test_extensions_cannot_replace_history_or_republish_its_plan_types(tmp_path)
             path = tmp_path / "modules" / module / version / "module.json"
             path.parent.mkdir(parents=True)
             path.write_text(json.dumps({
-                "schema": "operon.module/1", "id": module, "version": version, "protocol": 1,
+                "schema": "operonsi.module/1", "id": module, "version": version, "protocol": 1,
                 "summary": "Override", "commands": [{"name": name, "kind": kind}],
             }), encoding="utf-8")
     found = module_cli.discover(tmp_path)

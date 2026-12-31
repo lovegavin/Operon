@@ -11,7 +11,7 @@ from ._fastq_composition_utils import duplication_counts, duplication_rows, fast
 
 
 class FastqDuplicationProfileStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'fastq_duplication_profile.parameters.json'
     definition = {
         'protocol_revision': '1.0',

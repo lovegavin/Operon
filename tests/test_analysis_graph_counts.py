@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from operon import analysis
+from operonsi import analysis
 from scripts.build_operator_runtime import runtime_declaration
 from test_analysis_http_mcp import gateway
 from test_analysis_surfaces import analysts

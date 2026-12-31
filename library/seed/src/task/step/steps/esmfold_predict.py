@@ -6,9 +6,9 @@ from ._device_common import resolve_device
 import numpy as np
 
 try:
-    from operon.bytecode import io_path
+    from operonsi.bytecode import io_path
 except ImportError:  # legacy application (<=3.1.0)
-    from operon.bytecode import io_path
+    from operonsi.bytecode import io_path
 from src.core.errors import StepError
 from src.reader import read_source
 from src.task.step.base import Step
@@ -71,7 +71,7 @@ def _apply_recycles(model, num_recycles: int) -> None:
 class EsmfoldPredictStep(Step):
     """Predict one structure with ESMFold and report its confidence."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
 
     parameters_file = "esmfold_predict.EsmfoldPredictStep.parameters.json"
 
@@ -88,7 +88,7 @@ class EsmfoldPredictStep(Step):
         "description": (
             "Fold one amino-acid sequence with the official ESMFold implementation shipped in "
             "fair-esm (esm.pretrained.esmfold_v1) and return the predicted PDB together with its "
-            "mean pLDDT. The 3B checkpoint is downloaded on first use; set OPERON_ESMFOLD_WEIGHTS "
+            "mean pLDDT. The 3B checkpoint is downloaded on first use; set OPERONSI_ESMFOLD_WEIGHTS "
             "or pre-populate the torch hub cache to run offline."
         ),
         "category": "Machine Learning",

@@ -1,4 +1,4 @@
-"""Start the packaged Operon-verify 5.12.24 backend and confirm readiness.
+"""Start the packaged OperonSI-verify 5.12.24 backend and confirm readiness.
 
 The desktop server treats stdin EOF as a shutdown request, so the parent keeps a
 pipe open for the lifetime of the child (the harness job is the host).
@@ -11,29 +11,29 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(r"D:/Operon Studio/Operon-verify")
+ROOT = Path(r"D:/OperonSI Studio/OperonSI-verify")
 PORT = 49612
 CHILD = ROOT / "current"
 PY = ROOT / "current" / "runtime" / "python" / "python.exe"
 SERVER = ROOT / "current" / "scripts" / "desktop_server.py"
-LOG = Path(r"D:/Operon Studio/Operon/workspace/tmp/verify-backend-524.log")
+LOG = Path(r"D:/OperonSI Studio/OperonSI/workspace/tmp/verify-backend-524.log")
 
 env = dict(os.environ)
-env["OPERON_MAMBA"] = r"D:/Operon Studio/Operon/workspace/tmp/bin/micromamba.exe"
-env["OPERON_CONDA_CHANNELS"] = "https://conda.anaconda.org/conda-forge,https://conda.anaconda.org/bioconda"
+env["OPERONSI_MAMBA"] = r"D:/OperonSI Studio/OperonSI/workspace/tmp/bin/micromamba.exe"
+env["OPERONSI_CONDA_CHANNELS"] = "https://conda.anaconda.org/conda-forge,https://conda.anaconda.org/bioconda"
 env["PYTHONUTF8"] = "1"
-SCRATCH = Path(r"D:/Operon Studio/Operon/workspace/tmp/verify-scratch")
+SCRATCH = Path(r"D:/OperonSI Studio/OperonSI/workspace/tmp/verify-scratch")
 SCRATCH.mkdir(parents=True, exist_ok=True)
 env["TEMP"] = env["TMP"] = env["TMPDIR"] = str(SCRATCH)
-CACHE = Path(r"D:/Operon Studio/Operon/workspace/tmp/verify-cache")
+CACHE = Path(r"D:/OperonSI Studio/OperonSI/workspace/tmp/verify-cache")
 CACHE.mkdir(parents=True, exist_ok=True)
 env["PIP_CACHE_DIR"] = str(CACHE / "pip")
 env["XDG_CACHE_HOME"] = str(CACHE)
 env["MPLCONFIGDIR"] = str(CACHE / "matplotlib")
 env["TORCH_HOME"] = str(CACHE / "torch")
-MAMBA = Path(r"D:/Operon Studio/Operon/workspace/tmp/mamba-cache")
+MAMBA = Path(r"D:/OperonSI Studio/OperonSI/workspace/tmp/mamba-cache")
 (MAMBA / "pkgs").mkdir(parents=True, exist_ok=True)
-env["OPERON_MAMBA_CACHE"] = str(MAMBA)
+env["OPERONSI_MAMBA_CACHE"] = str(MAMBA)
 
 stream = open(LOG, "wb", buffering=0)
 proc = subprocess.Popen(

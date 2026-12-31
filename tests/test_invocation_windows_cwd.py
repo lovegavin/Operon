@@ -7,10 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.bytecode import io_path
-from operon.contracts.base import ContractError
-from operon.execution import windows_paths as paths
-from operon.execution.unit_executor import RunPlanExecutor
+from operonsi.bytecode import io_path
+from operonsi.contracts.base import ContractError
+from operonsi.execution import windows_paths as paths
+from operonsi.execution.unit_executor import RunPlanExecutor
 
 
 RUN = 'run-' + 'a' * 32

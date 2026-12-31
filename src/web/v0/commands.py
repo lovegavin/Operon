@@ -1,10 +1,10 @@
 """The command bridge: HTTP arguments -> one CLI invocation -> one outcome.
 
 There is exactly one execution path in 1.0.0: a command id resolves to a
-:class:`operon.command_catalog.CommandSpec`, the arguments are mapped back onto
+:class:`operonsi.command_catalog.CommandSpec`, the arguments are mapped back onto
 CLI flags, and the same ``root_cli`` implementation the terminal uses runs
 in-process. Nothing in this module writes state directly; receipts are observed
-through :class:`operon.receipts.ReceiptStore` so the API can return their ids.
+through :class:`operonsi.receipts.ReceiptStore` so the API can return their ids.
 """
 
 from __future__ import annotations
@@ -14,11 +14,10 @@ import json
 from pathlib import Path
 from typing import Any, Iterable
 
-from operon import command_tasks, root_cli
-from operon.accounts import SET_COMPUTE_LIMITS, AccountsError, compute_limit_target
-from operon.command_catalog import CommandSpec, load_catalog
-from operon.paths import data_dir
-from operon.receipts import ReceiptStore, is_receipt_result
+from operonsi import command_tasks, root_cli, url_operations
+from operonsi.command_catalog import CommandSpec, load_catalog
+from operonsi.paths import data_dir
+from operonsi.receipts import ReceiptStore, is_receipt_result
 
 from src.web.v0.auth import is_query
 from src.web.v0.errors import ApiError
@@ -69,11 +68,11 @@ def find_command(root: Path, command_id: str) -> CommandSpec:
 def family_and_verb(spec: CommandSpec) -> tuple[str, str]:
     """Return the CLI ``(family, verb)`` for one catalog command."""
     if str(spec.id) == "version.version":
-        # ``operon version`` is a root command without a verb; the catalog id
+        # ``operonsi version`` is a root command without a verb; the catalog id
         # keeps the family.verb shape, the CLI does not take a second token.
         return "version", ""
     owner = str(getattr(spec, "owner", "") or "root")
-    if owner in ("root", "operon"):  # built-in command: ``family.verb``
+    if owner in ("root", "operonsi", "url"):  # built-in command: ``family.verb``
         family, _, verb = str(spec.id).partition(".")
         return family, verb
     name = str(spec.name)
@@ -132,11 +131,6 @@ def argv_for(spec: CommandSpec, args: dict[str, Any]) -> list[str]:
     unknown = sorted(set(args) - allowed)
     if unknown:
         raise ApiError("invalid_argument", f"unknown argument(s): {', '.join(unknown)}")
-    if spec.id == SET_COMPUTE_LIMITS:
-        try:
-            compute_limit_target(args.get("name"), {k: v for k, v in args.items() if k != "name"})
-        except AccountsError as error:
-            raise ApiError(error.code, str(error)) from error
     strict = spec.id.startswith(("analysis.", "workspace.")) or spec.id in (
         "remote.logout", "operator.list", "operator.show",
     )
@@ -155,8 +149,8 @@ def argv_for(spec: CommandSpec, args: dict[str, Any]) -> list[str]:
             if not isinstance(values, (list, tuple)):
                 values = [values]
             for value in values:
-                argv.append(arg.flag or "--" + str(arg.name).replace("_", "-"))
-                argv.append(_scalar(arg, value))
+                flag = arg.flag or "--" + str(arg.name).replace("_", "-")
+                argv.append(f"{flag}={_scalar(arg, value)}")
             continue
         if not present:
             if arg.required:
@@ -165,13 +159,16 @@ def argv_for(spec: CommandSpec, args: dict[str, Any]) -> list[str]:
         value = args[arg.name]
         owner = str(getattr(spec, "owner", "") or "root")
         if getattr(arg, "positional", False) or (
-            arg.flag is None and owner in ("root", "operon")
+            arg.flag is None and owner in ("root", "operonsi")
         ):
             # Positional arguments are passed bare (``account disable NAME``,
             # ``library-installer uninstall NAME VERSION``).
             if strict and arg.type == "string" and not isinstance(value, str):
                 raise ApiError("invalid_argument", f"argument {arg.name!r} must be a string")
-            argv.append(_scalar(arg, value))
+            token = _scalar(arg, value)
+            if token.startswith("-"):
+                raise ApiError("invalid_argument", f"argument {arg.name!r} cannot be an option")
+            argv.append(token)
             continue
         flag = arg.flag or "--" + str(arg.name).replace("_", "-")
         if flag:
@@ -185,6 +182,10 @@ def argv_for(spec: CommandSpec, args: dict[str, Any]) -> list[str]:
                         "invalid_argument",
                         f"argument {arg.name!r} must be true or false",
                     )
+            elif strict and arg.type == "integer":
+                if type(value) is not int:
+                    raise ApiError("invalid_argument", f"argument {arg.name!r} must be an integer")
+                argv.append(f"{flag}={value}")
             elif arg.type == "object":
                 if not isinstance(value, dict):
                     raise ApiError("invalid_argument", f"argument {arg.name!r} must be an object")
@@ -198,13 +199,12 @@ def argv_for(spec: CommandSpec, args: dict[str, Any]) -> list[str]:
                     raise ApiError("invalid_argument", f"argument {arg.name!r} must be a string")
                 argv.append(f"{flag}={value}")
             else:
-                argv.append(flag)
-                argv.append(_scalar(arg, value))
+                argv.append(f"{flag}={_scalar(arg, value)}")
         else:
             argv.append(_scalar(arg, value))
     if file_flag:
         if "file" in args:
-            argv.extend([str(file_flag), str(args["file"])])
+            argv.append(f"{file_flag}={args['file']}")
         elif getattr(spec, "file_required", False):
             raise ApiError("file_required", "this command needs a file path")
     return argv
@@ -320,7 +320,8 @@ def execute(
         cli_argv.extend(["--ticket", ticket])
     failure: Exception | None = None
     stream_in = io.StringIO(stdin) if stdin is not None else None
-    with store.capture_ids() as receipt_ids:
+    with store.capture_ids() as receipt_ids, url_operations.command_credential(token, "api"):
+
         try:
             code = _exit_code(root_cli.main(cli_argv, stdin=stream_in, stdout=out_buffer, stderr=err_buffer))
         except SystemExit as exc:  # a command that exits explicitly
@@ -336,14 +337,18 @@ def execute(
             {
                 "error": {
                     "code": "internal_error",
-                    "message": f"{type(failure).__name__}: {failure}",
+                    "message": "The command could not be completed",
                 }
             }
         )
 
     result = _parse_result(stdout)
-    if spec.id == "analysis.export-capsule":
-        # The explicit file response carries private inputs and source. Do not copy it to a console.
+    public = url_operations.public_metadata(spec.id, result)
+    if public is not result:
+        result = public
+        stdout = ""
+    if spec.id in url_operations.EXPORTS or spec.owner not in ("root", "operonsi"):
+        # No private file contents, internal mailbox paths or package metadata in consoles.
         stdout = ""
     if code == 0 and is_receipt_result(spec.id, result):
         # The query succeeded even if the recorded operation failed.

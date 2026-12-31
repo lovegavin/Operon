@@ -3,7 +3,7 @@ import {useSyncExternalStore} from 'react';
 export type LanguagePreference = 'system' | 'zh-CN' | 'en';
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type UiPreferences = {language: LanguagePreference; theme: ThemePreference; parallel_tasks?: number | null};
-const KEY = 'operon-studio-config-v1';
+const KEY = 'operonsi-studio-config-v1';
 const defaults: UiPreferences = {language: 'system', theme: 'system'};
 const listeners = new Set<() => void>();
 function stored(): UiPreferences {

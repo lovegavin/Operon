@@ -4,7 +4,7 @@ import os
 import time
 from pathlib import Path
 
-from operon import client
+from operonsi import client
 
 
 def _write(path, **value):

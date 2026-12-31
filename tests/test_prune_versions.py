@@ -2,7 +2,7 @@
 import json
 import os
 
-from operon.installation_maintenance import prune_versions
+from operonsi.installation_maintenance import prune_versions
 
 
 def test_prune_keeps_retired_tree_and_drops_staging(tmp_path):

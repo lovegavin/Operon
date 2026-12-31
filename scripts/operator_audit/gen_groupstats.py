@@ -11,11 +11,11 @@ rank_biserial mood_median eta_squared ttest_paired wilcoxon sign_test hotelling_
 ks_2samp var_test tost_equivalence yuen_test""".split()
 
 desc = {}
-for p in sorted((REPO / "library/seed/operon").glob("package_*_descriptors.json")):
+for p in sorted((REPO / "library/seed/operonsi").glob("package_*_descriptors.json")):
     for d in json.loads(p.read_text()):
         desc[d["id"]] = d
 # also builtin bundle
-bp = json.loads((REPO / "library/seed/operon/builtin_packages.json").read_text())
+bp = json.loads((REPO / "library/seed/operonsi/builtin_packages.json").read_text())
 for pkg in bp["packages"]:
     for d in pkg.get("descriptors", []):
         desc.setdefault(d["id"], d)
@@ -60,7 +60,7 @@ for op in IDS:
     if op == "tost_equivalence":
         params.setdefault("margin", 0.5)
     task = {
-        "format": "operon.task",
+        "format": "operonsi.task",
         "version": 1,
         "name": op,
         "sources": {

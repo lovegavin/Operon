@@ -8,11 +8,28 @@ from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
 
-from ._metric_common import score_series
+from ._ext_common import labels_in_order
+from ._observed_values import observed_matrix
+
+
+def _sample(form, sample_dim, value_dim, label):
+    data = observed_matrix(form, sample_dim, value_dim, "variance_ratio")
+    fields = labels_in_order(form, value_dim)
+    if not fields:
+        raise StepError("variance_ratio: no value columns")
+    if label is None:
+        label = fields[0]
+    if label not in fields:
+        raise StepError(f"variance_ratio: unknown value column {label!r}")
+    column = data[:, form.labels[value_dim][label]]
+    values = column[np.isfinite(column)]
+    if values.size < 2:
+        raise StepError("variance_ratio: each sample needs at least two finite values")
+    return values
 
 
 class VarianceRatioStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'variance_ratio.VarianceRatioStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -60,34 +77,44 @@ class VarianceRatioStep(Step):
     def run(self, ctx: Context, inputs) -> None:
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         value_dim = ctx.step_params.get("value_dim", "value")
-        first_label = ctx.step_params.get("first_label") or next(iter(inputs[0].labels[value_dim]))
-        second_label = ctx.step_params.get("second_label") or next(iter(inputs[1].labels[value_dim]))
-        _, first = score_series(inputs[0], sample_dim, value_dim, first_label)
-        _, second = score_series(inputs[1], sample_dim, value_dim, second_label)
-        first = first[np.isfinite(first)]
-        second = second[np.isfinite(second)]
-        if first.size < 2 or second.size < 2:
-            raise StepError("variance_ratio: each sample needs at least two finite values")
-        var1 = float(np.var(first, ddof=1))
-        var2 = float(np.var(second, ddof=1))
+        first = _sample(inputs[0], sample_dim, value_dim, ctx.step_params.get("first_label"))
+        second = _sample(inputs[1], sample_dim, value_dim, ctx.step_params.get("second_label"))
+        # A common power of two leaves the F statistic unchanged across unit scales.
+        scale = max(np.max(np.abs(first)), np.max(np.abs(second)))
+        _, exponent = np.frexp(scale)
+        var1 = float(np.var(np.ldexp(first, -exponent), ddof=1))
+        var2 = float(np.var(np.ldexp(second, -exponent), ddof=1))
         if var1 <= 0 or var2 <= 0:
             raise StepError("variance_ratio: both samples must have positive variance")
         ratio = var1 / var2
+        if not 0 < ratio < np.inf:
+            raise StepError("variance_ratio: ratio outside finite range")
         df1 = first.size - 1
         df2 = second.size - 1
         alternative = ctx.step_params.get("alternative", "two-sided")
+        confidence = ctx.step_params.get("confidence", 0.95)
+        if not isinstance(confidence, (int, float, np.integer, np.floating)) or not 0 < confidence < 1:
+            raise StepError("variance_ratio: confidence must be between 0 and 1")
+        confidence = float(confidence)
+        alpha = 1.0 - confidence
+        info = {"missing_code": np.nan, "alternative": alternative, "confidence": confidence}
         if alternative == "less":
             p = float(stats.f.cdf(ratio, df1, df2))
+            ci_lower, ci_upper = 0.0, ratio * float(stats.f.ppf(confidence, df2, df1))
         elif alternative == "greater":
             p = float(stats.f.sf(ratio, df1, df2))
-        else:
+            ci_lower = ratio * float(stats.f.ppf(alpha, df2, df1))
+            # JSON has no infinity. Distinguish the open bound from missing input.
+            ci_upper = None
+            info["ci_upper_unbounded"] = True
+        elif alternative == "two-sided":
             p = float(min(1.0, 2.0 * min(stats.f.cdf(ratio, df1, df2), stats.f.sf(ratio, df1, df2))))
-        confidence = float(ctx.step_params.get("confidence", 0.95))
-        if not 0.0 < confidence < 1.0:
-            raise StepError("variance_ratio: confidence must be between 0 and 1")
-        alpha = 1.0 - confidence
-        ci_lower = ratio / float(stats.f.ppf(1.0 - alpha / 2.0, df1, df2))
-        ci_upper = ratio / float(stats.f.ppf(alpha / 2.0, df1, df2))
+            ci_lower = ratio * float(stats.f.ppf(alpha / 2, df2, df1))
+            ci_upper = ratio * float(stats.f.isf(alpha / 2, df2, df1))
+        else:
+            raise StepError("variance_ratio: alternative must be two-sided, less or greater")
+        if not np.isfinite([ci_lower, p]).all() or (ci_upper is not None and not np.isfinite(ci_upper)):
+            raise StepError("variance_ratio: invalid interval or probability")
         data = np.asarray([[ratio, df1, df2, p, ci_lower, ci_upper, first.size, second.size]], dtype=np.float64)
         ctx[ctx.step_params.get("output", self.name)] = Form(
             data=data,
@@ -105,7 +132,7 @@ class VarianceRatioStep(Step):
                     "n2": 7,
                 },
             },
-            info={"missing_code": np.nan, "alternative": alternative, "confidence": confidence},
+            info=info,
         )
         self._export_data = {
             "ratio": ratio,

@@ -117,7 +117,7 @@ def run_fpocket(
 
 
 class StructurePocketDetectStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_pocket_detect.StructurePocketDetectStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

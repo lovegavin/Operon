@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import copy
-import io
 import json
 
 import pytest
 from fastapi.testclient import TestClient
 
-from operon.accounts import Accounts
-from operon.assets import plan as asset_plan
-from operon.root_cli import CLIError, RootApp
+from operonsi.accounts import Accounts
+from operonsi.assets import plan as asset_plan
+from operonsi.root_state import root_fingerprint
 from src.web.v0 import create_app
 
 
@@ -19,7 +18,7 @@ CREATED_AT = "2026-12-16T04:00:00+00:00"
 
 
 def _plan(root, username=None, capsule_id=None, *, origin=None):
-    from operon.root_remote import RemoteAdapter
+    from operonsi.root_remote import RemoteAdapter
     document = {
         "schema": "asset-plan",
         "source": {"type": "library", "name": "demo", "library_version": "1.0.0"},
@@ -44,25 +43,14 @@ def _plan(root, username=None, capsule_id=None, *, origin=None):
     return document
 
 
-def _root_app(root):
-    return RootApp(
-        root,
-        json_output=True,
-        stdout=io.StringIO(),
-        stderr=io.StringIO(),
-    )
+def _listed(client, headers):
+    return client.get("/api/asset-plans", headers=headers).raise_for_status().json()["plans"]
 
 
-def _remote_token(app, username):
-    return app.accounts.issue_remote_session(username)["session_token"]
-
-
-def test_remote_asset_plan_list_applies_local_account_visibility(tmp_path):
-    app = _root_app(tmp_path)
-    app.accounts.create("boss", "owner", password="boss-pass-1")
-    app.accounts.create("ada", "admin", password="ada-pass-1")
-    app.accounts.create("viewer", "agent", password="viewer-pass-1")
-    app.accounts.create("other", "agent", password="other-pass-1")
+def test_local_asset_plan_list_is_personal_and_cannot_target_other_roots(tmp_path):
+    client, accounts = _client_and_accounts(tmp_path)
+    accounts.create("ada", "admin", password="ada-pass-1")
+    accounts.create("other", "agent", password="other-pass-1")
 
     own = _plan(tmp_path, "viewer", "a" * 64)
     other = _plan(tmp_path, "other", "b" * 64)
@@ -76,40 +64,32 @@ def test_remote_asset_plan_list_applies_local_account_visibility(tmp_path):
     )
     legacy_unowned = _plan(tmp_path, None, "d" * 64)
 
-    viewer_token = _remote_token(app, "viewer")
-    visible = app._remote_asset_plan_list({"remote_session": viewer_token})["plans"]
+    viewer = _headers(client, "viewer", "viewer-pass-1")
+    visible = _listed(client, viewer)
     assert {row["plan_id"] for row in visible} == {own["plan_id"], pinned_library["plan_id"]}
     assert all(row["created_by"]["username"] == "viewer" for row in visible)
     assert all(row["complete"] is True and row["unresolved_count"] == 0 for row in visible)
-
-    other_token = _remote_token(app, "other")
-    other_visible = app._remote_asset_plan_list({"remote_session": other_token})["plans"]
-    assert [row["plan_id"] for row in other_visible] == [other["plan_id"]]
-
-    admin_token = _remote_token(app, "ada")
-    all_visible = app._remote_asset_plan_list({"remote_session": admin_token})["plans"]
-    assert {row["plan_id"] for row in all_visible} == {
-        own["plan_id"], other["plan_id"], pinned_library["plan_id"],
-        global_library["plan_id"], legacy_unowned["plan_id"],
-    }
-    assert all_visible  # admin/owner remains the only role with the unfiltered view.
-
-    # Asset-plan visibility is also editability: own plans can be saved and
-    # deleted by their ordinary owner, while another account's plan cannot.
-    assert app._remote_asset_plan_save({"remote_session": viewer_token, "plan": own})["plan"]["plan_id"] == own["plan_id"]
-    with pytest.raises(CLIError) as denied:
-        app._remote_asset_plan_save({"remote_session": viewer_token, "plan": other})
-    assert denied.value.code == "permission_denied"
-    with pytest.raises(CLIError) as denied_delete:
-        app._remote_asset_plan_delete({"remote_session": viewer_token, "plan_id": other["plan_id"]})
-    assert denied_delete.value.code == "permission_denied"
+    other_headers = _headers(client, "other", "other-pass-1")
+    assert [row["plan_id"] for row in _listed(client, other_headers)] == [other["plan_id"]]
+    assert client.post("/api/asset-plans/save", headers=viewer, json={"plan": own}).is_success
+    for username in ("owner", "ada", "viewer"):
+        headers = _headers(client, username, username + "-pass-1")
+        if username != "viewer":
+            assert not _listed(client, headers)
+        assert client.get("/api/asset-plans?target=peer", headers=headers).status_code == 403
+        for document in (other, global_library, legacy_unowned):
+            for action, body in (("save", {"plan": document}), ("delete", {"plan_id": document["plan_id"]})):
+                response = client.post("/api/asset-plans/" + action, headers=headers, json=body)
+                assert response.status_code == 403 and response.json()["error"]["code"] == "permission_denied"
+    for action, body in (("save", {"plan": own}), ("delete", {"plan_id": own["plan_id"]})):
+        response = client.post("/api/asset-plans/" + action, headers=viewer, json={**body, "target": "peer"})
+        assert response.status_code == 403
+    assert {row["plan_id"] for row in _listed(client, viewer)} == {own["plan_id"], pinned_library["plan_id"]}
 
 
-def test_remote_asset_plan_save_preserves_server_owned_metadata(tmp_path):
-    app = _root_app(tmp_path)
-    app.accounts.create("boss", "owner", password="boss-pass-1")
-    app.accounts.create("ada", "admin", password="ada-pass-1")
-    app.accounts.create("viewer", "agent", password="viewer-pass-1")
+def test_local_asset_plan_save_preserves_server_owned_metadata(tmp_path):
+    client, accounts = _client_and_accounts(tmp_path)
+    accounts.create("ada", "admin", password="ada-pass-1")
     original = _plan(
         tmp_path, "viewer", "e" * 64,
         origin={"kind": "capsule", "capsule_id": "e" * 64},
@@ -126,10 +106,11 @@ def test_remote_asset_plan_save_preserves_server_owned_metadata(tmp_path):
     forged["origin"] = {"kind": "library", "name": "forged-library"}
     forged["created_at"] = "1999-01-01T00:00:00+00:00"
 
-    token = _remote_token(app, "ada")
-    checked = app._remote_asset_plan_save(
-        {"remote_session": token, "plan": forged}
-    )["plan"]
+    admin = _headers(client, "ada", "ada-pass-1")
+    assert client.post("/api/asset-plans/save", headers=admin, json={"plan": forged}).status_code == 403
+    viewer = _headers(client, "viewer", "viewer-pass-1")
+    result = client.post("/api/asset-plans/save", headers=viewer, json={"plan": forged})
+    checked = result.raise_for_status().json()["plan"]
     assert checked["plan_id"] == old_id
     assert checked["content_sha256"] != old_id
     assert checked["content_sha256"] == asset_plan.validate_plan(checked)["content_sha256"]
@@ -141,42 +122,39 @@ def test_remote_asset_plan_save_preserves_server_owned_metadata(tmp_path):
 
     stored = json.loads(target.read_text(encoding="utf-8"))
     assert stored == checked
-    visible = app._remote_asset_plan_list({"remote_session": _remote_token(app, "viewer")})["plans"]
+    visible = _listed(client, viewer)
     assert [row["plan_id"] for row in visible] == [checked["plan_id"]]
     assert visible[0]["created_by"]["username"] == "viewer"
     assert visible[0]["origin"]["kind"] == "capsule"
 
 
-def test_remote_asset_plan_upload_assigns_native_owner_and_reports_completeness(tmp_path):
+def test_local_asset_plan_upload_assigns_native_owner_and_reports_completeness(tmp_path):
     from test_asset_resolver_plan_v0 import _historical, _resource_plan
 
-    app = _root_app(tmp_path)
-    app.accounts.create("boss", "owner", password="boss-pass-1")
-    app.accounts.create("ada", "admin", password="ada-pass-1")
-    app.accounts.create("viewer", "agent", password="viewer-pass-1")
-    app.accounts.create("other", "agent", password="other-pass-1")
+    client, accounts = _client_and_accounts(tmp_path)
+    accounts.create("ada", "admin", password="ada-pass-1")
+    accounts.create("other", "agent", password="other-pass-1")
     data = tmp_path / "data"
     workspace = data / "workspaces" / "viewer"
     workspace.mkdir(parents=True)
     (workspace / "input.csv").write_text("x,y\n1,2\n", encoding="utf-8")
     plan = _resource_plan(workspace / "input.csv")
     forged = asset_plan.finalize_plan({**plan, "created_by": {"username": "ada", "root_id": "forged-root"}})
-    viewer_token = _remote_token(app, "viewer")
-    saved = app._remote_asset_plan_save({"remote_session": viewer_token, "plan": forged})["plan"]
+    viewer = _headers(client, "viewer", "viewer-pass-1")
+    saved = _upload(client, viewer, forged).raise_for_status().json()["plan"]
     assert saved["created_by"] == {
-        "username": "viewer", "root_id": app.remote_adapter.local_root_id(),
-        "account_created_at": app.accounts.list(only="viewer")[0]["created_at"],
+        "username": "viewer", "root_id": root_fingerprint(tmp_path),
+        "account_created_at": accounts.list(only="viewer")[0]["created_at"],
     }
     assert (data / "asset-plans" / (saved["plan_id"] + ".json")).is_file()
-    viewer_rows = app._remote_asset_plan_list({"remote_session": viewer_token})["plans"]
+    viewer_rows = _listed(client, viewer)
     assert len(viewer_rows) == 1
     row = viewer_rows[0]
     assert row["plan_id"] == saved["plan_id"]
     assert row["created_by"] == saved["created_by"]
     assert row["complete"] is True and row["unresolved_count"] == 0
     assert row["entry_count"] == 1
-    other_token = _remote_token(app, "other")
-    assert app._remote_asset_plan_list({"remote_session": other_token})["plans"] == []
+    assert not _listed(client, _headers(client, "other", "other-pass-1"))
 
     missing = _historical(
         data,
@@ -186,12 +164,9 @@ def test_remote_asset_plan_upload_assigns_native_owner_and_reports_completeness(
         ]},
         "viewer",
     )
-    with pytest.raises(CLIError) as rejected:
-        app._remote_asset_plan_save({"remote_session": viewer_token, "plan": missing})
-    assert rejected.value.code == "asset_plan_read_only"
-    admin_token = _remote_token(app, "ada")
-    assert [row["plan_id"] for row in app._remote_asset_plan_list({"remote_session": admin_token})["plans"]] == [
-        saved["plan_id"]]
+    assert _upload(client, viewer, missing).json()["error"]["code"] == "asset_plan_read_only"
+    assert not _listed(client, _headers(client, "ada", "ada-pass-1"))
+    assert [row["plan_id"] for row in _listed(client, viewer)] == [saved["plan_id"]]
 
 
 def _client_and_accounts(root):
@@ -213,14 +188,12 @@ def _headers(client, username, password):
     {"environment": {"python": "3.11"}}, {"environments": {}}, {"requirements": ["tool"]},
 ])
 def test_environment_edits_are_rejected_before_save_upload_fetch_and_deploy(tmp_path, forbidden):
-    from operon.assets.fetch import fetch_assets
-    from operon.libraries import LibraryError, deploy_assets, fetch_library_assets
+    from operonsi.assets.fetch import fetch_assets
+    from operonsi.libraries import LibraryError, deploy_assets, fetch_library_assets
 
     client, _ = _client_and_accounts(tmp_path)
     viewer = _headers(client, "viewer", "viewer-pass-1")
-    app = _root_app(tmp_path)
-    viewer_token = _remote_token(app, "viewer")
-    owner_token = _remote_token(app, "owner")
+    owner = _headers(client, "owner", "owner-pass-1")
     plan = _plan(tmp_path, "viewer")
     data = tmp_path / "data"
     folder = data / "asset-plans"
@@ -229,12 +202,10 @@ def test_environment_edits_are_rejected_before_save_upload_fetch_and_deploy(tmp_
     response = client.post("/api/asset-plans/save", headers=viewer, json={"plan": bad})
     assert response.status_code == 422 and "asset_schema_invalid" in response.text, response.text
     for candidate in (bad, {**bad, "plan_id": "f" * 64}):
-        with pytest.raises(CLIError) as denied:
-            app._remote_asset_plan_save({"remote_session": viewer_token, "plan": candidate})
-        assert denied.value.code == "asset_schema_invalid"
-    with pytest.raises(CLIError) as denied:
-        app._remote_asset_deploy_plan({"remote_session": owner_token, "plan": bad})
-    assert denied.value.code == "asset_schema_invalid"
+        for route, payload, headers in (("/api/asset-plans/save", {"plan": candidate, "upload": True}, viewer),
+                                        ("/api/plans", {"document": candidate}, owner)):
+            denied = client.post(route, headers=headers, json=payload)
+            assert denied.status_code == 422 and denied.json()["error"]["code"] == "asset_schema_invalid"
     source = tmp_path / "upload.json"
     source.write_text(json.dumps(bad), encoding="utf-8")
     with pytest.raises(asset_plan.AssetError):
@@ -315,12 +286,14 @@ def test_local_asset_plan_edit_keeps_id_records_digest_and_rejects_forgery(tmp_p
     assert identity_error.value.code == "asset_plan_id_mismatch"
     (readiness / (old_id + ".plan.json")).write_text("{}", encoding="utf-8")
 
-    # An administrator edits another account's non-resolver plan. The author
-    # and the plan's stable name stay the same; only the content digest moves.
     edited = copy.deepcopy(original)
     edited["source"]["name"] = "renamed-library"
+    denied = client.post("/api/asset-plans/save", headers=admin, json={"plan": edited})
+    assert denied.status_code == 403 and not _listed(client, admin)
+    assert asset_plan.load_plan(target) == original
+    viewer = _headers(client, "viewer", "viewer-pass-1")
     response = client.post(
-        "/api/asset-plans/save", headers=admin,
+        "/api/asset-plans/save", headers=viewer,
         json={"target": "local", "plan": edited},
     )
     assert response.status_code == 200, response.text
@@ -334,7 +307,7 @@ def test_local_asset_plan_edit_keeps_id_records_digest_and_rejects_forgery(tmp_p
     assert json.loads(target.read_text(encoding="utf-8")) == checked
     assert not (readiness / (old_id + ".json")).exists()
     assert not (readiness / (old_id + ".plan.json")).exists()
-    rows = client.get("/api/asset-plans", headers=admin).json()["plans"]
+    rows = client.get("/api/asset-plans", headers=viewer).json()["plans"]
     assert [row["plan_id"] for row in rows] == [old_id]
 
     # A second edit advances the digest again but never the identity. A stale
@@ -343,7 +316,7 @@ def test_local_asset_plan_edit_keeps_id_records_digest_and_rejects_forgery(tmp_p
     edited_again["source"]["name"] = "renamed-library-again"
     edited_again["content_sha256"] = checked["content_sha256"]
     response = client.post(
-        "/api/asset-plans/save", headers=admin,
+        "/api/asset-plans/save", headers=viewer,
         json={"target": "local", "plan": edited_again},
     )
     assert response.status_code == 200, response.text
@@ -358,7 +331,7 @@ def test_local_asset_plan_edit_keeps_id_records_digest_and_rejects_forgery(tmp_p
     forged_id = copy.deepcopy(changed)
     forged_id["plan_id"] = "b" * 64
     response = client.post(
-        "/api/asset-plans/save", headers=admin,
+        "/api/asset-plans/save", headers=viewer,
         json={"target": "local", "plan": forged_id},
     )
     assert response.status_code == 404, response.text
@@ -375,12 +348,12 @@ def test_local_asset_plan_edit_keeps_id_records_digest_and_rejects_forgery(tmp_p
 
 
 def test_asset_plan_ownership_is_root_qualified_with_legacy_fallback():
-    from operon.assets.saved import visible_to as _asset_plan_visible_to
+    from operonsi.assets.saved import visible_to as _asset_plan_visible_to
 
     foreign = {"created_by": {"username": "viewer", "root_id": "root-b"}}
     assert _asset_plan_visible_to(foreign, "viewer", "agent", root_id="root-b")
     assert not _asset_plan_visible_to(foreign, "viewer", "agent", root_id="root-a")
-    assert _asset_plan_visible_to(foreign, "viewer", "owner", root_id="root-a")
+    assert not _asset_plan_visible_to(foreign, "viewer", "owner", root_id="root-a")
     legacy = {"created_by": {"username": "viewer"}}
     assert _asset_plan_visible_to(legacy, "viewer", "agent", root_id="root-a")
     assert not _asset_plan_visible_to(legacy, "other", "agent", root_id="root-a")
@@ -399,8 +372,7 @@ def _upload(client, headers, document):
 
 def test_first_upload_serializes_identical_files_and_recovers_after_failed_write(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
-    from operon.assets import saved
-    from operon.root_state import root_fingerprint
+    from operonsi.assets import saved
 
     client, accounts = _client_and_accounts(tmp_path)
     headers = _headers(client, "viewer", "viewer-pass-1")
@@ -451,8 +423,6 @@ def test_existing_id_upload_keeps_author_and_account_recreation_does_not_inherit
     owner = _headers(client, "owner", "owner-pass-1")
     viewer = _headers(client, "viewer", "viewer-pass-1")
     other = _headers(client, "other", "other-pass-1")
-    app = _root_app(tmp_path)
-    old_token = _remote_token(app, "viewer")
     legacy = _plan(tmp_path, "viewer", "d" * 64)
     source = _external()
     original = _upload(client, viewer, source).json()["plan"]
@@ -460,44 +430,42 @@ def test_existing_id_upload_keeps_author_and_account_recreation_does_not_inherit
         **original, "created_by": source["created_by"], "source": {"type": "library", "name": "changed"},
     }, original)
     assert _upload(client, other, edited).status_code == 403
-    response = _upload(client, owner, edited)
+    assert _upload(client, owner, edited).status_code == 403
+    response = _upload(client, viewer, edited)
     assert response.status_code == 200, response.text
     result = response.json()["plan"]
     for key in ("created_by", "created_at", "plan_id"):
         assert result[key] == original[key]
     assert result["source"]["name"] == "changed"
     ids = {result["plan_id"], legacy["plan_id"]}
-    assert {r["plan_id"] for r in app._remote_asset_plan_list({"remote_session": old_token})["plans"]} == ids
+    assert {r["plan_id"] for r in _listed(client, viewer)} == ids
     accounts.delete("viewer")
     accounts.create("viewer", "agent", password="new-viewer-pass")
     assert client.get("/api/asset-plans", headers=viewer).status_code == 401
-    with pytest.raises(CLIError):
-        app._remote_asset_plan_list({"remote_session": old_token})
     fresh = _headers(client, "viewer", "new-viewer-pass")
-    token = _remote_token(app, "viewer")
-    assert client.get("/api/asset-plans", headers=fresh).json()["plans"] == []
-    assert app._remote_asset_plan_list({"remote_session": token})["plans"] == []
+    assert not _listed(client, fresh)
     for doc in (legacy, result):
         assert _upload(client, fresh, doc).status_code == 403
-        with pytest.raises(CLIError) as denied:
-            app._remote_asset_plan_delete({"remote_session": token, "plan_id": doc["plan_id"]})
-        assert denied.value.code == "permission_denied"
+        denied = client.post("/api/asset-plans/delete", headers=fresh, json={"plan_id": doc["plan_id"]})
+        assert denied.status_code == 403 and denied.json()["error"]["code"] == "permission_denied"
     new = _upload(client, fresh, source).json()["plan"]
     assert new["plan_id"] not in ids
     assert new["created_by"]["account_created_at"] != result["created_by"]["account_created_at"]
-    assert [row["plan_id"] for row in app._remote_asset_plan_list({"remote_session": token})["plans"]] == [new["plan_id"]]
+    assert [row["plan_id"] for row in _listed(client, fresh)] == [new["plan_id"]]
     path = tmp_path / "data/asset-plans/readiness" / (new["plan_id"] + ".json")
     path.parent.mkdir(exist_ok=True)
     path.write_bytes(b"{}")
-    assert app._remote_asset_plan_delete({"remote_session": token, "plan_id": new["plan_id"]})["removed"] == 1
+    deleted = client.post("/api/asset-plans/delete", headers=fresh, json={"plan_id": new["plan_id"]})
+    assert deleted.raise_for_status().json()["removed"] == 1
     assert not path.exists()
-    assert {r["plan_id"] for r in client.get("/api/asset-plans", headers=owner).json()["plans"]} == ids
+    assert not _listed(client, owner) and not _listed(client, fresh)
+    assert {doc["plan_id"] for doc in asset_plan.list_plans(tmp_path / "data")} == ids
 
 
 def test_unresolved_plans_are_independent_for_each_account_and_safe_to_list(tmp_path):
-    from operon import root_modules
+    from operonsi import root_modules
     from test_asset_resolver_plan_v0 import _historical, _place_history
-    from operon.assets.index import AssetIndex
+    from operonsi.assets.index import AssetIndex
 
     client, accounts = _client_and_accounts(tmp_path)
     accounts.create("other", "agent", password="other-pass-1")

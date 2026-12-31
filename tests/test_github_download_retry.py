@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from operon.github_release import Asset, Client, Offline
+from operonsi.github_release import Asset, Client, Offline
 
 
 class _Response:
@@ -52,8 +52,8 @@ def _payload():
 
 def _asset(payload):
     return Asset(
-        name='Operon-Setup-5.12.47.exe',
-        url='https://github.com/operon/operon-studio/releases/download/v1/Operon-Setup-5.12.47.exe',
+        name='OperonSI-Setup-5.12.47.exe',
+        url='https://github.com/operonsi/operonsi-studio/releases/download/v1/OperonSI-Setup-5.12.47.exe',
         size_bytes=len(payload),
         sha256=hashlib.sha256(payload).hexdigest(),
     )
@@ -69,7 +69,7 @@ def test_a_stalled_transfer_resumes_from_the_partial_file(tmp_path, quiet_sleep)
     first = _Response([payload[:100]], fail_on_exhaustion=True)
     second = _Response([payload[100:]], status=206)
     opener = _Opener([first, second])
-    client = Client('operon/operon-studio', opener=opener, offline=False)
+    client = Client('operonsi/operonsi-studio', opener=opener, offline=False)
     destination = tmp_path / 'setup.exe'
     result = client.download(_asset(payload), destination)
     assert result == destination
@@ -83,7 +83,7 @@ def test_a_transfer_that_never_recovers_keeps_the_partial_file(tmp_path, quiet_s
     payload = _payload()
     responses = [_Response([payload[:64]], fail_on_exhaustion=True) for _ in range(4)]
     opener = _Opener(responses)
-    client = Client('operon/operon-studio', opener=opener, offline=False)
+    client = Client('operonsi/operonsi-studio', opener=opener, offline=False)
     destination = tmp_path / 'setup.exe'
     with pytest.raises(Offline) as raised:
         client.download(_asset(payload), destination)

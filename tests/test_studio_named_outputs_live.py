@@ -12,7 +12,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 import pytest
 
-from operon.analysis import Workspace
+from operonsi.analysis import Workspace
 from test_analysis_named_outputs import INPUTS, SALES, _check_branches, _graph, _json, _supply, _verify
 from test_studio_analysis_live import live_studio, studio_chrome
 
@@ -22,7 +22,7 @@ def named_run(live_studio, tmp_path):
     observations, resume, accounts, url = live_studio
     ready = observations.get(timeout=35)
     assert ready == {'lease': 'ready'}, ready
-    base = ['-B', '-X', 'utf8', '-m', 'operon.entry', '--root', str(tmp_path)]
+    base = ['-B', '-X', 'utf8', '-m', 'operonsi.entry', '--root', str(tmp_path)]
 
     def cli(*args, stdin=''):
         proc = subprocess.run([sys.executable, *base, '--json', *args], input=stdin, capture_output=True,
@@ -48,7 +48,7 @@ def named_run(live_studio, tmp_path):
 
         async def run_and_export(key):
             config = StdioServerParameters(command=sys.executable, args=[*base, 'mcp', 'serve'],
-                                           env={'OPERON_MCP_TOKEN': key})
+                                           env={'OPERONSI_MCP_TOKEN': key})
             async with stdio_client(config) as streams, ClientSession(*streams) as session:
                 await session.initialize()
                 assert {t.name for t in (await session.list_tools()).tools} == {'analysis__run', 'analysis__export'}

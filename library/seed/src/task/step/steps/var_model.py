@@ -13,7 +13,7 @@ _STATISTICS = ["coef", "se", "t", "p"]
 
 
 class VarModelStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Estimate a VAR(p) model with a deterministic OLS fit."""
     parameters_file = 'var_model.VarModelStep.parameters.json'
     definition = {

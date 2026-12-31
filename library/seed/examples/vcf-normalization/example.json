@@ -1,12 +1,12 @@
 {
-  "schema": "operon.example/1",
+  "schema": "operonsi.example/1",
   "id": "vcf-normalization",
   "title": "vcf_normalization",
   "description": "Three-step route that normalizes a multi-sample VCF against its reference, concatenates two shards of the same callset, and merges a sample into another callset. The outputs stay plain VCF text so they can be diffed line by line against `bcftools`.",
   "tags": [],
   "version": 1,
   "source": "route:vcf_normalization",
-  "graph_format": "operon.graph/1",
+  "graph_format": "operonsi.graph/1",
   "graph_sha256": "de06abf35faeb9144a8dde74aff76a7e965da6098585e2ccd0cb041e073d9ae9",
   "plan_id": "c3008a4916f5f93ede108a33d3b270e9ba8a8f7235e47210400053921f45e791",
   "plan_scope": "example",
@@ -19,7 +19,7 @@
   "requires": [
     {
       "kind": "library",
-      "name": "operon-core",
+      "name": "operonsi-core",
       "version": "1.0.0"
     },
     {

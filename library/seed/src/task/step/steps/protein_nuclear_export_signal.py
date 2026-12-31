@@ -18,7 +18,7 @@ STATS = ["nes_count", "first_start", "longest_match", "density_per_100aa"]
 
 
 class ProteinNuclearExportSignalStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'protein_nuclear_export_signal.ProteinNuclearExportSignalStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

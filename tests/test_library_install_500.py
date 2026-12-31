@@ -11,25 +11,25 @@ from fastapi.testclient import TestClient
 import pytest
 from packaging.version import Version
 
-import operon
-from operon.library_install import (
+import operonsi
+from operonsi.library_install import (
     LEGACY_MESSAGE,
     LegacyLibrary,
     install_library,
     install_routes_collection,
     inspect_library,
 )
-from operon.plugins import PluginManager
-from operon_sdk.declarations import declaration_hash
+from operonsi.plugins import PluginManager
+from operonsi_sdk.declarations import declaration_hash
 from src.web.api import create_app
 from src.web.models import Graph
 from src.web.parameters import export_bundle
 from src.web.service import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = "operon-synthetic"
+NAME = "operonsi-synthetic"
 VERSION = "0.1.0"
-WHEEL_NAME = "operon_synthetic-0.1.0-py3-none-any.whl"
+WHEEL_NAME = "operonsi_synthetic-0.1.0-py3-none-any.whl"
 SOURCE = '''\
 """Synthetic operator used only by application installer tests."""
 
@@ -55,7 +55,7 @@ def _descriptor() -> dict:
         "id": OPERATOR,
         "version": VERSION,
         "kind": "operator",
-        "entry_point": "operon_synthetic_step:SyntheticScale",
+        "entry_point": "operonsi_synthetic_step:SyntheticScale",
         "code_sha": "",
         "declaration_sha": "",
         "title": "Synthetic Scale",
@@ -73,7 +73,7 @@ def _descriptor() -> dict:
     }
     code = SOURCE.encode("utf-8")
     digest = hashlib.sha256()
-    digest.update(b"operon_synthetic_step.py\0")
+    digest.update(b"operonsi_synthetic_step.py\0")
     digest.update(code.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n").encode("utf-8"))
     descriptor["code_sha"] = digest.hexdigest()
     descriptor["declaration_sha"] = declaration_hash(descriptor)
@@ -92,16 +92,16 @@ def _zip_bytes(entries: dict[str, bytes]) -> bytes:
 
 
 def _wheel_bytes() -> bytes:
-    info = f"operon_synthetic-{VERSION}.dist-info"
+    info = f"operonsi_synthetic-{VERSION}.dist-info"
     files = {
-        "operon_synthetic_step.py": SOURCE.encode("utf-8"),
-        "operon_synthetic_step.parameters.json": (json.dumps(PARAMETERS, indent=2) + "\n").encode("utf-8"),
+        "operonsi_synthetic_step.py": SOURCE.encode("utf-8"),
+        "operonsi_synthetic_step.parameters.json": (json.dumps(PARAMETERS, indent=2) + "\n").encode("utf-8"),
         f"{info}/METADATA": (
             f"Metadata-Version: 2.1\nName: {NAME}\nVersion: {VERSION}\n"
             "Summary: Synthetic operator\nRequires-Python: >=3.10\n"
         ).encode("utf-8"),
         f"{info}/WHEEL": b"Wheel-Version: 1.0\nGenerator: tests\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
-        f"{info}/operon.json": json.dumps(
+        f"{info}/operonsi.json": json.dumps(
             {"protocol_version": 1, "name": NAME, "version": VERSION, "descriptors": [DESCRIPTOR]},
             indent=2,
         ).encode("utf-8"),
@@ -161,18 +161,18 @@ class SyntheticReader(Reader):
 
 def _synthetic_library_root(directory: Path) -> Path:
     """Miniature library source tree: the seed ACF operator renamed to synthetic."""
-    from operon.assets.plan import finalize_plan
-    from operon.registry import scan_sources
+    from operonsi.assets.plan import finalize_plan
+    from operonsi.registry import scan_sources
 
     root = directory / "synthetic-library"
-    if (root / "operon" / "builtin_packages.json").is_file():
+    if (root / "operonsi" / "builtin_packages.json").is_file():
         return root
     steps = root / "src" / "task" / "step" / "steps"
     steps.mkdir(parents=True, exist_ok=True)
     for name in ("__init__.py", "_stats21_common.py"):
         (steps / name).write_bytes((SEED_STEPS / name).read_bytes())
     code = (SEED_STEPS / "acf.py").read_text(encoding="utf-8")
-    code = code.replace("provider = 'operon-core'", f"provider = '{LIBRARY_NAME}'")
+    code = code.replace("provider = 'operonsi-core'", f"provider = '{LIBRARY_NAME}'")
     code = code.replace("'id': 'acf'", f"'id': '{OPERATOR}'")
     code = code.replace("parameters_file = 'acf.", f"parameters_file = '{OPERATOR}.")
     # The seed ACF descriptor types its ports as ``form``; the route fixture feeds
@@ -207,8 +207,8 @@ def _synthetic_library_root(directory: Path) -> Path:
             "descriptors": [descriptor for descriptor, _provider, _source in records],
         }],
     }
-    (root / "operon").mkdir(parents=True, exist_ok=True)
-    (root / "operon" / "builtin_packages.json").write_text(
+    (root / "operonsi").mkdir(parents=True, exist_ok=True)
+    (root / "operonsi" / "builtin_packages.json").write_text(
         json.dumps(manifest, indent=2), encoding="utf-8")
     _LIBRARY_ROOTS[directory] = root
     return root
@@ -217,7 +217,7 @@ def _synthetic_library_root(directory: Path) -> Path:
 def _library_wheel(directory: Path, *, library_name=None,
                    library_version=LIBRARY_VERSION, scope="operator", **_legacy) -> Path:
     """Build the repository's v1 library wheel from a miniature source tree."""
-    from operon.library_wheel import build_library_wheel
+    from operonsi.library_wheel import build_library_wheel
 
     root = _synthetic_library_root(directory)
     built = build_library_wheel(
@@ -241,13 +241,13 @@ def _plain_wheel(directory: Path, name: str, version: str) -> Path:
 @pytest.fixture
 def historical_studio_201(monkeypatch):
     """Exercise the older installer using its minimum application version in this test only."""
-    monkeypatch.setattr(operon, "__version__", "2.0.1")
+    monkeypatch.setattr(operonsi, "__version__", "2.0.1")
 
 
 def test_minimum_application_newer_than_running_is_rejected(tmp_path, monkeypatch):
-    monkeypatch.setattr(operon, "__version__", "1.0.0")
+    monkeypatch.setattr(operonsi, "__version__", "1.0.0")
     manager = PluginManager(tmp_path / "data")
-    with pytest.raises(ValueError, match="Library requires Operon 2.0.1 or newer"):
+    with pytest.raises(ValueError, match="Library requires OperonSI 2.0.1 or newer"):
         install_library(manager, _library_wheel(tmp_path))
     assert not manager.state().get("libraries")
 
@@ -272,7 +272,7 @@ def test_new_library_install_records_manifest_identity(tmp_path, historical_stud
     packages = {package["name"]: package for package in state["packages"]}
     assert packages[LIBRARY_NAME]["version"] == LIBRARY_VERSION
     release = state["library_release"]
-    assert release["format"] == "operon.library"
+    assert release["format"] == "operonsi.library"
     assert release["bundle_format"] == 1
     assert release["library_version"] == "2.0.0"
     assert release["packages"] == {LIBRARY_NAME: {"version": "2.0.0", "code_sha": ""}}
@@ -329,7 +329,7 @@ def test_tampered_wheel_is_rejected(tmp_path):
 
 
 def test_library_zip_is_rejected_with_wheel_required(tmp_path):
-    library = tmp_path / "Operon-Library-v8.0.9.operon-library.zip"
+    library = tmp_path / "OperonSI-Library-v8.0.9.operon-library.zip"
     library.write_bytes(_zip_bytes({"library.json": b"{}"}))
     manager = PluginManager(tmp_path / "data")
 
@@ -341,7 +341,7 @@ def test_library_zip_is_rejected_with_wheel_required(tmp_path):
 
 
 def test_legacy_builtin_library_wheel_is_rejected(tmp_path):
-    wheel = _plain_wheel(tmp_path, "operon_builtin_library", "8.0.9")
+    wheel = _plain_wheel(tmp_path, "operonsi_builtin_library", "8.0.9")
     manager = PluginManager(tmp_path / "data")
 
     with pytest.raises(LegacyLibrary) as error:
@@ -359,7 +359,7 @@ def _skip_document_cache():
     inside the UNC read), and none of the tests below read documentation.
     ``test_control_api_updates`` uses the same seam.
     """
-    from operon import operator_docs
+    from operonsi import operator_docs
     original = operator_docs.cache_state
     operator_docs.cache_state = lambda manager, state: None
     try:
@@ -374,7 +374,7 @@ def studio(tmp_path_factory):
     settings = Settings(root, root / "studio", ROOT / "frontend/dist", testing=True, code_root=ROOT, desktop=True)
     service = create_app(settings).state.service
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(operon, "__version__", "2.0.1")
+        patch.setattr(operonsi, "__version__", "2.0.1")
         install_library(service.plugins, _library_wheel(root, scope="library"))
     return service
 
@@ -448,7 +448,7 @@ def _collection(directory: Path, service, *, pins=None, raw_pins=None, tamper=No
     entries["SHA256SUMS"] = "".join(
         f"{hashlib.sha256(content).hexdigest()}  {entry}\n" for entry, content in entries.items()
     ).encode("utf-8")
-    target = directory / "operon-routes-v0.0.0.zip"
+    target = directory / "operonsi-routes-v0.0.0.zip"
     target.write_bytes(_zip_bytes(entries))
     return target
 
@@ -533,7 +533,7 @@ def test_route_member_must_contain_exactly_three_files(tmp_path, studio):
 
 
 def test_manager_install_rejects_the_new_library_archive(tmp_path):
-    library = tmp_path / "Operon-Library-v8.0.9.operon-library.zip"
+    library = tmp_path / "OperonSI-Library-v8.0.9.operon-library.zip"
     library.write_bytes(_zip_bytes({"library.json": b"{}"}))
     manager = PluginManager(tmp_path / "data")
 
@@ -562,7 +562,7 @@ def _wait(client, operation: str) -> dict:
 
 def test_plugin_install_endpoint_rejects_a_library_zip(tmp_path, client):
     web, _ = client
-    library = tmp_path / "Operon-Library-v8.0.9.operon-library.zip"
+    library = tmp_path / "OperonSI-Library-v8.0.9.operon-library.zip"
     library.write_bytes(_zip_bytes({"library.json": b"{}"}))
 
     response = web.post(
@@ -575,11 +575,11 @@ def test_plugin_install_endpoint_rejects_a_library_zip(tmp_path, client):
 
 def test_plugin_install_endpoint_rejects_the_legacy_library_synchronously(tmp_path, client):
     web, _ = client
-    library = tmp_path / "Operon-Library-v8.0.9.operon-library.zip"
+    library = tmp_path / "OperonSI-Library-v8.0.9.operon-library.zip"
     library.write_bytes(_zip_bytes({"library.json": b"{}"}))
 
     response = web.post(
-        "/api/plugins/install", params={"filename": "Operon-Library-v8.0.9.operon-library.zip"}, content=library.read_bytes()
+        "/api/plugins/install", params={"filename": "OperonSI-Library-v8.0.9.operon-library.zip"}, content=library.read_bytes()
     )
 
     assert response.status_code == 422
@@ -590,7 +590,7 @@ def test_plugin_install_endpoint_rejects_the_legacy_library_synchronously(tmp_pa
 
 def test_libraries_install_endpoint_returns_400_for_a_legacy_archive(tmp_path, client):
     web, _ = client
-    library = tmp_path / "Operon-Library-v8.0.9.operon-library.zip"
+    library = tmp_path / "OperonSI-Library-v8.0.9.operon-library.zip"
     library.write_bytes(_zip_bytes({"library.json": b"{}"}))
 
     response = web.post("/api/libraries/install", json={"path": str(library)})
@@ -652,19 +652,19 @@ def test_control_api_installs_a_library_and_a_route_collection(tmp_path, client,
 ])
 def test_legacy_workspace_registry_is_reset_before_the_first_read(tmp_path, monkeypatch, source_receipt, release):
     """A 4.x workspace must not present its dead 8.x library as installed."""
-    monkeypatch.setattr("operon.library_location.source_root", lambda root=None: None)
+    monkeypatch.setattr("operonsi.library_location.source_root", lambda root=None: None)
     manager = PluginManager(tmp_path / "data")
     manager.directory.mkdir(parents=True)
     manager.registry.write_text(json.dumps({
         "protocol_version": 1,
         "package_protocol_version": 3,
-        "packages": [{"name": "operon-core", "version": "1.0.0", "origin": "wheel"}],
-        "descriptors": [{"id": "legacy_operator", "distribution": "operon-core"}],
+        "packages": [{"name": "operonsi-core", "version": "1.0.0", "origin": "wheel"}],
+        "descriptors": [{"id": "legacy_operator", "distribution": "operonsi-core"}],
         "bundled_seen": [],
         "generation": "legacy",
         "library_release": release,
         "source_library": source_receipt,
-        "library_source_pins": {"operon-core": {"version": "1.0.0"}},
+        "library_source_pins": {"operonsi-core": {"version": "1.0.0"}},
     }), encoding="utf-8")
 
     state = manager.state()
@@ -679,7 +679,7 @@ def test_legacy_workspace_registry_is_reset_before_the_first_read(tmp_path, monk
 
 def test_libraries_install_endpoint_rejects_non_wheel_formats(tmp_path, client):
     web, _ = client
-    archive = tmp_path / "Operon-Library-v8.0.9.tar.gz"
+    archive = tmp_path / "OperonSI-Library-v8.0.9.tar.gz"
     archive.write_bytes(b"not a wheel")
 
     response = web.post("/api/v1/libraries/install", json={"path": str(archive)})
@@ -690,7 +690,7 @@ def test_libraries_install_endpoint_rejects_non_wheel_formats(tmp_path, client):
 
 def test_libraries_install_endpoint_is_removed_for_zip_archives(tmp_path, client):
     web, _ = client
-    library = tmp_path / "Operon-Library-v8.0.9.operon-library.zip"
+    library = tmp_path / "OperonSI-Library-v8.0.9.operon-library.zip"
     library.write_bytes(_zip_bytes({"library.json": b"{}"}))
 
     response = web.post("/api/libraries/install", json={"path": str(library)})
@@ -705,20 +705,20 @@ def _complete_bundle_zip(directory):
 
     wheel = b"complete-bundle-wheel"
     document = {
-        "format": "operon.library",
+        "format": "operonsi.library",
         "version": "3.0.0",
         "protocol_version": 1,
         "minimum_application": "2.0.0",
         "packages": [{"name": NAME, "version": VERSION, "file": f"packages/{WHEEL_NAME}"}],
         "files": {f"packages/{WHEEL_NAME}": hashlib.sha256(wheel).hexdigest()},
     }
-    target = directory / "Operon-Library-v3.0.0.operon-library.zip"
+    target = directory / "OperonSI-Library-v3.0.0.operon-library.zip"
     target.write_bytes(_zip_bytes({"library.json": json.dumps(document).encode(), f"packages/{WHEEL_NAME}": wheel}))
     return target
 
 
 def test_complete_bundle_document_is_detected_before_the_5_0_0_layout(tmp_path):
-    from operon.library_install import complete_bundle_document
+    from operonsi.library_install import complete_bundle_document
 
     document = complete_bundle_document(_complete_bundle_zip(tmp_path))
     assert document["version"] == "3.0.0"
@@ -727,8 +727,8 @@ def test_complete_bundle_document_is_detected_before_the_5_0_0_layout(tmp_path):
 
 
 def test_install_library_rejects_a_complete_bundle_zip(tmp_path):
-    from operon.library_install import LibraryFormatError, install_library
-    from operon.plugins import PluginManager
+    from operonsi.library_install import LibraryFormatError, install_library
+    from operonsi.plugins import PluginManager
 
     manager = PluginManager(tmp_path / "data")
     bundle = _complete_bundle_zip(tmp_path)

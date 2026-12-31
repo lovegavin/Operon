@@ -6,8 +6,8 @@ from fastapi.testclient import TestClient
 from types import SimpleNamespace
 import pytest
 
-from operon.contracts.base import ContractError
-from operon.plan_ui_state import PlanUiStore, PlanUiState, mount_plan_ui_state
+from operonsi.contracts.base import ContractError
+from operonsi.plan_ui_state import PlanUiStore, PlanUiState, mount_plan_ui_state
 from test_plan_service import sample_binding, sample_plan
 
 

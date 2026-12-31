@@ -24,7 +24,7 @@ from src.task.step.steps.structure_convert_format import (
     decoded_columns,
     residue_numbers,
 )
-from operon.bytecode import io_path
+from operonsi.bytecode import io_path
 
 
 def selected_indices(chains, wanted, operator='structure_extract_chain'):
@@ -45,7 +45,7 @@ def selected_indices(chains, wanted, operator='structure_extract_chain'):
 
 
 class StructureExtractChainStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'structure_extract_chain.StructureExtractChainStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

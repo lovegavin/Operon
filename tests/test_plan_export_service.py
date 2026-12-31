@@ -7,11 +7,11 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 import pytest
 
-from operon.bytecode import io_path
-from operon.contracts.base import ContractError
-from operon.contracts.plan_export import PlanExportRequest
-from operon.engine.fs import atomic_json
-from operon.plan_export_service import PlanExportService
+from operonsi.bytecode import io_path
+from operonsi.contracts.base import ContractError
+from operonsi.contracts.plan_export import PlanExportRequest
+from operonsi.engine.fs import atomic_json
+from operonsi.plan_export_service import PlanExportService
 from test_plan_service import sample_plan
 
 
@@ -85,7 +85,7 @@ def test_deep_profile_claim_reads_and_recovery_keep_original_ids(tmp_path):
 
 
 def test_interrupted_receipt_publication_releases_owner_and_preserves_unknown_claim(tmp_path, monkeypatch):
-    import operon.plan_export_service as module
+    import operonsi.plan_export_service as module
     service, calls = create_service(tmp_path)
     request = payload()
     identifier = service._id(request['request_id'])
@@ -265,7 +265,7 @@ def test_export_refuses_destination_overlap_and_manifest_escape(tmp_path):
 
 
 def test_default_application_cannot_build_or_enqueue_exports(tmp_path):
-    from operon.documents import CommandError
+    from operonsi.documents import CommandError
 
     service = PlanExportService(tmp_path, tmp_path / 'plan-exports')
     try:
@@ -278,7 +278,7 @@ def test_default_application_cannot_build_or_enqueue_exports(tmp_path):
 
 
 def test_export_http_can_look_up_existing_receipt_without_rebuilding(tmp_path):
-    from operon.headless import create_headless_app
+    from operonsi.headless import create_headless_app
     from src.web.service import Settings
 
     root = Path(__file__).resolve().parents[1]
@@ -290,7 +290,7 @@ def test_export_http_can_look_up_existing_receipt_without_rebuilding(tmp_path):
         service.close()
     app = create_headless_app(Settings(tmp_path, tmp_path / '.studio', tmp_path / 'no-ui', testing=True, code_root=root))
     with TestClient(app, base_url='http://127.0.0.1') as client:
-        value = client.post('/api/agent/connect', headers={'X-Operon-Bridge': app.state.bridge.secret},
+        value = client.post('/api/agent/connect', headers={'X-OperonSI-Bridge': app.state.bridge.secret},
                             json={'name': 'Export test', 'scopes': ['context']}).json()
         client.headers['Authorization'] = 'Bearer ' + value['token']
         assert client.post('/api/v1/plan-exports', json=payload()).status_code == 403
@@ -301,7 +301,7 @@ def test_export_http_can_look_up_existing_receipt_without_rebuilding(tmp_path):
 
 
 def test_export_cli_lookup_only_needs_context(tmp_path, monkeypatch):
-    from operon import cli
+    from operonsi import cli
 
     calls, clients = [], []
 

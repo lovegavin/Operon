@@ -11,7 +11,7 @@ from ._matrix_common import matrix
 
 
 class PartialCorrelationStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'partial_correlation.PartialCorrelationStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -78,12 +78,15 @@ class PartialCorrelationStep(Step):
         ypos = {name: i for i, name in enumerate(ys)}
         cpos = {name: i for i, name in enumerate(cs)}
         shared = [name for name in xs if name in ypos and name in cpos]
-        if len(shared) <= c.shape[1] + 2:
-            raise StepError(f"not enough shared samples ({len(shared)}) for {c.shape[1]} covariates")
+        if len(shared) < 3:
+            raise StepError(f"not enough shared samples ({len(shared)})")
         x = x[[xpos[name] for name in shared]]
         y = y[[ypos[name] for name in shared]]
         c = c[[cpos[name] for name in shared]]
         design = np.column_stack([np.ones(len(shared)), c])
+        df = int(len(shared) - np.linalg.matrix_rank(design) - 1)
+        if df <= 0:
+            raise StepError(f"not enough shared samples ({len(shared)}) for the covariate rank")
         out = np.full((x.shape[1], 4), np.nan, dtype=np.float64)
         for j in range(x.shape[1]):
             rx = x[:, j] - design @ np.linalg.lstsq(design, x[:, j], rcond=None)[0]
@@ -91,9 +94,8 @@ class PartialCorrelationStep(Step):
             if np.std(rx) == 0 or np.std(ry) == 0:
                 continue
             r = float(np.corrcoef(rx, ry)[0, 1])
-            df = len(shared) - c.shape[1] - 2
-            if df <= 0 or abs(r) >= 1:
-                t = float("inf") if abs(r) >= 1 else 0.0
+            if abs(r) >= 1:
+                t = float(np.copysign(np.inf, r))
                 p = 0.0
             else:
                 t = r * np.sqrt(df / (1.0 - r * r))

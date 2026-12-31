@@ -9,16 +9,16 @@ import time
 
 import pytest
 
-from operon.pool_service import PoolClient
+from operonsi.pool_service import PoolClient
 
 ROOT = Path(__file__).resolve().parents[1]
-POOL_CLI = [sys.executable, "-B", "-c", "from operon.cli import main; main()", "pool"]
+POOL_CLI = [sys.executable, "-B", "-c", "from operonsi.cli import main; main()", "pool"]
 
 
 @pytest.mark.parametrize("action", ["serve", "status", "submit", "stop"])
 def test_pool_is_not_exposed_as_a_root_command(tmp_path, action):
     root = tmp_path / "root"
-    result = subprocess.run([sys.executable, "-B", "-m", "operon.entry", "--root", str(root), "--json", "pool", action],
+    result = subprocess.run([sys.executable, "-B", "-m", "operonsi.entry", "--root", str(root), "--json", "pool", action],
                             cwd=ROOT, capture_output=True, encoding="utf-8", timeout=15)
     assert result.returncode != 0 and json.loads(result.stderr)["error"]["code"] == "unknown_command"
     assert not (root / "data" / "pool").exists()
@@ -28,7 +28,7 @@ def test_pool_submit_is_rejected_before_opening_a_graph_or_contacting_a_pool(tmp
     blocked = subprocess.run(
         [*POOL_CLI, "submit", "--workspace", str(tmp_path), "--file", str(tmp_path / "missing.json"),
          "--request-id", "old-request"], cwd=ROOT,
-        env={k: v for k, v in os.environ.items() if not k.startswith("OPERON_")},
+        env={k: v for k, v in os.environ.items() if not k.startswith("OPERONSI_")},
         capture_output=True, text=True, timeout=15)
     assert blocked.returncode == 2 and not blocked.stdout
     assert json.loads(blocked.stderr)["error"]["code"] == "capsule_required"
@@ -57,8 +57,8 @@ def test_pool_serve_cli_and_status_client(tmp_path):
     }
     config_path = tmp_path / 'pool.json'
     config_path.write_text(json.dumps(config), encoding='utf-8')
-    env = dict({k: v for k, v in os.environ.items() if not k.startswith("OPERON_")},
-               OPERON_ROOT=str(tmp_path / "root"), PYTHONPATH=str(ROOT), PYTHONIOENCODING='utf-8',
+    env = dict({k: v for k, v in os.environ.items() if not k.startswith("OPERONSI_")},
+               OPERONSI_ROOT=str(tmp_path / "root"), PYTHONPATH=str(ROOT), PYTHONIOENCODING='utf-8',
                PYTHONUNBUFFERED='1')
     log = tmp_path / 'pool.log'
     with log.open('wb') as output:

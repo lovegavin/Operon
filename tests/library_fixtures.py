@@ -11,11 +11,11 @@ import subprocess
 from shutil import copyfile
 from tempfile import TemporaryDirectory
 
-from operon.analysis import TABLES
-from operon.capsules import documentation, interpreter, validation
-from operon.graphs.bindings import _identity
-from operon.libraries.manifest import operator_declaration
-from operon.libraries.package import _build_library_wheel, _check_operators
+from operonsi.analysis import TABLES
+from operonsi.capsules import documentation, interpreter, validation
+from operonsi.graphs.bindings import _identity
+from operonsi.libraries.manifest import operator_declaration
+from operonsi.libraries.package import _build_library_wheel, _check_operators
 
 
 def legacy_wheel(source, out=None):
@@ -50,10 +50,10 @@ def counter_entry(imports, expression, *, newline="\n"):
 @contextmanager
 def _fixture_environment(metadata, source, resources=None):
     """Use the declared runtime and actual files even for test-only operator measurements."""
-    from operon.assets import blob_store
-    from operon.capsules import python_runtime
-    from operon.capsules.sources import entry_text
-    from operon.graphs.bindings import validate_declaration
+    from operonsi.assets import blob_store
+    from operonsi.capsules import python_runtime
+    from operonsi.capsules.sources import entry_text
+    from operonsi.graphs.bindings import validate_declaration
     from runtime_assets import install
 
     validate_declaration(metadata)
@@ -73,11 +73,11 @@ def _fixture_environment(metadata, source, resources=None):
 
 def counting_wheel(folder, *, sample="table", feature="count", dependency=None, resources_by_id=None):
     """Measure only the synthetic counters authored in these tests, in a clean interpreter."""
-    from operon.assets import library_files, local_files, plan
-    from operon.capsules.sources import collect
-    from operon.libraries import build_library_wheel
-    from operon.libraries.manifest import load_manifest, operator_entries
-    from operon.libraries.package import payload_files
+    from operonsi.assets import library_files, local_files, plan
+    from operonsi.capsules.sources import collect
+    from operonsi.libraries import build_library_wheel
+    from operonsi.libraries.manifest import load_manifest, operator_entries
+    from operonsi.libraries.package import payload_files
 
     payload = payload_files(folder)
     manifest = load_manifest(folder / "library.json", payload)

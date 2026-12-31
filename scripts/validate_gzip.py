@@ -1,5 +1,5 @@
 import gzip, pathlib, sys, time
-base = pathlib.Path("D:/OperonAssets")
+base = pathlib.Path("D:/OperonSIAssets")
 targets = [
     "**/bfd-first_non_consensus_sequences.fasta.gz",
     "**/uniref90.fasta.gz",

@@ -16,7 +16,7 @@ from src.task.step.steps._variant_utils import (
 )
 
 _INFO_LINES = (
-    '##INFO=<ID=CSQ,Number=1,Type=String,Description="Most severe consequence across transcripts (Operon)">',
+    '##INFO=<ID=CSQ,Number=1,Type=String,Description="Most severe consequence across transcripts (OperonSI)">',
     '##INFO=<ID=GENE,Number=1,Type=String,Description="Gene name for the most severe consequence">',
     '##INFO=<ID=TX,Number=1,Type=String,Description="Transcript id for the most severe consequence">',
     '##INFO=<ID=AA,Number=1,Type=String,Description="Amino acid change for coding SNVs">',
@@ -34,7 +34,7 @@ def _file_path(artifact, operator, formats):
 
 
 class VariantConsequenceStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "variant_consequence.parameters.json"
     definition = {
         'protocol_revision': '1.0',

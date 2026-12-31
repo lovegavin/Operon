@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "E. coli proteome composition, extinction and stability",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/proteome_properties",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/proteome_properties",
     "nodes": [
       {
         "id": "proteins",
@@ -31,7 +31,7 @@
         "id": "protein_composition_1",
         "kind": "operator",
         "operator": "protein_composition",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Protein amino-acid composition",
         "position": {
@@ -51,7 +51,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -76,7 +76,7 @@
         "id": "protein_extinction_3",
         "kind": "operator",
         "operator": "protein_extinction",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Protein A280 extinction coefficients",
         "position": {
@@ -96,7 +96,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -121,7 +121,7 @@
         "id": "protein_instability_5",
         "kind": "operator",
         "operator": "protein_instability",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Protein instability index",
         "position": {
@@ -142,7 +142,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

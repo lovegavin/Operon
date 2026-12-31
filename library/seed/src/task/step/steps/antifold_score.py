@@ -114,7 +114,7 @@ def _score_file(model, antiscripts, structure_path: Path, chain: str, batch_size
 
 
 class AntifoldScoreStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "antifold_score.AntifoldScoreStep.parameters.json"
 
     definition = {

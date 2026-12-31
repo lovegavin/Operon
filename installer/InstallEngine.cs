@@ -6,10 +6,10 @@ using System.Text.Json.Nodes;
 using Microsoft.Win32;
 using System.ComponentModel;
 
-namespace Operon.Setup;
+namespace OperonSI.Setup;
 
 internal sealed record InstallOptions(string InstallDir, string? Payload = null,
-    bool Register = true, bool ForceReinstall = false, bool PurgeData = false);
+    bool Register = true, bool ForceReinstall = false);
 internal sealed record InstallReceipt(string Owner, string Version, string Current, string Profile,
     List<string> Versions, Dictionary<string, string> Shortcuts, string? UninstallKey,
     string? InstallRoot = null);
@@ -30,7 +30,7 @@ internal sealed class InstallLease : IDisposable
             using var mutex = new Mutex(false, name);
             var owned = false;
             try { try { owned = mutex.WaitOne(0); } catch (AbandonedMutexException) { owned = true; }
-                if (!owned) throw new InvalidOperationException("Operon 或另一个安装程序正在使用此目录，请关闭后重试。"); }
+                if (!owned) throw new InvalidOperationException("OperonSI 或另一个安装程序正在使用此目录，请关闭后重试。"); }
             catch (Exception e) { error = e; }
             finally { acquired.Set(); }
             if (owned) { release.Wait(); mutex.ReleaseMutex(); }
@@ -54,10 +54,10 @@ internal sealed class InstallEngine
     {
         this.spec = spec; this.progress = progress;
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var explicitWork = Environment.GetEnvironmentVariable("OPERON_SETUP_WORK");
+        var explicitWork = Environment.GetEnvironmentVariable("OPERONSI_SETUP_WORK");
         var fallbackRoot = string.IsNullOrWhiteSpace(local)
-            ? Path.Combine(Path.GetTempPath(), "OperonSetup")
-            : Path.Combine(local, "Operon", "Setup");
+            ? Path.Combine(Path.GetTempPath(), "OperonSISetup")
+            : Path.Combine(local, "OperonSI", "Setup");
         var baseDir = Path.GetFullPath(workRoot ?? (string.IsNullOrWhiteSpace(explicitWork) ? fallbackRoot : explicitWork));
         string CreateWork(string directory)
         {
@@ -75,11 +75,11 @@ internal sealed class InstallEngine
         {
             // Restricted or redirected accounts may deny LocalAppData. Keep
             // installation diagnostics available in the user's writable temp.
-            baseDir = Path.Combine(Path.GetTempPath(), "OperonSetup");
+            baseDir = Path.Combine(Path.GetTempPath(), "OperonSISetup");
             work = CreateWork(baseDir);
         }
         LogPath = Path.Combine(work, "setup.log");
-        Log("Operon Setup " + spec.Version + " initialized.");
+        Log("OperonSI Setup " + spec.Version + " initialized.");
     }
     private void Log(string line)
     {
@@ -106,7 +106,7 @@ internal sealed class InstallEngine
     }
     private static string ReceiptPath(string root) => Path.Combine(DataRoot(root), "installation.json");
     private static string LegacyReceiptPath(string root) => Path.Combine(root, "installation.json");
-    private static string LocatorPath(string root) => Path.Combine(root, "operon-install.json");
+    private static string LocatorPath(string root) => Path.Combine(root, "operonsi-install.json");
 
     // A replacement deletes the current receipt before the new version is
     // promoted. Keep the previous one below ``data`` (the only part of the
@@ -148,7 +148,7 @@ internal sealed class InstallEngine
         if (Available(root)) { if (Directory.Exists(root)) ValidateConflict(root); return root; }
         for (int suffix = 1; ; suffix++)
         {
-            var child = Path.Combine(root, suffix == 1 ? "Operon" : $"Operon-{suffix}");
+            var child = Path.Combine(root, suffix == 1 ? "OperonSI" : $"OperonSI-{suffix}");
             InstallFiles.NoLinks(child);
             if (Available(child)) return child;
         }
@@ -167,7 +167,7 @@ internal sealed class InstallEngine
             var path = Path.Combine(root, name);
             if (File.Exists(path)) throw new IOException($"安装目录中的 {name} 是文件，请移走后重试。");
         }
-        foreach (var name in new[] { "Operon_Uninstall.exe", ".operon-setup.json", "installation.json" })
+        foreach (var name in new[] { "OperonSI_Uninstall.exe", ".operonsi-setup.json", "installation.json" })
         {
             var path = Path.Combine(root, name);
             if (Directory.Exists(path)) throw new IOException($"安装目录中的 {name} 是目录，请移走后重试。");
@@ -178,11 +178,11 @@ internal sealed class InstallEngine
     {
         if (File.Exists(root)) return false;
         if (!Directory.Exists(root) || !Directory.EnumerateFileSystemEntries(root).Any()) return true;
-        // A tree that already looks like an Operon installation is upgraded in
+        // A tree that already looks like an OperonSI installation is upgraded in
         // place; only an unrelated, non-empty directory is pushed into a child
-        // folder (which used to create <root>/Operon/Operon during recovery).
-        foreach (var operonMarker in new[] { "versions", "runtime", "workspace", "environments", "data" })
-            if (Directory.Exists(Path.Combine(root, operonMarker)) && OwnedReceipt(root)) return true;
+        // folder (which used to create <root>/OperonSI/OperonSI during recovery).
+        foreach (var operonsiMarker in new[] { "versions", "runtime", "workspace", "environments", "data" })
+            if (Directory.Exists(Path.Combine(root, operonsiMarker)) && OwnedReceipt(root)) return true;
         bool Owned(string path)
         {
             if (!File.Exists(path)) return false;
@@ -192,7 +192,7 @@ internal sealed class InstallEngine
                 owner.ValueKind == JsonValueKind.String && owner.GetString() == InstallFiles.Owner;
         }
         bool marker;
-        try { marker = Owned(Path.Combine(root, ".operon-setup.json")); }
+        try { marker = Owned(Path.Combine(root, ".operonsi-setup.json")); }
         catch (JsonException) { marker = false; }
         bool receipt;
         try { receipt = Owned(ReceiptPath(root)) || Owned(LegacyReceiptPath(root)); }
@@ -271,11 +271,11 @@ internal sealed class InstallEngine
     internal bool HasManagedArtifacts(string root)
     {
         if (!Directory.Exists(root)) return false;
-        if (OwnedJson(Path.Combine(root, ".operon-setup.json")) || OwnedReceipt(root)) return true;
+        if (OwnedJson(Path.Combine(root, ".operonsi-setup.json")) || OwnedReceipt(root)) return true;
         var versions = Path.Combine(root, "versions");
         if (!Directory.Exists(versions)) return false;
         foreach (var directory in Directory.EnumerateDirectories(versions))
-            if (OwnedJson(Path.Combine(directory, ".operon-install.json"))) return true;
+            if (OwnedJson(Path.Combine(directory, ".operonsi-install.json"))) return true;
         return false;
     }
 
@@ -288,11 +288,11 @@ internal sealed class InstallEngine
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
         };
         foreach (var arg in new[] { "-I", "-X", "utf8", "-B", "-u", InstallFiles.Inside(code, "scripts/install_maintenance.py"), "--trace-stalls" }) start.ArgumentList.Add(arg);
-        Operon.Desktop.IsolatedEnvironment.Configure(start, code);
+        OperonSI.Desktop.IsolatedEnvironment.Configure(start, code);
         start.Environment["PYTHONUTF8"] = "1"; start.Environment["PYTHONIOENCODING"] = "utf-8";
         start.Environment["PYTHONDONTWRITEBYTECODE"] = "1";
         start.Environment["MPLCONFIGDIR"] = Path.Combine(work, "matplotlib");
-        using var lifetime = new Operon.Desktop.ProcessLifetime();
+        using var lifetime = new OperonSI.Desktop.ProcessLifetime();
         using var child = Process.Start(start) ?? throw new IOException("无法启动内置运行环境。");
         try { lifetime.Attach(child); } catch { child.Kill(true); throw; }
         child.StandardInput.Close();
@@ -398,7 +398,7 @@ internal sealed class InstallEngine
         var requestedRoot = NamedDestination(options.InstallDir);
         if (!string.Equals(root, requestedRoot, StringComparison.OrdinalIgnoreCase))
             ReportText($"提示：{requestedRoot} 已有其他内容，本次安装到 {root}。");
-        using var installLease = new InstallLease("Local\\OperonSetup-" + InstallLease.Identity(root));
+        using var installLease = new InstallLease("Local\\OperonSISetup-" + InstallLease.Identity(root));
         InstallFiles.NoLinks(root);
         var old = ReadReceipt(root);
         if (old is null)
@@ -415,10 +415,6 @@ internal sealed class InstallEngine
         string? stage = null, installed = null, resolvedProfile = null;
         InstallLease? profileLease = null;
         var priorLinks = new Dictionary<string, byte[]?>();
-        string? registrationKey = null;
-        Dictionary<string, (object Value, RegistryValueKind Kind)>? priorRegistration = null;
-        string? savedUninstaller = null;
-        bool wroteUninstaller = false;
         // Capture the locator before any failure-prone step. A failed reinstall
         // must restore the identity of the installation that is still on disk.
         byte[]? previousLocator = File.Exists(LocatorPath(root)) ? File.ReadAllBytes(LocatorPath(root)) : null;
@@ -428,7 +424,7 @@ internal sealed class InstallEngine
         try
         {
             var previousTreeRelative = old?.Current;
-            var hadPrevious = old is not null || LooksLikeOperonRoot(root) || HasManagedArtifacts(root);
+            var hadPrevious = old is not null || LooksLikeOperonSIRoot(root) || HasManagedArtifacts(root);
             // Design 2.5: installing or upgrading adds a tree; running trees are
             // never stopped. Only a pre-6.0 root without a receipt must be quiesced
             // while its legacy application files are migrated and swept.
@@ -453,10 +449,10 @@ internal sealed class InstallEngine
                 throw new IOException($"安装盘空间不足，需要约 {required / 1073741824.0:F1} GiB 可用空间。");
             if (!reuseCache && !sameDrive && cacheDrive.AvailableFreeSpace < spec.Bytes + 128L * 1024 * 1024)
                 throw new IOException("安装缓存所在磁盘空间不足，请释放空间后重试。");
-            Report("准备安装 Operon " + spec.Version, 0);
+            Report("准备安装 OperonSI " + spec.Version, 0);
             var payload = await InstallFiles.MaterializePayload(spec, cache, options.Payload, progress, token);
             Directory.CreateDirectory(root);
-            InstallFiles.AtomicJson(Path.Combine(root, ".operon-setup.json"), new { owner = InstallFiles.Owner });
+            InstallFiles.AtomicJson(Path.Combine(root, ".operonsi-setup.json"), new { owner = InstallFiles.Owner });
             // Stable data lives outside the replaceable version trees. Create the
             // empty roots before any migration so the first version starts with a
             // complete layout even when there is nothing to migrate.
@@ -465,7 +461,7 @@ internal sealed class InstallEngine
             Directory.CreateDirectory(WorkspaceRoot(root));
             var versions = Path.Combine(root, "versions"); Directory.CreateDirectory(versions);
             stage = Path.Combine(versions, ".install-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(stage);
-            InstallFiles.AtomicJson(Path.Combine(stage, ".operon-install.json"), new { owner = InstallFiles.Owner, version = spec.Version });
+            InstallFiles.AtomicJson(Path.Combine(stage, ".operonsi-install.json"), new { owner = InstallFiles.Owner, version = spec.Version });
             await InstallFiles.Extract(payload, stage, spec, progress, token);
             Report("正在核对已安装文件…", 76); InstallFiles.VerifyPackage(stage, spec, token);
             // An in-app update must keep the existing profile: jobs, settings and the
@@ -483,13 +479,13 @@ internal sealed class InstallEngine
             // derived from the stable root, so it is deliberately absent here.
             var locator = LocatorPath(root);
             InstallFiles.AtomicJson(locator,
-                new { schema_version = 1, isolated = true, profile_id = profileId, product = "Operon",
+                new { schema_version = 1, isolated = true, profile_id = profileId, product = "OperonSI",
                       workspace = WorkspaceRoot(root),
                       home = string.IsNullOrWhiteSpace(home) ? null : home });
             // The installed version marker must stay self-describing: maintenance
             // leases and uninstall resolve the profile identity from it whenever the
             // receipt is stale. Extraction only knew the owner and version.
-            InstallFiles.AtomicJson(Path.Combine(stage, ".operon-install.json"),
+            InstallFiles.AtomicJson(Path.Combine(stage, ".operonsi-install.json"),
                 new { owner = InstallFiles.Owner, version = spec.Version, profile_id = profileId,
                       install_uuid = installUuid, workspace = WorkspaceRoot(root),
                       home = string.IsNullOrWhiteSpace(home) ? null : home });
@@ -573,7 +569,7 @@ internal sealed class InstallEngine
                 var shortcutFolders = new[]
                 {
                     string.IsNullOrWhiteSpace(desktopFolder) ? "" : desktopFolder,
-                    string.IsNullOrWhiteSpace(programsRoot) ? "" : Path.Combine(programsRoot, "Operon"),
+                    string.IsNullOrWhiteSpace(programsRoot) ? "" : Path.Combine(programsRoot, "OperonSI"),
                 };
                 foreach (var raw in shortcutFolders)
                 {
@@ -583,32 +579,18 @@ internal sealed class InstallEngine
                     var folder = raw;
                     InstallFiles.NoLinks(folder);
                     Directory.CreateDirectory(folder);
-                    var link = Path.Combine(folder, "Operon Studio.lnk");
+                    var link = Path.Combine(folder, "OperonSI Studio.lnk");
                     priorLinks[link] = File.Exists(link) ? File.ReadAllBytes(link) : null;
-                    CreateShortcut(link, Path.Combine(installed, "Operon Studio.exe"), resolvedProfile);
+                    CreateShortcut(link, Path.Combine(installed, "OperonSI Studio.exe"), resolvedProfile);
                     shortcuts[link] = InstallFiles.Hash(link);
                 }
                 RepairPinnedShortcut(installed, resolvedProfile);
-                var uninstall = Path.Combine(root, "Operon_Uninstall.exe");
-                if (File.Exists(uninstall)) { savedUninstaller = Path.Combine(work, "previous-uninstaller.exe"); File.Copy(uninstall, savedUninstaller); }
-                SaveUninstaller(uninstall);
-                wroteUninstaller = true;
-                registrationKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OperonStudio-" + InstallLease.Identity(root);
-                using (var previous = Registry.CurrentUser.OpenSubKey(registrationKey))
-                    if (previous is not null) priorRegistration = previous.GetValueNames().ToDictionary(k => k,
-                        k => (previous.GetValue(k, null, RegistryValueOptions.DoNotExpandEnvironmentNames)!, previous.GetValueKind(k)));
-                using var key = Registry.CurrentUser.CreateSubKey(registrationKey);
-                key.SetValue("DisplayName", "Operon Studio"); key.SetValue("DisplayVersion", spec.Version);
-                key.SetValue("Publisher", "Operon contributors"); key.SetValue("InstallLocation", root);
-                key.SetValue("DisplayIcon", Path.Combine(installed, "Operon Studio.exe"));
-                key.SetValue("UninstallString", $"\"{uninstall}\" --uninstall --install-dir \"{root}\"");
-                key.SetValue("NoModify", 1, RegistryValueKind.DWord); key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
             }
             var allVersions = old?.Versions.ToList() ?? [];
             if (old?.Current is { } lastTreeRelative && !allVersions.Contains(lastTreeRelative!))
                 allVersions.Add(lastTreeRelative);
             allVersions.Add(relative);
-            var receipt = new InstallReceipt(InstallFiles.Owner, spec.Version, relative, resolvedProfile, allVersions, shortcuts, registrationKey, root);
+            var receipt = new InstallReceipt(InstallFiles.Owner, spec.Version, relative, resolvedProfile, allVersions, shortcuts, null, root);
             InstallFiles.AtomicJson(ReceiptPath(root), receipt); committed = true; DropReceiptBackup(root);
             // The 6.0 receipt lives in the stable data root; a 5.x receipt next to the
             // application code is stale now and would make the update flow read the old
@@ -623,7 +605,7 @@ internal sealed class InstallEngine
                 try { RemoveLegacyApplicationFiles(root); }
                 catch (Exception error) { Log("Legacy layout cleanup: " + error.Message); }
             Report("安装完成", 100);
-            return new("installed", root, Path.Combine(installed, "Operon Studio.exe"), resolvedProfile, LogPath);
+            return new("installed", root, Path.Combine(installed, "OperonSI Studio.exe"), resolvedProfile, LogPath);
         }
         catch (Exception error)
         {
@@ -666,16 +648,6 @@ internal sealed class InstallEngine
                 }
                 foreach (var (path, content) in priorLinks)
                     try { if (content is null) File.Delete(path); else File.WriteAllBytes(path, content); } catch (Exception e) { Log("Shortcut restore: " + e.Message); }
-                if (registrationKey is not null)
-                    try {
-                        Registry.CurrentUser.DeleteSubKeyTree(registrationKey, false);
-                        if (priorRegistration is not null) { using var key = Registry.CurrentUser.CreateSubKey(registrationKey);
-                            foreach (var (name, value) in priorRegistration) key.SetValue(name, value.Value, value.Kind); }
-                    } catch (Exception e) { Log("Registration restore: " + e.Message); }
-                if (wroteUninstaller)
-                    try { var target = Path.Combine(root, "Operon_Uninstall.exe");
-                        if (savedUninstaller is not null) File.Copy(savedUninstaller, target, true); else File.Delete(target);
-                    } catch (Exception e) { Log("Uninstaller restore: " + e.Message); }
                 foreach (var candidate in new[] { stage, installed }.Where(p => p is not null))
                     try { InstallFiles.DeleteOwnedStage(Path.Combine(root, "versions"), candidate!); } catch (Exception e) { Log("Stage retained: " + e.Message); }
             }
@@ -690,9 +662,9 @@ internal sealed class InstallEngine
         {
             var pinned = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                 "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar");
-            var link = Path.Combine(pinned, "Operon Studio.lnk");
+            var link = Path.Combine(pinned, "OperonSI Studio.lnk");
             if (!File.Exists(link)) return;
-            CreateShortcut(link, Path.Combine(installed, "Operon Studio.exe"), profile);
+            CreateShortcut(link, Path.Combine(installed, "OperonSI Studio.exe"), profile);
         }
         catch (Exception e) { Log("Taskbar shortcut repair: " + e.Message); }
     }
@@ -757,7 +729,7 @@ internal sealed class InstallEngine
     /// </summary>
     private void Fault(string point)
     {
-        var injected = Environment.GetEnvironmentVariable("OPERON_SETUP_FAULT");
+        var injected = Environment.GetEnvironmentVariable("OPERONSI_SETUP_FAULT");
         if (!string.Equals(injected, point, StringComparison.OrdinalIgnoreCase)) return;
         Log("Injected installer fault: " + point);
         Environment.Exit(string.Equals(point, "after-prepare", StringComparison.OrdinalIgnoreCase) ? 97 : 98);
@@ -770,7 +742,7 @@ internal sealed class InstallEngine
     /// </summary>
     private void FaultProfile(string? profile)
     {
-        if (!string.Equals(Environment.GetEnvironmentVariable("OPERON_SETUP_FAULT_PROFILE"), "rename", StringComparison.OrdinalIgnoreCase)) return;
+        if (!string.Equals(Environment.GetEnvironmentVariable("OPERONSI_SETUP_FAULT_PROFILE"), "rename", StringComparison.OrdinalIgnoreCase)) return;
         if (string.IsNullOrWhiteSpace(profile) || !Directory.Exists(profile)) return;
         var moved = profile + ".fault-renamed-" + Guid.NewGuid().ToString("N");
         Directory.Move(profile, moved);
@@ -787,10 +759,10 @@ internal sealed class InstallEngine
         var version = relative.Replace('/', '\\');
         File.WriteAllText(Path.Combine(bin, "python.cmd"),
             "@echo off\r\n\"%~dp0..\\" + version + "\\runtime\\python\\python.exe\" %*\r\n");
-        File.WriteAllText(Path.Combine(bin, "operon.cmd"),
-            "@echo off\r\n\"%~dp0..\\" + version + "\\runtime\\python\\python.exe\" -I -m operon %*\r\n");
-        File.WriteAllText(Path.Combine(bin, "operon-studio.cmd"),
-            "@echo off\r\nstart \"\" \"%~dp0..\\" + version + "\\Operon Studio.exe\"\r\n");
+        File.WriteAllText(Path.Combine(bin, "operonsi.cmd"),
+            "@echo off\r\n\"%~dp0..\\" + version + "\\runtime\\python\\python.exe\" -I -m operonsi %*\r\n");
+        File.WriteAllText(Path.Combine(bin, "operonsi-studio.cmd"),
+            "@echo off\r\nstart \"\" \"%~dp0..\\" + version + "\\OperonSI Studio.exe\"\r\n");
     }
 
     private static void CreateShortcut(string path, string executable, string profile)
@@ -801,313 +773,32 @@ internal sealed class InstallEngine
             dynamic shortcut = shell.CreateShortcut(path);
             try { shortcut.TargetPath = executable; shortcut.Arguments = $"--profile-dir \"{profile}\"";
                 shortcut.IconLocation = executable + ",0";
-                shortcut.WorkingDirectory = Path.GetDirectoryName(executable); shortcut.Description = "Operon Studio"; shortcut.Save(); }
+                shortcut.WorkingDirectory = Path.GetDirectoryName(executable); shortcut.Description = "OperonSI Studio"; shortcut.Save(); }
             finally { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shortcut); }
         } finally { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shell); }
     }
 
-    private static void SaveUninstaller(string destination)
-    {
-        // Copy just the self-contained program, not the large appended payload.
-        using var source = File.OpenRead(Environment.ProcessPath!);
-        source.Seek(-32, SeekOrigin.End); byte[] footer = new byte[32]; source.ReadExactly(footer);
-        if (!footer.AsSpan(0, InstallFiles.FooterMagic.Length).SequenceEqual(InstallFiles.FooterMagic)) throw new InvalidDataException("安装包缺少卸载组件。");
-        long length = BitConverter.ToInt64(footer, 16); source.Position = 0;
-        var temporary = destination + ".tmp-" + Guid.NewGuid().ToString("N");
-        try {
-            using (var output = File.Create(temporary)) {
-                byte[] buffer = new byte[1024 * 1024]; long copied = 0;
-                while (copied < length) { int n = source.Read(buffer,0,(int)Math.Min(buffer.Length,length-copied));
-                    if (n == 0) throw new EndOfStreamException(); output.Write(buffer,0,n); copied += n; }
-            }
-            File.Move(temporary, destination, true);
-        } finally { if (File.Exists(temporary)) File.Delete(temporary); }
-    }
+    // Old setup receipts are not portable installation identities. See
+    // docs/protocol/identity.md for the system user's local removal tool.
+    internal InstallResult Uninstall(string installDir) =>
+        throw new InvalidDataException("请由本机安装者在目标根目录运行 uninstall.cmd，管理 60 天卸载计划。");
 
-    internal InstallResult Uninstall(string installDir, bool purgeData = false)
-    {
-        string root = Path.GetFullPath(installDir).TrimEnd(Path.DirectorySeparatorChar);
-        // A running host or backend keeps files open and also holds the profile
-        // lease. End only processes that live under this installation, before
-        // the lease is requested, so a full uninstall can actually finish.
-        var receipt = ReadReceipt(root);
-        if (receipt is null) return UninstallManagedOnly(root);
-        using var lease = new InstallLease("Local\\OperonSetup-" + InstallLease.Identity(root));
-        var targets = InstallUpgrade.Targets(root, receipt);
-        using var upgrade = InstallUpgrade.Prepare(targets, message => Report(message, 5),
-            CancellationToken.None, stopAgents: () => {
-                var invoking = TreeRelative(root, installDir);
-                if (!string.IsNullOrEmpty(invoking)) {
-                    var treePath = Path.Combine(root, "versions", invoking);
-                    if (Directory.Exists(treePath)) TerminateManagedProcesses(treePath, strict: false);
-                }
-            }).GetAwaiter().GetResult();
-        var orphans = TerminateOrphanAgents();
-        if (orphans > 0) Log("Stopped " + orphans + " orphaned agent process(es) with removed code roots.");
-        Report("正在卸载软件；用户档案和分析数据会保留…", 0);
-        var expectedKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OperonStudio-" + InstallLease.Identity(root);
-        if (receipt.UninstallKey is not null && receipt.UninstallKey != expectedKey) throw new InvalidDataException("卸载注册信息无效。");
-        var allowedLinks = new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Operon Studio.lnk"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Operon", "Operon Studio.lnk") };
-        foreach (var path in receipt.Shortcuts.Keys) {
-            if (!allowedLinks.Contains(path, StringComparer.OrdinalIgnoreCase)) throw new InvalidDataException("快捷方式记录无效。");
-            InstallFiles.NoLinks(path);
-        }
-        // Agents of a version without the maintenance gate can be respawned by
-        // their client while we hold the directory; 5.1.17 simply logged and let
-        // RemoveVersionTrees retry. Keep the diagnostic, never abort the update.
-        foreach (var relative in receipt.Versions)
-            try { PreflightVersion(root, relative); }
-            catch (Exception error) { Log("Preflight delayed: " + error.Message); }
-        // Preserve user data before any version tree or launcher disappears:
-        // library and environments migrate into the stable root first, and a
-        // migration failure aborts the uninstall with the original tree intact.
-        if (!MigrateLibrary(root))
-            throw new InvalidDataException("库迁移失败：旧版本库尚未完整迁移到稳定目录，已中止卸载以保留原始数据。详情见安装日志。");
-        if (!MigrateEnvironments(root))
-            throw new InvalidDataException("环境迁移失败：旧版本环境尚未完整迁移到稳定目录，已中止卸载以保留原始数据。详情见安装日志。");
-        foreach (var path in receipt.Shortcuts.Keys)
-        {
-            if (!allowedLinks.Contains(path, StringComparer.OrdinalIgnoreCase))
-                throw new InvalidDataException("快捷方式记录无效。");
-            InstallFiles.NoLinks(path);
-        }
-        foreach (var path in receipt.Shortcuts.Keys)
-        {
-            var hash = receipt.Shortcuts[path];
-            try { if (File.Exists(path) && (InstallFiles.Hash(path) == hash || ShortcutIsStale(path, root))) File.Delete(path); }
-            catch (Exception error) { Log("Shortcut retained: " + error.Message); }
-        }
-        RemovePinnedShortcut(root);
-        if (receipt.UninstallKey is not null)
-        {
-            Registry.CurrentUser.DeleteSubKeyTree(expectedKey, false);
-        }
-        RemoveRegistrationsUnder(root);
-        RemoveShortcutsUnder(root);
-        // Design 2.5: uninstall removes only the tree that called the uninstaller
-        // (the product the user uninstalled); every other tree and all data stay.
-        RemoveInstalledTree(root, receipt, TreeRelative(root, installDir));
-        var uninstaller = Path.Combine(root,"Operon_Uninstall.exe");
-        if (File.Exists(uninstaller) && !string.Equals(uninstaller, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
-        {
-            for (var attempt = 0; attempt < 20 && File.Exists(uninstaller); attempt++)
-            {
-                try { File.Delete(uninstaller); }
-                catch (IOException) { Thread.Sleep(250); }
-                catch (UnauthorizedAccessException) { Thread.Sleep(250); }
-            }
-        }
-        // 2.5: keep every tree and its data; only `tree forget --delete` removes files.
-        try { File.Delete(LocatorPath(root)); } catch (Exception error) { Log("Locator retained: " + error.Message); }
-        // The stable root is kept by default; clearing it requires the explicit
-        // --purge-data switch.
-        if (purgeData)
-        {
-            var data = DataRoot(root);
-            if (Directory.Exists(data))
-            {
-                try { Directory.Delete(data, true); }
-                catch (Exception error) { throw new InvalidDataException("清除数据目录失败：" + error.Message); }
-            }
-        }
-        Log(purgeData ? "Uninstall root and data removed." : "Uninstall root cleaned; data preserved.");
-        Report("已卸载 Operon；用户档案、路线、数据和任务记录均已保留。",100);
-        return new("uninstalled", root, null, receipt.Profile, LogPath);
-    }
-
-    private void RemoveInstalledTree(string root, InstallReceipt receipt, string? invokingTree = null)
-    {
-        // Design 2.5: only the tree that invoked the uninstaller is removed. When
-        // the uninstaller runs from a version tree its own directory is that
-        // tree; otherwise fall back to the tree recorded for the current link.
-        var relative = invokingTree ?? receipt.Current;
-        if (string.IsNullOrWhiteSpace(relative)) return;
-        var path = InstallFiles.Inside(root, relative);
-        if (Directory.Exists(path))
-        {
-            var deleted = false;
-            for (var attempt = 0; attempt < 10 && !deleted; attempt++)
-            {
-                try { ClearReadOnly(path); Directory.Delete(path, true); deleted = true; }
-                catch (Exception error)
-                {
-                    Log("Tree retained: " + error.Message);
-                    TerminateManagedProcesses(path, strict: false);
-                    Thread.Sleep(500);
-                }
-            }
-        }
-        UnregisterTree(root, path);
-        // The live endpoint belongs to this tree; remove it with the tree so a
-        // dead port is never advertised to other trees.
-        try
-        {
-            var treeName = Path.GetFileName(path);
-            var marker = treeName.IndexOf("-tf-", StringComparison.Ordinal);
-            if (marker >= 0)
-            {
-                var endpoint = Path.Combine(root, "run", treeName[(marker + 1)..] + ".json");
-                if (File.Exists(endpoint)) File.Delete(endpoint);
-            }
-        }
-        catch (Exception error) { Log("endpoint retained: " + error.Message); }
-        try
-        {
-            if (CurrentTarget(root) is { } target &&
-                string.Equals(Path.GetFullPath(target).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                    Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                    StringComparison.OrdinalIgnoreCase))
-                RemoveLink(Path.Combine(root, "current"));
-        }
-        catch (Exception error) { Log("current retained: " + error.Message); }
-    }
-
-    private static string? TreeRelative(string root, string installDir)
-    {
-        try
-        {
-            var full = Path.GetFullPath(installDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            var versions = Path.Combine(root, "versions");
-            if (!string.Equals(Path.GetDirectoryName(full), versions, StringComparison.OrdinalIgnoreCase)) return null;
-            return Directory.Exists(full) ? Path.GetFileName(full) : null;
-        }
-        catch { return null; }
-    }
-
-    private void UnregisterTree(string root, string path)
-    {
-        try
-        {
-            var registry = Path.Combine(root, "trees.json");
-            if (!File.Exists(registry)) return;
-            var document = JsonNode.Parse(File.ReadAllText(registry))?.AsObject();
-            if (document is null) return;
-            var wanted = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            if (document["trees"] is JsonObject trees)
-            {
-                foreach (var item in trees.ToList())
-                {
-                    var appRoot = item.Value?["app_root"]?.GetValue<string>() ?? item.Value?["path"]?.GetValue<string>();
-                    if (appRoot is null) continue;
-                    if (string.Equals(Path.GetFullPath(appRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                            wanted, StringComparison.OrdinalIgnoreCase))
-                        trees.Remove(item.Key);
-                }
-            }
-            else if (document["trees"] is JsonArray array)
-            {
-                for (var index = array.Count - 1; index >= 0; index--)
-                {
-                    var appRoot = array[index]?["app_root"]?.GetValue<string>() ?? array[index]?["path"]?.GetValue<string>();
-                    if (appRoot is null) continue;
-                    if (string.Equals(Path.GetFullPath(appRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                            wanted, StringComparison.OrdinalIgnoreCase))
-                        array.RemoveAt(index);
-                }
-            }
-            InstallFiles.AtomicJson(registry, document);
-        }
-        catch (Exception error) { Log("Tree registration retained: " + error.Message); }
-    }
-
-    private InstallResult UninstallManagedOnly(string root)
-    {
-        Report("正在卸载 Operon…", 0);
-        using var lease = new InstallLease("Local\\OperonSetup-" + InstallLease.Identity(root));
-        if (LooksLikeOperonRoot(root))
-        {
-            DisconnectAgents(null, everything: true);
-            TerminateAgents(root);
-            TerminateManagedProcesses(root);
-            TerminateOrphanAgents();
-            RemoveRegistrationsUnder(root);
-            RemoveShortcutsUnder(root);
-            RemoveAutostart();
-            if (!MigrateEnvironments(root))
-                throw new InvalidDataException("环境迁移失败：旧版本环境尚未完整迁移到稳定目录，已中止卸载以保留原始数据。详情见安装日志。");
-            // 2.5: keep every tree and its data; only `tree forget --delete` removes files.
-            try { File.Delete(LocatorPath(root)); } catch (Exception error) { Log("Locator retained: " + error.Message); }
-        }
-        else
-        {
-            RemovePreviousInstallation(root, null);
-        }
-        Report("已卸载 Operon；工作区保留。", 100);
-        return new("uninstalled", root, null, null, LogPath);
-    }
-
-    private void RemoveManagedVersions(string root)
-    {
-        var versions = Path.Combine(root, "versions");
-        if (!Directory.Exists(versions)) return;
-        foreach (var directory in Directory.EnumerateDirectories(versions))
-        {
-            if (!OwnedJson(Path.Combine(directory, ".operon-install.json"))) continue;
-            try { Directory.Delete(directory, true); }
-            catch (Exception error) { Log("Managed version retained: " + error.Message); }
-        }
-        try
-        {
-            if (Directory.Exists(versions) && !Directory.EnumerateFileSystemEntries(versions).Any()) Directory.Delete(versions);
-        }
-        catch (Exception error) { Log("Versions directory retained: " + error.Message); }
-    }
-
-    private void RemoveManagedRegistration(string root)
-    {
-        var key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OperonStudio-" + InstallLease.Identity(root);
-        try
-        {
-            using var existing = Registry.CurrentUser.OpenSubKey(key);
-            if (existing is null) return;
-            var location = existing.GetValue("InstallLocation") as string;
-            if (!string.IsNullOrWhiteSpace(location) &&
-                !string.Equals(Path.GetFullPath(location).TrimEnd(Path.DirectorySeparatorChar),
-                    root.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)) return;
-            Registry.CurrentUser.DeleteSubKeyTree(key, false);
-        }
-        catch (Exception error) { Log("Registration retained: " + error.Message); }
-    }
-
-    internal bool LooksLikeOperonRoot(string root)
+    internal bool LooksLikeOperonSIRoot(string root)
     {
         if (!Directory.Exists(root)) return false;
-        if (File.Exists(Path.Combine(root, "Operon_Uninstall.exe"))) return true;
-        if (OwnedJson(Path.Combine(root, ".operon-setup.json")) || OwnedReceipt(root)) return true;
+        if (File.Exists(Path.Combine(root, "OperonSI_Uninstall.exe"))) return true;
+        if (OwnedJson(Path.Combine(root, ".operonsi-setup.json")) || OwnedReceipt(root)) return true;
         try
         {
             foreach (var directory in Directory.EnumerateDirectories(root))
             {
                 if (string.Equals(Path.GetFileName(directory), "workspace", StringComparison.OrdinalIgnoreCase)) continue;
-                if (File.Exists(Path.Combine(directory, "Operon_Uninstall.exe"))) return true;
+                if (File.Exists(Path.Combine(directory, "OperonSI_Uninstall.exe"))) return true;
                 if (OwnedReceipt(directory)) return true;
             }
         }
         catch (Exception) { }
         return false;
-    }
-
-    private void RemoveRootExceptWorkspace(string root)
-    {
-        if (!Directory.Exists(root)) return;
-        foreach (var entry in Directory.EnumerateFileSystemEntries(root))
-        {
-            if (string.Equals(Path.GetFileName(entry), "workspace", StringComparison.OrdinalIgnoreCase)) continue;
-            if (string.Equals(Path.GetFileName(entry), "environments", StringComparison.OrdinalIgnoreCase)) continue;
-            if (string.Equals(Path.GetFileName(entry), "data", StringComparison.OrdinalIgnoreCase)) continue;
-            if (string.Equals(Path.GetFileName(entry), "current", StringComparison.OrdinalIgnoreCase))
-            {
-                RemoveLink(entry);
-                continue;
-            }
-            try
-            {
-                if (Directory.Exists(entry)) Directory.Delete(entry, true);
-                else File.Delete(entry);
-            }
-            catch (Exception error) { Log("Root entry retained: " + entry + " (" + error.Message + ")"); }
-        }
     }
 
     private bool MigrateEnvironments(string root)
@@ -1420,108 +1111,13 @@ internal sealed class InstallEngine
             full.StartsWith(prefix + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
 
-    private void RemoveRegistrationsUnder(string root)
-    {
-        try
-        {
-            using var uninstall = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall");
-            if (uninstall is null) return;
-            foreach (var name in uninstall.GetSubKeyNames())
-            {
-                if (!name.StartsWith("OperonStudio-", StringComparison.OrdinalIgnoreCase)) continue;
-                using var key = uninstall.OpenSubKey(name);
-                if (key?.GetValue("InstallLocation") is not string location) continue;
-                if (!IsUnderOrEqual(location, root)) continue;
-                Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + name, false);
-            }
-        }
-        catch (Exception error) { Log("Registration cleanup retained: " + error.Message); }
-    }
-
-    private static void RemoveShortcutsUnder(string root)
-    {
-        var links = new[] {
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Operon Studio.lnk"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Operon", "Operon Studio.lnk")
-        };
-        foreach (var path in links)
-        {
-            try { if (File.Exists(path) && ShortcutIsStale(path, root)) File.Delete(path); }
-            catch (Exception) { }
-        }
-    }
-
     internal bool HasInstallation(string root)
     {
         // This is only a UI probe for the optional force-reinstall checkbox.
-        // A foreign/non-empty folder is not an Operon installation; Install will
+        // A foreign/non-empty folder is not an OperonSI installation; Install will
         // report the actionable directory error if the user actually proceeds.
-        try { return ReadReceipt(root) is not null || LooksLikeOperonRoot(root); }
+        try { return ReadReceipt(root) is not null || LooksLikeOperonSIRoot(root); }
         catch (Exception) { return false; }
-    }
-
-    private void RemovePreviousInstallation(string root, InstallReceipt? receipt)
-    {
-        if (receipt is null)
-        {
-            DisconnectAgents(null, everything: true);
-            TerminateOrphanAgents();
-            var foreignStopped = TerminateManagedProcesses(root);
-            if (foreignStopped > 0) Log($"Stopped {foreignStopped} owned process(es).");
-            if (!MigrateEnvironments(root))
-                throw new InvalidDataException("环境迁移失败：旧版本环境尚未完整迁移到稳定目录，已中止更新以保留原始数据。详情见安装日志。");
-            // Design 2.5: uninstall removes shell integration only; every tree is
-            // kept for `tree activate`/`tree forget --delete`.
-            // Design 2.5: never delete trees on install/uninstall.
-            RemoveAutostart();
-            RemovePinnedShortcut(root);
-            RemoveManagedRegistration(root);
-            if (OwnedReceipt(root))
-                try { File.Delete(ReceiptPath(root)); File.Delete(LegacyReceiptPath(root)); } catch (Exception) { }
-            try { File.Delete(LocatorPath(root)); } catch (Exception) { }
-            var ownsMarker = OwnedJson(Path.Combine(root, ".operon-setup.json"));
-            if (ownsMarker) try { File.Delete(Path.Combine(root, ".operon-setup.json")); } catch (Exception) { }
-            var foreignUninstaller = Path.Combine(root, "Operon_Uninstall.exe");
-            if (ownsMarker) try { if (File.Exists(foreignUninstaller)) File.Delete(foreignUninstaller); } catch (Exception) { }
-            return;
-        }
-        // Installing into an existing directory adds a tree in 2.5: running
-        // trees and their processes are left alone.
-        DisconnectAgents(receipt.Profile);
-        // Agents of a version without the maintenance gate can be respawned by
-        // their client while we hold the directory; 5.1.17 simply logged and let
-        // RemoveVersionTrees retry. Keep the diagnostic, never abort the update.
-        foreach (var relative in receipt.Versions)
-            try { PreflightVersion(root, relative); }
-            catch (Exception error) { Log("Preflight delayed: " + error.Message); }
-        var allowedLinks = new[] {
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Operon Studio.lnk"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Operon", "Operon Studio.lnk")
-        };
-        foreach (var path in receipt.Shortcuts.Keys)
-        {
-            if (!allowedLinks.Contains(path, StringComparer.OrdinalIgnoreCase)) continue;
-            try { if (File.Exists(path)) File.Delete(path); }
-            catch (Exception error) { Log("Old shortcut retained: " + error.Message); }
-        }
-        RemoveAutostart();
-        RemovePinnedShortcut(root);
-        if (!MigrateEnvironments(root))
-            throw new InvalidDataException("环境迁移失败：旧版本环境尚未完整迁移到稳定目录，已中止更新以保留原始数据。详情见安装日志。");
-        // Design 2.5: files and trees survive uninstall; only shell integration
-        // (shortcuts, registration, launchers) is removed. `tree forget --delete`
-        // is the only path that deletes a tree.
-        if (receipt.UninstallKey is not null)
-            try { Registry.CurrentUser.DeleteSubKeyTree(receipt.UninstallKey, false); }
-            catch (Exception error) { Log("Old registration retained: " + error.Message); }
-        try { File.Delete(ReceiptPath(root)); File.Delete(LegacyReceiptPath(root)); } catch (Exception error) { Log("Old receipt retained: " + error.Message); }
-        try { File.Delete(Path.Combine(root, ".operon-setup.json")); } catch (Exception error) { Log("Old setup marker retained: " + error.Message); }
-        var uninstaller = Path.Combine(root, "Operon_Uninstall.exe");
-        try { if (File.Exists(uninstaller)) File.Delete(uninstaller); }
-        catch (Exception error) { Log("Old uninstaller retained: " + error.Message); }
-        var versions = Path.Combine(root, "versions");
-        try { if (Directory.Exists(versions) && !Directory.EnumerateFileSystemEntries(versions).Any()) Directory.Delete(versions); }
-        catch (Exception error) { Log("Old versions directory retained: " + error.Message); }
     }
 
     // A permanent address is the installation, so a replacement disconnects
@@ -1546,7 +1142,7 @@ internal sealed class InstallEngine
         {
             // A legacy tree without a receipt has no recorded profile, so the
             // only way to find its desktop servers is the profile directory.
-            var profiles = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".operon", "profiles");
+            var profiles = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".operonsi", "profiles");
             if (Directory.Exists(profiles))
                 foreach (var directory in Directory.EnumerateDirectories(profiles)) AddProfile(directory);
         }
@@ -1678,7 +1274,7 @@ internal sealed class InstallEngine
                     if (string.IsNullOrWhiteSpace(image)) continue;
                     var full = Path.GetFullPath(image);
                     if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue;
-                    if (string.Equals(Path.GetFileName(full), "Operon_Uninstall.exe", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (string.Equals(Path.GetFileName(full), "OperonSI_Uninstall.exe", StringComparison.OrdinalIgnoreCase)) continue;
                     process.Kill(entireProcessTree: true);
                     process.WaitForExit(3000);
                     stopped.Add(process.Id);
@@ -1700,7 +1296,7 @@ internal sealed class InstallEngine
                 if (string.IsNullOrWhiteSpace(image)) continue;
                 var full = Path.GetFullPath(image);
                 if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue;
-                if (string.Equals(Path.GetFileName(full), "Operon_Uninstall.exe", StringComparison.OrdinalIgnoreCase)) continue;
+                if (string.Equals(Path.GetFileName(full), "OperonSI_Uninstall.exe", StringComparison.OrdinalIgnoreCase)) continue;
                 throw new InvalidOperationException($"仍有进程占用安装目录，无法完全卸载（PID {process.Id}：{image}）。请从任务管理器结束该进程后重试。");
             }
             catch (InvalidOperationException) { throw; }
@@ -1757,7 +1353,7 @@ internal sealed class InstallEngine
             catch (Exception) { document = new JsonObject(); }
         }
         else document = new JsonObject();
-        if (!document.ContainsKey("schema")) document["schema"] = "operon-trees/1";
+        if (!document.ContainsKey("schema")) document["schema"] = "operonsi-trees/1";
         if (!document.ContainsKey("fixed_root")) document["fixed_root"] = root;
         if (!document.ContainsKey("machine_id")) document["machine_id"] = MachineId(root);
         if (document["trees"] is not JsonObject trees)
@@ -1825,7 +1421,7 @@ internal sealed class InstallEngine
                 {
                     if (reported.Add(directory + "|" + error.Message))
                         Log("Old version retained: " + error.Message
-                            + " (removed automatically the next time Operon starts)");
+                            + " (removed automatically the next time OperonSI starts)");
                 }
             }
             if (!Directory.EnumerateDirectories(versions)
@@ -1849,9 +1445,9 @@ internal sealed class InstallEngine
         // committed. Anything outside that known layout is left alone.
         if (!File.Exists(Path.Combine(DataRoot(root), "library", ".migration-complete")))
             return;
-        string[] names = ["runtime", "frontend", "src", "operon", "operon_sdk", "scripts",
-            "docs", "tasks", "examples", "tests", "library", "Operon Studio.exe",
-            "operon-desktop.json", "operon.cmd"];
+        string[] names = ["runtime", "frontend", "src", "operonsi", "operonsi_sdk", "scripts",
+            "docs", "tasks", "examples", "tests", "library", "OperonSI Studio.exe",
+            "operonsi-desktop.json", "operonsi.cmd"];
         foreach (var name in names)
         {
             var path = Path.Combine(root, name);
@@ -1903,7 +1499,7 @@ internal sealed class InstallEngine
         {
             var pinned = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                 "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar");
-            var link = Path.Combine(pinned, "Operon Studio.lnk");
+            var link = Path.Combine(pinned, "OperonSI Studio.lnk");
             if (File.Exists(link) && ShortcutIsStale(link, root)) File.Delete(link);
         }
         catch (Exception) { }
@@ -1916,14 +1512,14 @@ internal sealed class InstallEngine
             using var run = Registry.CurrentUser.OpenSubKey(
                 @"Software\Microsoft\Windows\CurrentVersion\Run", writable: true);
             if (run is not null)
-                foreach (var value in new[] { "Operon Studio", "OperonStudio" })
+                foreach (var value in new[] { "OperonSI Studio", "OperonSIStudio" })
                     run.DeleteValue(value, throwOnMissingValue: false);
         }
         catch (Exception) { }
         try
         {
             var startup = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
-            foreach (var name in new[] { "Operon Studio.lnk" })
+            foreach (var name in new[] { "OperonSI Studio.lnk" })
             {
                 var path = Path.Combine(startup, name);
                 if (File.Exists(path)) File.Delete(path);
@@ -1938,8 +1534,8 @@ internal sealed class InstallEngine
             var version = InstallFiles.Inside(root, relative);
             if (!Directory.Exists(version) || !File.Exists(Path.Combine(version, "package-manifest.json"))) return;
             // 6.0 versions keep the stage marker; 5.x versions carried the locator.
-            var identityName = File.Exists(Path.Combine(version, "operon-install.json"))
-                ? "operon-install.json" : ".operon-install.json";
+            var identityName = File.Exists(Path.Combine(version, "operonsi-install.json"))
+                ? "operonsi-install.json" : ".operonsi-install.json";
             using var identity = JsonDocument.Parse(File.ReadAllText(InstallFiles.Inside(version, identityName)));
             var id = identity.RootElement.TryGetProperty("profile_id", out var owned) &&
                 owned.ValueKind == JsonValueKind.String ? owned.GetString() : null;
@@ -1947,7 +1543,7 @@ internal sealed class InstallEngine
             if (!Guid.TryParseExact(id, "N", out _)) throw new InvalidDataException("旧安装档案标识无效，原文件已保留。");
             var profile = Path.Combine(profiles, id!);
             using var versionLease = string.Equals(profile, heldProfile, StringComparison.OrdinalIgnoreCase)
-                ? null : new InstallLease("Local\\OperonStudio-" + InstallLease.Identity(profile));
+                ? null : new InstallLease("Local\\OperonSIStudio-" + InstallLease.Identity(profile));
             // Only delete manifest-listed software files. Preserve unexpected
             // user files and any changed/linked paths for manual inspection.
             using var manifest = JsonDocument.Parse(File.ReadAllText(InstallFiles.Inside(version, "package-manifest.json")));
@@ -1962,8 +1558,8 @@ internal sealed class InstallEngine
                     File.Delete(path);
                 }
             }
-            File.Delete(Path.Combine(version, "package-manifest.json")); File.Delete(Path.Combine(version, ".operon-install.json"));
-            File.Delete(Path.Combine(version, "operon-install.json"));
+            File.Delete(Path.Combine(version, "package-manifest.json")); File.Delete(Path.Combine(version, ".operonsi-install.json"));
+            File.Delete(Path.Combine(version, "operonsi-install.json"));
             // Python creates __pycache__ after installation. It is generated
             // software state, not a user file, and would otherwise keep the
             // version directory and the uninstall root alive.

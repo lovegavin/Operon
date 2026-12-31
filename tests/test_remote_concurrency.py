@@ -5,12 +5,12 @@ from threading import Barrier
 
 import pytest
 
-from operon import analysis_queue
-from operon.accounts import Accounts
-from operon.analysis import AnalysisError
-from operon.documents import CommandError
-from operon.remote.client import RemoteError, SSHConnection
-from operon.remote.server import RemoteService
+from operonsi import analysis_queue
+from operonsi.accounts import Accounts
+from operonsi.analysis import AnalysisError
+from operonsi.documents import CommandError
+from operonsi.remote.client import RemoteError, SSHConnection
+from operonsi.remote.server import RemoteService
 from test_workspace_actions import _build, _call, _denied, local
 
 
@@ -22,11 +22,11 @@ def graph_payload():
 
 @pytest.fixture
 def remote(tmp_path, monkeypatch):
-    monkeypatch.setenv('OPERON_ENGINE_MODE', 'legacy')
+    monkeypatch.setenv('OPERONSI_ENGINE_MODE', 'legacy')
     root = tmp_path / 'server'
     root.mkdir()
-    monkeypatch.setenv('OPERON_ADMISSION_DIR', str(tmp_path / 'admission'))
-    monkeypatch.setenv('OPERON_ENGINE_DIR', str(tmp_path / 'engine'))
+    monkeypatch.setenv('OPERONSI_ADMISSION_DIR', str(tmp_path / 'admission'))
+    monkeypatch.setenv('OPERONSI_ENGINE_DIR', str(tmp_path / 'engine'))
     service = RemoteService(str(root))
     calls = []
 
@@ -36,7 +36,7 @@ def remote(tmp_path, monkeypatch):
 
     monkeypatch.setattr(service.service, 'launch', unexpected)
     monkeypatch.setattr(service.service, '_ensure_pool_session', unexpected)
-    monkeypatch.setattr('operon.readiness.inspect_declared_environment', unexpected)
+    monkeypatch.setattr('operonsi.readiness.inspect_declared_environment', unexpected)
     yield service, calls, root
 
 
@@ -150,7 +150,7 @@ def test_daemon_liveness_includes_transfers_leases_and_maintenance():
 
 
 def test_remote_canvas_writes_do_not_replay_or_replace_saved_results(remote, monkeypatch):
-    from operon.contracts.base import sha256_hex
+    from operonsi.contracts.base import sha256_hex
 
     service, calls, root = remote
     canvas = service.application.canvas_plans

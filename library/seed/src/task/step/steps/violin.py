@@ -45,7 +45,7 @@ _INNER_MODES = ("box", "quartile", "point", "none")
 
 class ViolinStep(Step):
     """Draw violin plots of a value column grouped by a label."""
-    provider = 'operon-plots'
+    provider = 'operonsi-plots'
     parameters_file = 'violin.parameters.json'
     definition = {
         'protocol_revision': '1.0',

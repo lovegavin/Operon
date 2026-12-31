@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon import nodes
+from operonsi import nodes
 
 
 def _capacity(available=50, total=100, cpu=8, load=1.0, disk_free=50, disk_total=100, gpus=0):
@@ -179,10 +179,10 @@ def test_execution_node_reads_the_runtime_request():
 
 def test_srun_command_wraps_the_worker(monkeypatch):
     monkeypatch.setattr(nodes.shutil, 'which', lambda name: '/usr/bin/srun' if name == 'srun' else None)
-    command = nodes.srun_command(['/envs/core/bin/python', '-m', 'operon.worker', 'd'], 'node79', 8)
+    command = nodes.srun_command(['/envs/core/bin/python', '-m', 'operonsi.worker', 'd'], 'node79', 8)
     assert command[:9] == ['/usr/bin/srun', '-N', '1', '-n', '1', '--nodelist', 'node79', '-c', '8']
     assert command[9:11] == ['--time', '1440']
-    assert command[11:] == ['--export=ALL', '/envs/core/bin/python', '-m', 'operon.worker', 'd']
+    assert command[11:] == ['--export=ALL', '/envs/core/bin/python', '-m', 'operonsi.worker', 'd']
     assert nodes.srun_command(['python', 'x'], '', 4) == ['python', 'x']
 
 

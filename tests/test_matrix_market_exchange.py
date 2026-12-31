@@ -9,8 +9,8 @@ import sys
 
 import pytest
 
-from operon import analysis
-from operon.libraries import uninstall_library
+from operonsi import analysis
+from operonsi.libraries import uninstall_library
 from scripts import build_matrix_library as matrix
 from scripts.check_form_info import check_output
 from test_count_format_branches import LIMIT, _write_bytes
@@ -162,7 +162,7 @@ def _prepare():
     from scipy.sparse import csc_matrix
     from scripts.prepare_spatial_observations import DIGESTS, MATRIX
 
-    panel = Path(os.environ["OPERON_SPATIAL_INPUTS"]) / "counts.csv"
+    panel = Path(os.environ["OPERONSI_SPATIAL_INPUTS"]) / "counts.csv"
     assert _hash(panel) == "529a7d764865f0802c325c1293de0b54404f09be334bb124b9b7959dc9f1aa69"
     source = panel.parent.parent / "source" / MATRIX
     assert _hash(source) == DIGESTS[MATRIX]
@@ -203,12 +203,12 @@ def _prepare():
     return counts, files, design, decoded
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_MTX_OUT"), reason="Requires the original 151673 HDF5 matrix")
+@pytest.mark.skipif(not os.getenv("OPERONSI_MTX_OUT"), reason="Requires the original 151673 HDF5 matrix")
 def test_five_complete_columns_to_mtx_and_cpm(paired, record_property):
     import numpy as np
     import pandas as pd
 
-    dest = Path(os.environ["OPERON_MTX_OUT"])
+    dest = Path(os.environ["OPERONSI_MTX_OUT"])
     dest.mkdir()
     ws = paired
     counts, files, design, decoded = _prepare()
@@ -263,15 +263,15 @@ def test_five_complete_columns_to_mtx_and_cpm(paired, record_property):
     record_property("mtx_source", json.dumps(proof))
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_MTX_PEER"), reason="Requires a frozen exchange from the other system")
+@pytest.mark.skipif(not os.getenv("OPERONSI_MTX_PEER"), reason="Requires a frozen exchange from the other system")
 def test_peer_complete_columns_without_libraries(tmp_path, record_property):
-    peer = Path(os.environ["OPERON_MTX_PEER"])
+    peer = Path(os.environ["OPERONSI_MTX_PEER"])
     proof = json.loads((peer / "proof.json").read_bytes())
     assert {proof["platform"], sys.platform} == {"win32", "linux"}
     assert _hash(peer / "design.json") == proof["design"]
     filenames = dict(NAMES, converted="converted.csv")
     assert proof["results"].keys() == filenames.keys()
-    replay = _replay_peer(tmp_path, peer / "baseline", peer, proof, Path(os.environ["OPERON_MTX_REPLAY"]),
+    replay = _replay_peer(tmp_path, peer / "baseline", peer, proof, Path(os.environ["OPERONSI_MTX_REPLAY"]),
                           filenames=filenames)
     assert len(replay["steps"]) == 5 and len(replay["outputs"]) == 4
     record_property("mtx_replay", json.dumps(replay))

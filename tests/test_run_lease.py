@@ -8,9 +8,9 @@ import sys
 
 import pytest
 
-from operon import run_lease
-from operon.run_lease import TreeInstanceRunning, acquire, lease_path, read_lease
-from operon.tree_registry import TreeRegistry
+from operonsi import run_lease
+from operonsi.run_lease import TreeInstanceRunning, acquire, lease_path, read_lease
+from operonsi.tree_registry import TreeRegistry
 
 
 def test_two_trees_may_run_at_once(tmp_path):
@@ -43,7 +43,7 @@ def test_tree_fp_is_required(tmp_path):
 def test_child_can_read_holder_but_cannot_acquire_until_released(tmp_path):
     script = """
 import json, sys
-from operon.run_lease import acquire, read_lease, TreeInstanceRunning
+from operonsi.run_lease import acquire, read_lease, TreeInstanceRunning
 root = sys.argv[1]
 try:
     lease = acquire(root, 'tf-shared')

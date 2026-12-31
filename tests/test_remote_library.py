@@ -6,9 +6,9 @@ import time
 
 import pytest
 
-from operon.plugins import PluginManager
-from operon.remote.library import compare, inventory, export_provider, install_selected
-from operon.remote.transfers import TransferStore
+from operonsi.plugins import PluginManager
+from operonsi.remote.library import compare, inventory, export_provider, install_selected
+from operonsi.remote.transfers import TransferStore
 from src.web.transfers import TransferClient
 from src.web.remote_service import RemoteManager
 from extension_fixtures import write_extension
@@ -40,8 +40,8 @@ def test_never_overwrite_disabled_custom_or_other_provider(existing, reason):
 
 
 def test_identical_ids_but_changed_library_are_selectable_for_whole_replacement():
-    local = inventory(state(("old", "new"), name="operon-core"))
-    remote_state = state(("old", "new"), name="operon-core")
+    local = inventory(state(("old", "new"), name="operonsi-core"))
+    remote_state = state(("old", "new"), name="operonsi-core")
     remote_state["packages"][0]["sha256"] = "b"
     remote = inventory(remote_state)
     result = compare(local, remote)
@@ -51,8 +51,8 @@ def test_identical_ids_but_changed_library_are_selectable_for_whole_replacement(
 
 
 def test_same_provider_supplement_discloses_whole_package_update_and_aliases():
-    result = compare(inventory(state(('old', 'new'), name='operon-core')),
-                     inventory(state(('old',), name='operon-core')))
+    result = compare(inventory(state(('old', 'new'), name='operonsi-core')),
+                     inventory(state(('old',), name='operonsi-core')))
     assert result['packages'][0]['selectable']
     assert result['packages'][0]['replaces'] == 1
     assert [d['id'] for d in result['packages'][0]['missing']] == ['new']
@@ -60,10 +60,10 @@ def test_same_provider_supplement_discloses_whole_package_update_and_aliases():
 
 @pytest.fixture
 def wheel(tmp_path):
-    from operon.dropins import single_file_wheel
+    from operonsi.dropins import single_file_wheel
     source = tmp_path/'addition.py'
-    write_extension(source, '''OPERON_PLUGIN = {'name': 'remote-library-example'}
-from operon_sdk import Step
+    write_extension(source, '''OPERONSI_PLUGIN = {'name': 'remote-library-example'}
+from operonsi_sdk import Step
 raise AssertionError('Registration must never import provider code')
 class Addition(Step):
     name = 'test.remote_addition'
@@ -89,7 +89,7 @@ def test_real_upload_static_install_and_stale_revision_rollback(tmp_path, wheel,
     manager = PluginManager(tmp_path/'remote', source_root=None)
     previous = manager.state()
     transfers, item = upload(wheel, tmp_path)
-    monkeypatch.setattr('operon.targets.TargetBuilder.prepare', forbidden)
+    monkeypatch.setattr('operonsi.targets.TargetBuilder.prepare', forbidden)
     payload = {'files': [item], 'remote_revision': inventory(previous)['revision']}
     install_selected(manager, transfers, payload)
     installed = manager.state()
@@ -115,7 +115,7 @@ def test_corrupt_or_unverified_transfer_cannot_change_registry(tmp_path, wheel):
 
 
 def test_bundled_provider_export_uses_registered_source_without_import(tmp_path):
-    from operon.install_targets import wheel_entries
+    from operonsi.install_targets import wheel_entries
     manager = PluginManager(tmp_path/'local')
     original = manager.state()
     name = original['packages'][0]['name']
@@ -147,7 +147,7 @@ def test_connection_checks_once_and_explicit_selected_install_closes_loop(remote
         assert checked['missing_count'] == 1
         assert calls == ['library_manifest']
         assert not remote.handshake.maintenance_running
-        monkeypatch.setattr('operon.targets.TargetBuilder.prepare', forbidden)
+        monkeypatch.setattr('operonsi.targets.TargetBuilder.prepare', forbidden)
         manager.start_library_install(key, {**checked, 'packages': ['remote-library-example']})
         deadline = time.monotonic()+90
         while manager.library_status(key)['status'] == 'running' and time.monotonic() < deadline:
@@ -204,7 +204,7 @@ def test_missing_library_capability_does_not_make_ssh_connect_fail(tmp_path):
             if method == 'pool_info':
                 # Status includes a bounded pool probe. An older server can
                 # reject it without scanning or installing any dependencies.
-                from operon.remote.client import RemoteError
+                from operonsi.remote.client import RemoteError
                 raise RemoteError('Unknown remote operation: pool_info')
             return forbidden(method, params)
         def close(self): self.connected = False
@@ -238,10 +238,10 @@ def test_library_endpoints_share_manager_without_implicit_installs():
 def test_selected_bare_ids_install_with_library_semantics(tmp_path):
     """A provider library declares bare operator IDs; the remote install path
     must install it with library semantics instead of rejecting the IDs."""
-    from operon.dropins import single_file_wheel
+    from operonsi.dropins import single_file_wheel
     source = tmp_path / 'bare.py'
-    write_extension(source, '''OPERON_PLUGIN = {'name': 'remote-bare-provider'}
-from operon_sdk import Step
+    write_extension(source, '''OPERONSI_PLUGIN = {'name': 'remote-bare-provider'}
+from operonsi_sdk import Step
 class Bare(Step):
     name = 'remote_bare_op'
     input_contracts = []

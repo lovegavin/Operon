@@ -10,7 +10,7 @@ from ._ext_common import require_dims
 
 
 class CorrespStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "corresp.CorrespStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

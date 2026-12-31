@@ -3,8 +3,8 @@ import json
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from operon.capsule.receipt import ReceiptError, executor_stream, verify_event
-from operon.run_history import RunHistory
+from operonsi.capsule.receipt import ReceiptError, executor_stream, verify_event
+from operonsi.run_history import RunHistory
 
 
 def _event(sandbox="sbx-1", state="started"):

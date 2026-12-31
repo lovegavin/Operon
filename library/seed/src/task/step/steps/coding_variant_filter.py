@@ -30,7 +30,7 @@ def _info_value(info, key):
 
 
 class CodingVariantFilterStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "coding_variant_filter.parameters.json"
     definition = {
         'protocol_revision': '1.0',

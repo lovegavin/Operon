@@ -9,8 +9,8 @@ import time
 
 import pytest
 
-from operon.remote.client import RemoteError
-from operon.remote.provision import Shell, source_archive
+from operonsi.remote.client import RemoteError
+from operonsi.remote.provision import Shell, source_archive
 from src.web.remote_service import ConnectionProfile, RemoteManager
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,7 +47,7 @@ def test_archive_carries_the_library_seed_for_managed_installs(tmp_path):
     for name in ('pyproject.toml', 'release.json', 'README.md'):
         (library / name).write_text('{"library_version": "2.0.0"}' if name == 'release.json' else 'lib')
     seed = library / 'seed'
-    for name in ('operon/environments.json', 'operon/builtin_packages.json',
+    for name in ('operonsi/environments.json', 'operonsi/builtin_packages.json',
                  'src/task/step/steps/a.py', 'routes/r/route.json', 'routes/r/.gitignore',
                  'routes/r/input/fixture.fastq', 'routes/r/input/notes.yaml',
                  '.registry-maintenance.lock', '__pycache__/a.pyc'):
@@ -57,7 +57,7 @@ def test_archive_carries_the_library_seed_for_managed_installs(tmp_path):
     with tarfile.open(fileobj=io.BytesIO(source_archive(tmp_path))) as archive:
         names = set(archive.getnames())
     assert {'library/pyproject.toml', 'library/release.json',
-            'library/seed/operon/environments.json', 'library/seed/operon/builtin_packages.json',
+            'library/seed/operonsi/environments.json', 'library/seed/operonsi/builtin_packages.json',
             'library/seed/src/task/step/steps/a.py', 'library/seed/routes/r/route.json'} <= names
     assert 'library/seed/routes/r/input/notes.yaml' in names  # route metadata ships
     for absent in ('library/seed/__pycache__/a.pyc', 'library/seed/routes/r/.gitignore',
@@ -119,7 +119,7 @@ def test_setup_status_remains_responsive_while_connect_is_busy(tmp_path):
 
 
 def test_deployment_requirements_are_independent_of_optional_library():
-    from operon.remote import install_linux as installer
+    from operonsi.remote import install_linux as installer
     specs, entries = installer.requirements(ROOT)
     assert {'pairtools==1.1.2', 'cooltools==0.7.1', 'pandas==2.2.3'} <= set(specs)
     assert {'build_contacts', 'analyze_contacts', 'align_reads'} <= {d['id'] for d in entries}
@@ -135,7 +135,7 @@ def test_deployment_requirements_are_independent_of_optional_library():
 @pytest.mark.parametrize('broken', [False, True])
 def test_installer_repairs_transitive_dependencies_without_reinstalling_healthy_graph(monkeypatch, tmp_path, broken):
     from types import SimpleNamespace
-    from operon.remote import install_linux as installer
+    from operonsi.remote import install_linux as installer
     # Every declared package is present, but a dependency of one may be missing.
     monkeypatch.setattr(installer.metadata, 'version', lambda name: '1.0')
     installs = []
@@ -157,12 +157,12 @@ def test_installer_repairs_transitive_dependencies_without_reinstalling_healthy_
 
 
 def test_native_bootstrap_does_not_mix_conda_and_pip_scientific_abis(monkeypatch):
-    import operon.remote.provision as module
+    import operonsi.remote.provision as module
     uploaded = {}
     class ScriptShell:
         def __init__(self, *args): pass
         def run(self, command, **kwargs):
-            if '.operon-retire' in command: return 'BP_RETIRE_RESULT {"retired":[],"blocked":[],"skipped":[]}'
+            if '.operonsi-retire' in command: return 'BP_RETIRE_RESULT {"retired":[],"blocked":[],"skipped":[]}'
             if 'BP_SYSTEM' in command: return 'BP_SYSTEM=Linux\nBP_ARCH=x86_64\nBP_HOME=/home/test'
             if 'BP_DONE' in command: return 'BP_DONE=0'
             return ''
@@ -182,16 +182,16 @@ def test_native_bootstrap_does_not_mix_conda_and_pip_scientific_abis(monkeypatch
     assert f"printf '%s' '{module.CONDA_SPECS}'" in script
     assert '/bin/micromamba' in script
     assert 'unset CONDA_PREFIX' in script
-    assert result['workspace'] == '/home/test/.local/share/Operon/managed-v1/data/workspace'
+    assert result['workspace'] == '/home/test/.local/share/OperonSI/managed-v1/data/workspace'
 
 
 def test_setup_log_is_created_before_upload_and_reported_on_failure(monkeypatch):
-    import operon.remote.provision as module
+    import operonsi.remote.provision as module
     commands, uploads, messages = [], [], []
     class ScriptShell:
         def __init__(self, *args): pass
         def run(self, command, **kwargs):
-            if '.operon-retire' in command: return 'BP_RETIRE_RESULT {"retired":[],"blocked":[],"skipped":[]}'
+            if '.operonsi-retire' in command: return 'BP_RETIRE_RESULT {"retired":[],"blocked":[],"skipped":[]}'
             commands.append(command)
             if 'BP_SYSTEM' in command:
                 return 'BP_SYSTEM=Linux\nBP_ARCH=x86_64\nBP_HOME=/home/test'
@@ -214,7 +214,7 @@ def test_setup_log_is_created_before_upload_and_reported_on_failure(monkeypatch)
 
 def test_installer_uses_pinned_index_and_falls_back_to_source(monkeypatch, tmp_path):
     from types import SimpleNamespace
-    from operon.remote import install_linux as installer
+    from operonsi.remote import install_linux as installer
 
     monkeypatch.setattr(installer.metadata, 'version', lambda name: '1.0')
     calls = []
@@ -240,7 +240,7 @@ def test_installer_uses_pinned_index_and_falls_back_to_source(monkeypatch, tmp_p
     for command in calls:
         assert installer.PIP_INDEX[1] in command
         # The pinned default is the official index; mirrors lag behind and drop
-        # pinned wheels, so hosts without egress use OPERON_PIP_INDEX instead.
+        # pinned wheels, so hosts without egress use OPERONSI_PIP_INDEX instead.
         assert '--trusted-host' not in command
     assert 'CC' in (installer.compiler_environment())
 
@@ -249,29 +249,29 @@ def test_installer_uses_pinned_index_and_falls_back_to_source(monkeypatch, tmp_p
 def test_pip_index_override_replaces_the_compiled_in_default(monkeypatch):
     import importlib
 
-    from operon.remote import install_linux as installer
+    from operonsi.remote import install_linux as installer
 
     assert installer.PIP_INDEX == ('-i', 'https://pypi.org/simple')
-    monkeypatch.setenv('OPERON_PIP_INDEX', 'https://mirror.example/simple')
+    monkeypatch.setenv('OPERONSI_PIP_INDEX', 'https://mirror.example/simple')
     reloaded = importlib.reload(installer)
     try:
         assert reloaded.PIP_INDEX == ('-i', 'https://mirror.example/simple')
     finally:
-        monkeypatch.delenv('OPERON_PIP_INDEX')
+        monkeypatch.delenv('OPERONSI_PIP_INDEX')
         importlib.reload(installer)
 
 
 def test_cxx_toolchain_is_installed_only_for_source_builds():
-    from operon.remote import install_linux as module
+    from operonsi.remote import install_linux as module
 
     source = Path(module.__file__).read_text()
     assert 'gxx_linux-64' in source
     assert 'cmake' in source and 'make' in source
-    assert 'OPERON_MAMBA' in source
+    assert 'OPERONSI_MAMBA' in source
 
 def test_installer_skips_conda_only_packages_and_pins_build_fragile_sdists(monkeypatch, tmp_path):
     from types import SimpleNamespace
-    from operon.remote import install_linux as installer
+    from operonsi.remote import install_linux as installer
 
     specs, _ = installer.requirements(ROOT)
     assert not any(spec.lower().startswith(('pdbfixer', 'openmm', 'pysam', 'antifold')) for spec in specs)
@@ -301,7 +301,7 @@ def test_installer_skips_conda_only_packages_and_pins_build_fragile_sdists(monke
 
 def test_installer_source_fallback_prefers_binaries_and_keeps_constraints(monkeypatch, tmp_path):
     from types import SimpleNamespace
-    from operon.remote import install_linux as installer
+    from operonsi.remote import install_linux as installer
 
     monkeypatch.setattr(installer.metadata, 'version', lambda name: '1.0')
     calls = []
@@ -328,7 +328,7 @@ def test_installer_source_fallback_prefers_binaries_and_keeps_constraints(monkey
         assert '--constraint' in command
 
 def test_split_failures_keeps_openmm_extras_non_fatal():
-    from operon.remote.install_linux import split_failures
+    from operonsi.remote.install_linux import split_failures
 
     results = {
         'structure_openmm_energy': {'status': 'failed', 'error': "No module named 'openmm'"},
@@ -368,6 +368,6 @@ def test_archive_keeps_operator_data_like_pdbfixer_templates(tmp_path):
 def test_release_packaging_shares_the_provision_whitelist():
     packaged = Path(__file__).resolve().parents[1] / 'scripts' / 'package_release.py'
     source = packaged.read_text(encoding='utf-8')
-    assert 'from operon.remote.provision import SEED_NAMES, SEED_SUFFIXES' in source
+    assert 'from operonsi.remote.provision import SEED_NAMES, SEED_SUFFIXES' in source
     assert "source.suffix.lower() in SEED_SUFFIXES" in source
-    assert re.search(r"SEED_SUFFIXES = frozenset\(\{[^}]*'\.pdb'", (packaged.parents[1] / 'operon' / 'remote' / 'provision.py').read_text(encoding='utf-8'))
+    assert re.search(r"SEED_SUFFIXES = frozenset\(\{[^}]*'\.pdb'", (packaged.parents[1] / 'operonsi' / 'remote' / 'provision.py').read_text(encoding='utf-8'))

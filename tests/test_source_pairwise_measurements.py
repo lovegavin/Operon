@@ -59,6 +59,36 @@ HELPERS = {DIST: ["_microbiome"], CORR: ["_microbiome"], GOWER: ["_ext_common"],
 TOLERANCE = {"form": 2e-6, "log": 5e-11, "counts_and_df": 0}
 
 
+CASES.extend((name, "iris") for name in (DIST, CORR, MAHAL, GOWER, PART))
+
+
+def _public_pairs(name):
+    import pandas as pd
+    from field_observations import BASE
+
+    src = json.loads((BASE / "expected.json").read_bytes())["iris"]
+    path = BASE / src["file"]
+    assert _sha(path) == src["sha256"]
+    frame = pd.read_csv(path, names=src["fields"])
+    fields = src["fields"][:-1]
+    ids = [f"iris-{i:03d}" for i in range(1, len(frame)+1)]
+    if name == CORR:
+        src["sample_rows_one_based"] = list(range(1, 151, 5))
+        frame, ids = frame.iloc[::5], ids[::5]
+    if name == PART:
+        return [_matrix(frame[[fields[0]]], ids, "feature", [fields[0]], False),
+                _matrix(frame[[fields[2]]].iloc[::-1], ids[::-1], "feature", [fields[2]], True),
+                _matrix(frame[fields[1::2]], ids, "feature", fields[1::2], False)], {}, src
+    params = {}
+    if name in (DIST, CORR):
+        params.update(dim="sample", metric="euclidean" if name == DIST else "pearson")
+    if name == GOWER:
+        fields = fields + ["species"]
+        frame = frame.assign(species=pd.factorize(frame.species, sort=False)[0])
+        params["categorical_labels"] = ["species"]
+    return [_matrix(frame[fields], ids, "feature", fields, True)], params, src
+
+
 def _fixture(name, case):
     a = np.asarray(DATA, dtype=float)
     ids, features = IDS[:], FEATURES[:]
@@ -302,15 +332,19 @@ def _compare(name, expected, actual):
 @pytest.mark.parametrize(("name", "case"), CASES)
 def test_archived_pairwise(name, case, isolated_runtime, record_property):
     step, proof = _source(name)
-    forms, params = _fixture(name, case)
+    if case == "iris":
+        forms, params, provenance = _public_pairs(name)
+    else:
+        forms, params = _fixture(name, case)
+        provenance = "Synthetic labeled numeric matrices"
     folder = (SEED / proof["source"]).parent
     proof.update(case=case, input=[_snapshot(f) for f in forms], parameters=deepcopy(params),
-                 test_sha256=_sha(Path(__file__)), provenance="Synthetic labeled numeric matrices",
+                 test_sha256=_sha(Path(__file__)), provenance=provenance,
                  helper_sha256={h + ".py": _sha(folder / (h + ".py")) for h in HELPERS[name]},
                  python=isolated_runtime["python"], runtime_sha256=isolated_runtime["asset_sha256"],
                  wheels=isolated_runtime["wheels"], reference=REFERENCES[name],
                  versions={k: version(k) for k in ("numpy", "scipy", "pandas", "statsmodels")},
-                 limitations="Source-only checks. Small synthetic inputs. No memory, format or protocol credit. "
+                 limitations="Source-only checks. Small labeled inputs. No memory, format or protocol credit. "
                              "Only the archived single-matrix distance and correlation retain sample origin.")
     ctx = _Context(**params)
     if (name, case) in REJECTIONS:
@@ -334,20 +368,10 @@ def test_archived_pairwise(name, case, isolated_runtime, record_property):
     if case in ("tiny_pearson", "tiny_cosine"):
         baseline = _reference(name, *_fixture(name, "ordered_" + params["metric"]))
         assert expected["form"]["data"] == baseline["form"]["data"]
-        assert expected["log"]["n_finite_pairs"] == 72 and actual["log"]["n_finite_pairs"] == 0
-        assert errors["out_of_bounds"] == [["log", "n_finite_pairs"]]
-        assert {tuple(p) for p in errors["missingness"]} == (
-            {("form", "data", i, j) for i in range(9) for j in range(9) if i != j}
-            | {("log", k) for k in ("min", "max", "mean")})
-        assert proof["conclusion"] == "discrepancy"
+        assert expected["log"]["n_finite_pairs"] == actual["log"]["n_finite_pairs"] == 72
     elif case == "redundant":
         assert name == PART
         baseline = _reference(name, *_fixture(name, "ordered"))
         np.testing.assert_allclose(expected["form"]["data"], baseline["form"]["data"], rtol=0, atol=1e-12)
-        assert [r[-1] for r in expected["form"]["data"]] == [6, 6]
-        assert [r[-1] for r in actual["form"]["data"]] == [5, 5]
-        assert not errors["missingness"]
-        assert errors["out_of_bounds"] == [["form", "data", i, j] for i in range(2) for j in (1, 2, 3)]
-        assert proof["conclusion"] == "discrepancy"
-    else:
-        assert proof["conclusion"] != "discrepancy", (name, case)
+        assert [r[-1] for r in actual["form"]["data"]] == [6, 6]
+    assert proof["conclusion"] != "discrepancy", (name, case)

@@ -117,10 +117,10 @@ def _partition(name, a, b, params):
     return values, extra, dict(values, **({} if name == VI else extra))
 
 
-def _geometry(name, classes):
+def _geometry(name, classes, points=POINTS, ids=IDS):
     from sklearn import metrics
 
-    points = POINTS[:len(classes)]
+    points = points[:len(classes)]
     extra = {"metric": "euclidean"} if name in DISTANCE else {}
     summary = dict(n_samples=len(points), n_clusters=len(set(classes)))
     if name == "dunn_index":
@@ -131,7 +131,7 @@ def _geometry(name, classes):
         scores = {name: inter / intra}
         extra_log = dict(min_between=inter, max_diameter=intra)
     elif name == "silhouette_samples":
-        scores = dict(zip(IDS[:len(points)], map(float, metrics.silhouette_samples(points, classes)), strict=True))
+        scores = dict(zip(ids[:len(points)], map(float, metrics.silhouette_samples(points, classes)), strict=True))
         clusters = dict(zip(scores, map(str, classes), strict=True))
         return scores, extra, dict(silhouette=scores, clusters=clusters, **summary, **extra)
     else:
@@ -159,7 +159,9 @@ def _record(record_property, proof, **fields):
 
     evidence = dict(proof, test_sha256=_sha(Path(__file__)), versions={
         "sklearn": sklearn.__version__, "numpy": np.__version__, "scipy": scipy.__version__},
-        limitations="Synthetic integer labels and small planar point sets. Class calls only.", **fields)
+        limitations=("Complete cases on three or four measurements in matching units. No clustering validity claim."
+                     if fields.get("provenance") else "Synthetic integer labels and small planar point sets. Class calls only."),
+        **fields)
     record_property("source_partition", json.dumps(evidence, sort_keys=True, ensure_ascii=False, allow_nan=False))
 
 
@@ -212,7 +214,7 @@ def test_source_pair_labels_against_direct_enumeration(case, record_property):
     counts = ordered_counts(a, b)
     assert counts == metrics.pair_confusion_matrix(a, b).ravel().tolist()
     assert sum(counts) == len(a) * (len(a) - 1)
-    assert out["dims"] == ["pair_a", "pair_b"] and out["axis_info"] == {} and out["dtype"] == "float32"
+    assert out["dims"] == ["pair_a", "pair_b"] and out["axis_info"] == {} and out["dtype"] == "int64"
     axes = out["labels"]
     totals = dict(n_samples=len(a), n_clusters_a=len(set(a)), n_clusters_b=len(set(b)))
     assert out["info"] == dict(missing_code=None, **totals)
@@ -227,11 +229,11 @@ def test_source_pair_labels_against_direct_enumeration(case, record_property):
             observed[f"left_{left}_right_{right}"] = value
     assert all(proof["log"][k] == v for k, v in totals.items())
     assert [v for row in out["data"] for v in row] == counts
-    assert [observed[k] for k in COLUMNS] == counts[::-1] != counts
+    assert [observed[k] for k in COLUMNS] == counts != counts[::-1]
     deviation = max(abs(expected[k] - observed[k]) for k in COLUMNS)
     _record(record_property, proof, reference="sklearn.metrics.pair_confusion_matrix and explicit ordered pairs",
             expected=expected, observed=observed, metric="max_abs_by_label", deviation=deviation, tolerance=0,
-            conclusion="differs", issue="both_axes_reversed")
+            conclusion="matched")
 
 
 @pytest.mark.parametrize("name", ("adjusted_rand", *PAIRED, *QUALITY))
@@ -249,6 +251,14 @@ def test_source_partition_rejections(name, record_property):
             step.run(ctx, forms)
         assert not ctx and "absent" in str(exc.value)
         rejected[fault] = dict(parameters=arg, error=str(exc.value))
+    if name == "adjusted_rand":
+        changed = deepcopy(forms)
+        changed[0].data[1, 0] = np.nan
+        ctx = _Context(**params)
+        with pytest.raises(StepError, match="must not be missing") as exc:
+            step.run(ctx, changed)
+        assert not ctx
+        rejected["missing_label"] = dict(input_a=_snapshot(changed[0]), error=str(exc.value))
     if name in PAIRED:
         for fault in ("disjoint", "missing_label"):
             changed = deepcopy(forms)
@@ -282,36 +292,195 @@ def test_source_silhouette_positions(case, record_property):
     expected = float(metrics.silhouette_score(POINTS, RIGHT, metric=params["metric"]))
     proof.update(inputs=before, parameters=params, case=case, reference="sklearn.metrics.silhouette_score",
                  expected=expected, metric="max_abs_log", tolerance=LIMIT)
-    if case == "transposed":
-        with pytest.raises(IndexError) as exc:
-            step.run(ctx, [first, second])
-        assert not ctx
-        proof.update(conclusion="differs", issue="label_axis_index_error", observed=None, deviation=None,
-                     error=type(exc.value).__name__)
-    else:
-        step.run(ctx, [first, second])
-        log = step.export(ctx)
-        observed = log["silhouette"]
-        out = _snapshot(ctx["out"])
-        assert out["data"] == [[float(np.float32(observed))]]
-        assert out["dims"] == ["statistic", "value"] and out["axis_info"] == {}
-        assert out["labels"] == {"statistic": {"silhouette": 0}, "value": {"score": 0}}
-        assert out["info"] == dict(metric="euclidean", n_samples=len(IDS), n_classes=len(set(RIGHT)))
-        deviation = abs(expected - observed)
-        proof.update(output=out, log=log, observed=observed, deviation=deviation)
-        if case == "reordered_keys":
-            assert deviation > LIMIT
-            assert abs(observed - metrics.silhouette_score(POINTS, RIGHT[::-1])) <= LIMIT
-            proof.update(conclusion="differs", issue="uses_label_insertion_order")
-        else:
-            assert deviation <= LIMIT
-            proof.update(conclusion="matched")
+    step.run(ctx, [first, second])
+    log = step.export(ctx)
+    observed = log["silhouette"]
+    out = _snapshot(ctx["out"])
+    assert out["data"] == [[float(np.float32(observed))]]
+    assert out["dims"] == ["statistic", "value"] and out["axis_info"] == {}
+    assert out["labels"] == {"statistic": {"silhouette": 0}, "value": {"score": 0}}
+    assert out["info"] == dict(missing_code=None, metric="euclidean", n_samples=len(IDS), n_classes=len(set(RIGHT)))
+    deviation = abs(expected - observed)
+    proof.update(output=out, log=log, observed=observed, deviation=deviation)
+    assert deviation <= LIMIT
+    proof.update(conclusion="matched")
     assert list(map(_snapshot, (first, second))) == before
     _record(record_property, proof)
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_PARTITION_PROOF"), reason="Requires the two pinned wheels and an installed package")
+def _public_points(dataset):
+    from field_observations import BASE, ID, PREDICTORS, observations
+    import pandas as pd
+    from sklearn.cluster import KMeans
+
+    if dataset == "iris":
+        src = json.loads((BASE / "expected.json").read_bytes())["iris"]
+        path = BASE / src["file"]
+        assert _sha(path) == src["sha256"]
+        frame = pd.read_csv(path, names=src["fields"])
+        frame.index = [f"iris:{i+1:03d}" for i in range(len(frame))]
+        cols, group = src["fields"][:-1], "species"
+        assert frame.shape == (150, 5)
+    else:
+        _, raw, _, _, details = observations("penguins")
+        src = dict(details["source"], key=details["key"])
+        cols, group = PREDICTORS, "Species"
+        frame = raw.set_index(ID).dropna(subset=cols)
+        assert len(frame) == 342
+        src["excluded"] = raw.loc[~raw[ID].isin(frame.index), ID].tolist()
+    points = frame[cols].to_numpy(dtype=float)
+    classes, names = pd.factorize(frame[group], sort=False)
+    options = dict(n_clusters=3, init="k-means++", n_init=10, random_state=271828, algorithm="lloyd",
+                   max_iter=300, tol=1e-4)
+    kmeans = KMeans(**options).fit(points)
+    assigned = kmeans.labels_.tolist()
+    assert len(names) == len(set(assigned)) == 3 and kmeans.n_iter_ < options["max_iter"]
+    src.update(selected=cols, labels=group, order=names.tolist(), model="sklearn.cluster.KMeans",
+               scaling="none", parameters=options, iterations=int(kmeans.n_iter_),
+               interpretation="Compare the metric with its external implementation. Species labels need not match clusters.")
+    return frame.index.tolist(), cols, points.tolist(), classes.tolist(), assigned, src
+
+
+def _public_case(name, dataset, encoding):
+    ids, columns, points, a, b, src = _public_points(dataset)
+    p = dict(output="measurement", sample_dim="sample", label_dim="label")
+    transpose = dataset == "penguins"
+    if encoding == "fractional":
+        b = [(i + 1) / 8 for i in b]
+    if encoding == "large_integer":
+        b = [2**53 + i for i in b]
+    src["class_code"] = encoding
+    if name in ("silhouette", *QUALITY):
+        first = _matrix(points, ids, "feature", columns, transpose)
+        p.update(target_label="b", feature_dim="feature")
+    elif name == "adjusted_rand":
+        p.update(true_label="a", pred_label="b")
+        first = _matrix(list(zip(b, a, strict=True)), ids, "label", ["b", "a"], transpose)
+    else:
+        p.update(label_a="a", label_b="b")
+        first = _matrix([[v] for v in a], ids, "label", ["a"], transpose)
+        if name in INFO:
+            p["average_method"] = "arithmetic"
+        if name == HCV:
+            p["beta"] = 1.0
+    forms = [first]
+    if name != "adjusted_rand":
+        forms.append(_matrix([[v] for v in b[::-1]], ids[::-1], "label", ["b"], not transpose))
+    if encoding == "large_integer":
+        rows = np.array(list(zip(b, a, strict=True)) if name == "adjusted_rand" else [[v] for v in b[::-1]],
+                        dtype=np.int64)
+        forms[-1].data = rows if forms[-1].dims[0] == "sample" else rows.T
+    return forms, p, ids, points, a, list(map(str, b)), src
+
+
+@pytest.mark.parametrize("dataset", ["iris", "penguins"])
+@pytest.mark.parametrize("name", ["adjusted_rand", *PAIRED, *QUALITY, "silhouette"])
+@pytest.mark.parametrize("encoding", ["original", "fractional", "large_integer"])
+def test_public_cluster_metrics(name, dataset, encoding, record_property):
+    from scripts.build_official_library import SEED
+
+    metrics = pytest.importorskip("sklearn.metrics")
+    step, proof = _source(name)
+    forms, p, ids, points, a, b, src = _public_case(name, dataset, encoding)
+    helpers = ["_metric_common"]
+    if name in PAIRED:
+        helpers.append("_cluster_agreement")
+    if name in (*QUALITY, "silhouette"):
+        helpers.append("_matrix_common")
+    before = list(map(_snapshot, forms))
+    ctx = _Context(**deepcopy(p))
+    step.run(ctx, forms)
+    assert list(ctx) == ["measurement"] and ctx.step_params == p and before == list(map(_snapshot, forms))
+    out, log = _snapshot(ctx["measurement"]), step.export(ctx)
+    info = dict(missing_code=None)
+    if name == PAIR:
+        counts = metrics.pair_confusion_matrix(a, b).ravel().tolist()
+        assert counts == ordered_counts(a, b)
+        data = [counts[:2], counts[2:]]
+        labels = dict(pair_a={"different_cluster": 0, "same_cluster": 1},
+                      pair_b={"different_label": 0, "same_label": 1})
+        summary = dict(n_samples=len(ids), n_clusters_a=len(set(a)), n_clusters_b=len(set(b)))
+        info.update(summary)
+        expected_log = {**summary, **{f"{key}_{other}": data[i][j] for key, i in labels["pair_a"].items()
+                                      for other, j in labels["pair_b"].items()}}
+        reference = "sklearn.metrics.pair_confusion_matrix, all ordered distinct pairs"
+    elif name == "silhouette":
+        score = float(metrics.silhouette_score(points, b, metric="euclidean"))
+        data = [[score]]
+        labels = {"statistic": {"silhouette": 0}, "value": {"score": 0}}
+        info.update(metric="euclidean", n_samples=len(ids), n_classes=len(set(b)))
+        expected_log = dict(silhouette=score, n_samples=len(ids), n_classes=len(set(b)))
+        reference = "sklearn.metrics.silhouette_score"
+    else:
+        if name in QUALITY:
+            values, extra, expected_log = _geometry(name, b, points, ids)
+            reference = {"dunn_index": "math.dist on all pairs. Minimum inter / maximum intra",
+                         "silhouette_score": "sklearn.metrics.silhouette_score",
+                         "silhouette_samples": "sklearn.metrics.silhouette_samples"}.get(name, "sklearn.metrics."+name+"_score")
+            if name == "dunn_index":
+                from scipy.spatial.distance import pdist, squareform
+                distances = squareform(pdist(points, "euclidean"))
+                same = np.equal.outer(b, b)
+                score = distances[~same].min()/distances[same].max()
+                assert abs(score - values[name]) < LIMIT
+                reference += " and SciPy pdist"
+        else:
+            values, extra, expected_log = _partition(name, a, b, p)
+            reference = {VI: "sklearn.metrics.mutual_info_score and scipy.stats.entropy",
+                         "adjusted_rand_index": "sklearn.metrics.adjusted_rand_score",
+                         HCV: "sklearn.metrics."+HCV}.get(name, "sklearn.metrics."+name+"_score")
+        info.update(extra)
+        data = [[v] for v in values.values()]
+        labels = {"metric": _indexed(values), "value": {"value": 0}}
+        if name == "silhouette_samples":
+            labels = {"sample": _indexed(ids), "metric": {"silhouette": 0}}
+    dtype = "int64" if name == PAIR else "float32"
+    cast = np.asarray(data, dtype=dtype)
+    expected = dict(data=cast.tolist(), dims=list(labels), labels=labels, axis_info={}, info=info, dtype=dtype)
+    assert out == expected
+    deviation = _differences(expected_log, log)
+    assert deviation <= LIMIT
+    folder = (SEED / proof["source"]).parent
+    _record(record_property, proof, parameters=p, case=dataset, inputs=before, provenance=src, aligned_ids=ids,
+            helper_sha256={k: _sha(folder / (k+".py")) for k in helpers},
+            expected=expected, output=out, expected_log=expected_log, log=log, reference=reference,
+            unrounded=data, cast_error=float(np.abs(np.asarray(data)-cast).max()),
+            metric="exact after indicated cast, max absolute error on unrounded log",
+            deviation=deviation, tolerance=LIMIT, conclusion="matched")
+
+
+@pytest.mark.parametrize("name", ["adjusted_rand", *PAIRED, *QUALITY, "silhouette"])
+@pytest.mark.parametrize("fault", ["fractional_code", "unknown_code", "duplicate_position", "infinite_code"])
+def test_cluster_label_preconditions(name, fault, record_property):
+    from src.core import ValidationError
+    from src.core.encoding import LabelEncoder
+
+    pytest.importorskip("sklearn")
+    step, proof = _source(name)
+    forms, p, ids, _, _, _, src = _public_case(name, "iris", "original")
+    ctx = _Context(**p)
+    f = forms[-1]
+    column = f.labels["label"]["b"]
+    data = (f.data if f.dims[0] == "sample" else f.data.T)[:, column]
+    encoder = LabelEncoder()
+    data[:] = encoder.fit_transform([f"group_{int(v)}" for v in data])
+    before = list(map(_snapshot, forms))
+    f.info["encoders"] = {"label": {"b": encoder}}
+    if fault == "duplicate_position":
+        f.labels["sample"]["alias"] = 0
+    else:
+        data[0] = {"fractional_code": .5, "unknown_code": 9, "infinite_code": np.inf}[fault]
+    with pytest.raises((StepError, ValidationError), match="code|multiple labels|finite") as exc:
+        step.run(ctx, forms)
+    assert not ctx
+    _record(record_property, proof, parameters=p, case=fault, provenance=src, original_inputs=before,
+            aligned_ids=ids, encoder=encoder.mapping, rejected=dict(fault=fault, index=0, reason=str(exc.value)),
+            conclusion="rejected")
+
+
+@pytest.mark.skipif(not os.getenv("OPERONSI_PARTITION_PROOF"), reason="Requires the two pinned wheels and an installed package")
 def test_released_partition_files_by_name(tmp_path, record_property):
+    from runtime_assets import supply_portable
     from test_codex_library_graph_live import _application, _change
     from test_codex_portable_peer_live import _release_sums
     from test_partition_graph import graph, raw, verify_run
@@ -319,21 +488,22 @@ def test_released_partition_files_by_name(tmp_path, record_property):
 
     pytest.importorskip("sklearn")
     pytest.importorskip("pandas")
-    archive = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"])
+    archive = Path(os.environ["OPERONSI_TEST_INITIATOR_ARCHIVE"])
     directory = archive.parent
-    assert _sha(directory / "SHA256SUMS.txt") == os.environ["OPERON_TEST_SUMS_SHA256"]
+    assert _sha(directory / "SHA256SUMS.txt") == os.environ["OPERONSI_TEST_SUMS_SHA256"]
     sums = _release_sums(directory)
-    out = Path(os.environ["OPERON_PARTITION_PROOF"])
+    out = Path(os.environ["OPERONSI_PARTITION_PROOF"])
     out.mkdir()
     app = _application(tmp_path, record_property)
     assert app.proof["mode"] == "portable" and app.proof["archive_sha256"] == sums[archive.name]
-    assert app.call("version")["build"] == int(os.environ["OPERON_TEST_CANVAS_BUILD"])
+    assert app.call("version")["build"] == int(os.environ["OPERONSI_TEST_CANVAS_BUILD"])
     libraries = {}
     for name in ("seed", "partition"):
-        wheel, = directory.glob(f"operon_library-operon-{name}-*.whl")
+        wheel, = directory.glob(f"operonsi_library-operonsi-{name}-*.whl")
         assert _sha(wheel) == sums[wheel.name]
         assert _change(app, "install", "--file", str(wheel))["digest"] == sums[wheel.name]
         libraries[wheel.name] = sums[wheel.name]
+    record_property("runtime_sha256", supply_portable(app, tmp_path))
     app.call("logout")
     app.login("alice", app.analyst)
     trials = {}

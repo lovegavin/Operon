@@ -98,7 +98,7 @@ def test_cancel_marks_a_running_operation(tmp_path):
 
 def test_prepare_runs_background_work_and_starts_a_job(tmp_path, monkeypatch):
     """POST /prepare must schedule the install without an event loop in the handler."""
-    from operon import environment_install
+    from operonsi import environment_install
 
     calls = []
 
@@ -128,7 +128,7 @@ def test_prepare_runs_background_work_and_starts_a_job(tmp_path, monkeypatch):
 
 
 def test_unknown_name_rejects_the_whole_prepare(tmp_path, monkeypatch):
-    from operon import environment_install
+    from operonsi import environment_install
 
     calls = []
 
@@ -145,7 +145,7 @@ def test_unknown_name_rejects_the_whole_prepare(tmp_path, monkeypatch):
 
 def test_prepare_accepts_the_environments_alias(tmp_path, monkeypatch):
     """The singular payload key must not silently queue every environment."""
-    from operon import environment_install
+    from operonsi import environment_install
 
     calls = []
 
@@ -171,7 +171,7 @@ def test_prepare_rejects_unknown_fields(tmp_path):
 
 def test_cancel_stops_a_running_installation(tmp_path, monkeypatch):
     """cancel() must reach the installer, not just relabel the operation."""
-    from operon import environment_install
+    from operonsi import environment_install
 
     started = {}
 
@@ -208,7 +208,7 @@ def test_cancel_stops_a_running_installation(tmp_path, monkeypatch):
 
 def _ready_plan(monkeypatch, name='openmm81'):
     """Make one environment look ready without touching the disk."""
-    from operon import environment_install
+    from operonsi import environment_install
 
     original = environment_install.plan
 
@@ -223,7 +223,7 @@ def _ready_plan(monkeypatch, name='openmm81'):
 
 def test_prepare_skips_a_ready_environment(tmp_path, monkeypatch):
     """Re-preparing a ready environment must not queue a rebuild."""
-    from operon import environment_install
+    from operonsi import environment_install
 
     calls = []
 
@@ -244,7 +244,7 @@ def test_prepare_skips_a_ready_environment(tmp_path, monkeypatch):
 
 
 def test_prepare_force_still_rebuilds_a_ready_environment(tmp_path, monkeypatch):
-    from operon import environment_install
+    from operonsi import environment_install
 
     calls = []
 
@@ -270,7 +270,7 @@ def test_prepare_force_still_rebuilds_a_ready_environment(tmp_path, monkeypatch)
 
 
 def test_retry_forces_a_rebuild_of_a_ready_environment(tmp_path, monkeypatch):
-    from operon import environment_install
+    from operonsi import environment_install
 
     calls = []
 

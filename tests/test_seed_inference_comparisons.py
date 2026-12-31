@@ -7,7 +7,7 @@ import inspect
 import json
 import math
 from pathlib import Path
-from statistics import mean, variance
+from statistics import variance
 
 import pytest
 
@@ -97,7 +97,6 @@ def _fixture(name, layout):
     if layout == "permuted":
         rows = [r[::-1] for r in rows]
     if layout == "missing":
-        # _matrix_common.matrix historically fills NaNs with the whole column mean before grouping.
         for i, j in [(0, 0), (7, 1), (28, 2)]:
             rows[i][j] = None
     order = list(range(len(rows)))
@@ -147,10 +146,13 @@ def _reference(name, data):
     order = list(dict.fromkeys(mapping.values()))
     result = []
     for col in zip(*data["rows"], strict=True):
-        center = mean(v for v in col if v is not None)
-        values = [v if v is not None else center for v in col]
-        groups = [[v for key, v in zip(data["observations"], values, strict=True) if mapping[key] == group]
-                  for group in order] if mapping else [values]
+        groups = [[v for key, v in zip(data["observations"], col, strict=True) if mapping[key] == group]
+                  for group in order] if mapping else [list(col)]
+        if name in ("sign_test", "ttest_paired", "wilcoxon", "friedman"):
+            complete = [row for row in zip(*groups, strict=True) if None not in row]
+            groups = list(zip(*complete, strict=True))
+        else:
+            groups = [[v for v in group if v is not None] for group in groups]
         if name == "sign_test":
             pairs = list(zip(*groups, strict=True))
             pos = sum(a > b for a, b in pairs)
@@ -225,7 +227,7 @@ def test_original_inference_against_external_call(name, layout, record_property)
                  reference=metadata, expected=target, metric="exact_binary32", tolerance_after_rounding=0,
                  reference_group_order=order, output_columns=columns,
                  scope="Historical matrix call only. Groups follow metadata appearance. Pairing follows row order. "
-                       "Null is represented by NaN and filled by column mean before grouping.",
+                       "Use observed values or complete pairs and blocks for each feature.",
                  limitations="No inference about suitability, group assignment, missing-data policy or other options.",
                  conclusion="incomplete")
     try:
@@ -253,10 +255,11 @@ def test_original_inference_against_external_call(name, layout, record_property)
         assert out.dims == [params["feature_dim"], "statistic"] and out.labels == labels
         assert not out.axis_info and math.isnan(out.info["missing_code"])
         info = {"missing_code": None}
-        if name in ("mood_median", "var_test"):
-            info["method"] = name
         assert proof["info"] == info
-        assert summary == _export(name, params, order, fields)
+        expected_export = _export(name, params, order, fields)
+        if layout == "missing" and name in ("shapiro", "normaltest"):
+            expected_export["n_used"] = [len(SAMPLES)-1] * len(fields)
+        assert summary == expected_export
         for original, used in zip(originals, inputs, strict=True):
             assert original.labels == used.labels and original.dims == used.dims
             assert original.info.keys() == used.info.keys() == {"missing_code"} and math.isnan(used.info["missing_code"])

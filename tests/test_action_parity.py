@@ -13,9 +13,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon import action_cli, action_mcp
+from operonsi import action_cli, action_mcp
 from test_studio_capsule_history import _snapshot, archive, studio
-from operon.action_registry import (
+from operonsi.action_registry import (
     ACTIONS,
     ActionError,
     GENERATED_PATH,
@@ -69,13 +69,13 @@ def _tokens(action) -> list[str]:
 @pytest.fixture(scope="session")
 def app_route_paths(tmp_path_factory) -> set[tuple[str, str]]:
     """Paths registered on the real studio app (the UI's own route table)."""
-    if os.environ.get("OPERON_PARITY_SKIP_APP") == "1":
-        pytest.skip("OPERON_PARITY_SKIP_APP=1")
+    if os.environ.get("OPERONSI_PARITY_SKIP_APP") == "1":
+        pytest.skip("OPERONSI_PARITY_SKIP_APP=1")
     pytest.importorskip("fastapi")
     from src.web.api import create_app
     from src.web.service import Settings
 
-    tmp = tmp_path_factory.mktemp("operon-parity")
+    tmp = tmp_path_factory.mktemp("operonsi-parity")
     app = create_app(Settings(tmp, tmp / "studio", REPO / "frontend" / "dist",
                               testing=True, code_root=REPO, desktop=True))
     return {(method, route.path) for route in app.routes for method in getattr(route, "methods", ())}
@@ -84,9 +84,9 @@ def app_route_paths(tmp_path_factory) -> set[tuple[str, str]]:
 @pytest.fixture(scope="session")
 def gateway_route_paths(app_route_paths, tmp_path_factory) -> set[tuple[str, str]]:
     """Paths registered on the loopback gateway app (a second, smaller app)."""
-    from operon.gateway_app import create_gateway_app
+    from operonsi.gateway_app import create_gateway_app
 
-    root = tmp_path_factory.mktemp("operon-gateway-parity")
+    root = tmp_path_factory.mktemp("operonsi-gateway-parity")
     app = create_gateway_app(root=root / "pool")
     return {(method, route.path) for route in app.routes for method in getattr(route, "methods", ())}
 
@@ -133,7 +133,7 @@ def test_current_root_and_retired_paths_never_become_generic_tools(tmp_path):
 
     routes = scanned_routes()
     current = {(row["method"], row["path"]) for row in routes if route_owner(row) == "root"}
-    app = create_app(tmp_path, accept_capsules=True)
+    app = create_app(tmp_path)
     assert current == {(method, route.path) for route in app.routes
                        for method in getattr(route, "methods", ()) if route.path not in
                        {app.openapi_url, app.docs_url, app.swagger_ui_oauth2_redirect_url, app.redoc_url}}
@@ -195,7 +195,7 @@ def test_cli_parses_catalogued_parameters():
 
 
 def test_cli_aliases_are_registry_driven():
-    from operon.cli import parser
+    from operonsi.cli import parser
 
     aliases = action_cli.alias_map()
     assert aliases, "no aliases declared"
@@ -240,8 +240,8 @@ def test_mcp_discovery_tool_finds_actions():
 def test_generated_layer_is_reproducible():
     content = _render_generated(derive_route_actions())
     assert GENERATED_PATH.read_text(encoding="utf-8") == content, (
-        "operon/action_routes_generated.py is stale: "
-        "run python -m operon.action_registry --sync-routes")
+        "operonsi/action_routes_generated.py is stale: "
+        "run python -m operonsi.action_registry --sync-routes")
     assert len(ROUTE_ACTIONS) == len(derive_route_actions())
 
 
@@ -277,7 +277,7 @@ def test_parity_report_matches_catalog():
 
 def test_registry_check_command_is_green():
     result = subprocess.run(
-        [sys.executable, "-m", "operon.action_registry", "--check", "--json"],
+        [sys.executable, "-m", "operonsi.action_registry", "--check", "--json"],
         cwd=REPO, capture_output=True, text=True, timeout=180)
     assert result.returncode == 0, result.stdout + result.stderr
     assert '"ok": true' in result.stdout
@@ -322,7 +322,7 @@ def _group_verbs(root, group: str) -> set[str]:
 
 def test_check_exit_code_is_nonzero_when_errors_exist(monkeypatch):
     """`--check` must fail the process whenever it reports an error."""
-    from operon import action_registry as registry
+    from operonsi import action_registry as registry
 
     # Real check() path: a stale generated layer is an error, so the process fails.
     monkeypatch.setattr(registry, "_generated_is_stale", lambda root=None: True)
@@ -335,7 +335,7 @@ def test_check_exit_code_is_nonzero_when_errors_exist(monkeypatch):
 
 def test_scanner_recurses_into_new_web_packages(tmp_path):
     """A route package added under src/web/ joins the catalog without a scanner edit."""
-    from operon import action_registry as registry
+    from operonsi import action_registry as registry
 
     nested = tmp_path / "src/web/nested/new_api.py"
     nested.parent.mkdir(parents=True)
@@ -351,7 +351,7 @@ def test_scanner_recurses_into_new_web_packages(tmp_path):
 
 
 def test_every_route_module_under_src_web_is_scanned():
-    from operon import action_registry as registry
+    from operonsi import action_registry as registry
 
     scanned = {path.resolve() for path in registry._route_files()}
     modules = [path for path in (REPO / "src/web").rglob("*.py")
@@ -363,7 +363,7 @@ def test_every_route_module_under_src_web_is_scanned():
 
 def test_route_accounting_reconciles_with_the_scanner(tmp_path):
     """Legacy duplicate paths are counted, not silently folded into actions."""
-    from operon import action_registry as registry
+    from operonsi import action_registry as registry
 
     api = tmp_path / "src/web/dup_api.py"
     api.parent.mkdir(parents=True)
@@ -391,74 +391,38 @@ def test_route_accounting_reconciles_with_the_scanner(tmp_path):
     assert report["retired_routes"] >= 4
 
 
-def test_history_tools_use_real_studio_and_recheck_revoked_key(studio, archive, tmp_path, monkeypatch):
+@pytest.mark.parametrize("role", ["owner", "admin", "user"])
+def test_history_scopes_cannot_override_private_workspaces(studio, archive, tmp_path, monkeypatch, role):
     from mcp.server.fastmcp import FastMCP
-    from mcp.shared.memory import create_connected_server_and_client_session
     from pool_history import history, snapshot
-    from test_studio_capsule_history import CAP, _login
+    from test_studio_capsule_history import _login
 
-    monkeypatch.delenv("OPERON_MCP_ACTIONS", raising=False)
+    monkeypatch.delenv("OPERONSI_MCP_ACTIONS", raising=False)
     accounts = studio.app.state.accounts
-    studio.headers.update(_login(studio, "admin"))
+    studio.headers.update(_login(studio, role))
     admission = tmp_path / "admission"
-    saved = history(admission, "tree-a", "asset", {"id": "sensitive"})
+    history(admission, "tree-a", "asset", {"id": "sensitive"})
     before = _snapshot(archive), snapshot(admission / "pool")
-    expected = {"studio.capsules", "studio.capsule_show", "studio.capsule_asset_plan", "studio.remote_jobs",
-                "pool.plan_list", "pool.plan_get", "pool.instruction_issue"}
-    issued = accounts.issue_mcp_key("admin", scope=",".join(sorted(expected)))
-    client = SimpleNamespace(scopes=["context", "edit"], http=studio, mcp_key=issued["key"],
-                             account={"username": "admin", "role": "admin", "status": "active"})
-    server = FastMCP("operon-history")
-    names = action_mcp.register_action_tools(server, client)
-    assert set(names) == {name.replace(".", "_") for name in expected}
-
-    async def journey():
-        async with create_connected_server_and_client_session(server) as session:
-            tools = {tool.name: tool.inputSchema for tool in (await session.list_tools()).tools}
-            assert set(tools) == set(names) | {"operon_actions"}
-            assert tools["pool_instruction_issue"]["properties"]["op"]["const"] == "asset.query"
-
-            async def call(name, **args):
-                reply = await session.call_tool(name, args)
-                assert not reply.isError, reply.content
-                assert "sensitive" not in str(reply.content)
-                return json.loads(reply.content[0].text)
-
-            assert {row["id"] for row in (await call("operon_actions"))["actions"]} == expected
-            listing = (await call("studio_capsules"))["result"]
-            assert listing["capsules"][0]["capsule_id"] == CAP
-            assert not (await call("studio_capsule_show", capsule_id=CAP))["result"]["runnable"]
-            assert (await call("studio_capsule_asset_plan", capsule_id=CAP))["result"]["bytes"] > 0
-            assert (await call("studio_remote_jobs"))["result"]["jobs"][0]["job_id"] == "job-1"
-            query = (await call("pool_plan_list", scope="asset", tree="tree-a"))["result"]
-            assert query == action_cli.run_action("pool.plan_list", ["--scope", "asset", "--tree", "tree-a"], client)
-            assert query["plans"][0]["plan_id"] == saved["plan_id"]
-            document = (await call("pool_plan_get", tree_fp="tree-a", scope="asset", sha=saved["plan_sha256"]))["result"]
-            assert document["plan_id"] == saved["plan_id"]
-            answer = await call("pool_instruction_issue", op="asset.query", plan_id=saved["plan_id"])
-            assert answer["result"]["result"]["count"] == 0
-            for op in ("asset.install", "capsule.run", "run"):
-                rejected = await session.call_tool("pool_instruction_issue", {"op": op, "plan_id": saved["plan_id"]})
-                assert rejected.isError
-            client.scopes = ["context"]
-            assert (await call("operon_actions"))["count"] == len(expected) - 1
-            assert (await session.call_tool("pool_instruction_issue", {
-                "op": "asset.query", "plan_id": saved["plan_id"]})).isError
+    requested = {"studio.capsules", "studio.capsule_show", "studio.capsule_asset_plan", "studio.remote_jobs",
+                 "pool.plan_list", "pool.plan_get", "pool.instruction_issue"}
+    issued = accounts.issue_mcp_key(role, scope=",".join(sorted(requested)))
+    client = SimpleNamespace(scopes=["context", "edit"], http=studio, mcp_key=issued["key"], accounts=accounts)
+    assert action_mcp.principal_for(client)["username"] == role
+    for active in (True, False):
+        if not active:
             accounts.revoke_mcp_key(issued["key_id"])
-            assert (await call("operon_actions"))["actions"] == []
-            for name in ("studio_capsules", "pool_plan_list"):
-                rejected = await session.call_tool(name, {})
-                assert rejected.isError and CAP not in str(rejected.content)
-
-    asyncio.run(journey())
+        assert action_mcp.register_action_tools(FastMCP("operonsi-history"), client) == []
+        for action in requested:
+            response = action_mcp.handle_call(action, {}, client)
+            assert response["status"] == "error" and "sensitive" not in str(response)
     assert before == (_snapshot(archive), snapshot(admission / "pool"))
 
 
 def test_history_without_bound_admin_and_generated_aliases_deny_before_http(tmp_path, monkeypatch):
-    from operon.accounts import Accounts
+    from operonsi.accounts import Accounts
 
-    monkeypatch.delenv("OPERON_ROOT", raising=False)
-    monkeypatch.delenv("OPERON_MCP_KEY", raising=False)
+    monkeypatch.delenv("OPERONSI_ROOT", raising=False)
+    monkeypatch.delenv("OPERONSI_MCP_KEY", raising=False)
     accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
     accounts.create("viewer", "agent")
     accounts.create("owner", "owner")

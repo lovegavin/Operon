@@ -14,8 +14,8 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import pytest
 
-from operon.capsules import interpreter, python_runtime, validation
-from operon.libraries.package import read_library_wheel, wheel_filename
+from operonsi.capsules import interpreter, python_runtime, validation
+from operonsi.libraries.package import read_library_wheel, wheel_filename
 from runtime_assets import install
 from test_source_axis_projection import _compare
 from test_source_matrix_statistics import CASES, STANDARD, _fixture, _options
@@ -54,9 +54,9 @@ TOLERANCE = dict(exact=(0, 0), binary32=(1e-28, 2e-6), score=(2e-7, 2e-6), doubl
 
 @pytest.fixture(scope="module")
 def packaged(isolated_runtime):
-    if not os.getenv("OPERON_TEST_LIBRARY_DIR"):
+    if not os.getenv("OPERONSI_TEST_LIBRARY_DIR"):
         pytest.skip("Requires independently supplied release wheels")
-    folder = Path(os.environ["OPERON_TEST_LIBRARY_DIR"])
+    folder = Path(os.environ["OPERONSI_TEST_LIBRARY_DIR"])
     with TemporaryDirectory() as cache:
         root = Path(cache).resolve()
         data = root / "data"
@@ -65,8 +65,8 @@ def packaged(isolated_runtime):
         entries = {}
         for name in ROWS:
             cpm = name == "cpm"
-            library = ("operon-matrix", "1.3.0") if cpm else ("operon-seed", "2.7.0")
-            key = (*library, "matrix.cpm" if cpm else "operon-seed." + name)
+            library = ("operonsi-matrix", "1.3.0") if cpm else ("operonsi-seed", "2.7.0")
+            key = (*library, "matrix.cpm" if cpm else "operonsi-seed." + name)
             path = folder / wheel_filename(*library)
             files = read_library_wheel(path)["files"]
             parts = {k: files[name + "/" + k] for k in ("operator.py", "operator.json", "operator.md",

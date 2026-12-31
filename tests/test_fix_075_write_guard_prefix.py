@@ -36,7 +36,7 @@ def test_prefixed_allow_root_accepts_plain_candidate(tmp_path):
     result = _run(
         tmp_path,
         f"""
-        from operon.job_paths import install_write_guard
+        from operonsi.job_paths import install_write_guard
         install_write_guard({str(run)!r}, allow=[{allow_repr}])
         with open({str(scratch / 'ok.txt')!r}, 'w', encoding='utf-8') as stream:
             stream.write('fine')
@@ -58,7 +58,7 @@ def test_outside_both_roots_is_still_rejected(tmp_path):
     result = _run(
         tmp_path,
         f"""
-        from operon.job_paths import install_write_guard
+        from operonsi.job_paths import install_write_guard
         install_write_guard({str(run)!r}, allow=[{allow_repr}])
         try:
             open({str(outside)!r}, 'w', encoding='utf-8').close()

@@ -49,7 +49,7 @@ def _candidates(
 
 
 class PrimerDesignStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "primer_design.parameters.json"
     definition = {
         'protocol_revision': '1.0',

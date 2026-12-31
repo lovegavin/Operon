@@ -22,7 +22,7 @@ from ._tree_build_common import TreeNode, _InternalNamer, build_tree_form, dista
 
 
 class NeighborJoiningStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'neighbor_joining.NeighborJoiningStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

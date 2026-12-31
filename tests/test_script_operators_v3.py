@@ -1,7 +1,7 @@
 from pathlib import Path
 import pytest
 
-from operon.script_operators import inspect_script, extract_parameters, execute_script, parameter_candidates, inspect_script_environment
+from operonsi.script_operators import inspect_script, extract_parameters, execute_script, parameter_candidates, inspect_script_environment
 
 CODE = '''# input: data file.txt
 # output: result file.txt
@@ -67,7 +67,7 @@ def test_hash_tampering_and_missing_dependency(tmp_path):
     path = tmp_path / 'script.py'
     path.write_text('# output: result file.txt\n')
     snapshot = inspect_script(path)
-    snapshot['dependencies'] = ['operon-impossible-missing-package-test==999']
+    snapshot['dependencies'] = ['operonsi-impossible-missing-package-test==999']
     assert inspect_script_environment(snapshot)['status'] == 'failed'
     snapshot['code'] += 'pass\n'
     with pytest.raises(ValueError, match='hash'):
@@ -112,10 +112,10 @@ def test_promoted_provider_static_package_and_real_worker(tmp_path, monkeypatch)
     import json
     import subprocess
     import sys
-    from operon.script_operators import export_script_package
-    from operon.developer import check_source, embed_manifest
-    from operon.dropins import write_wheel
-    from operon.plugins import PluginManager
+    from operonsi.script_operators import export_script_package
+    from operonsi.developer import check_source, embed_manifest
+    from operonsi.dropins import write_wheel
+    from operonsi.plugins import PluginManager
     monkeypatch.setenv('TEMP', str(tmp_path))
     monkeypatch.setenv('TMP', str(tmp_path))
     source = tmp_path / 'repeat.py'
@@ -124,10 +124,10 @@ def test_promoted_provider_static_package_and_real_worker(tmp_path, monkeypatch)
     project = tmp_path / 'project'
     exported = export_script_package(snapshot, project, operator_id='lab.repeat_text', title='Repeat text', category='data')
     manifest = check_source(project)
-    from operon import __version__
+    from operonsi import __version__
     from packaging.requirements import Requirement
     host = next(Requirement(text) for text in manifest['dependencies']
-                if Requirement(text).name == 'operon-studio')
+                if Requirement(text).name == 'operonsi-studio')
     assert host.specifier.contains(__version__, prereleases=True)
     descriptor = manifest['descriptors'][0]
     assert descriptor['id'] == 'lab.repeat_text'
@@ -160,8 +160,8 @@ def test_promoted_provider_static_package_and_real_worker(tmp_path, monkeypatch)
     data.write_text('x')
     code = '''import sys,json
 from pathlib import Path
-from operon.targets import activate
-from operon.plugins import load_runtime
+from operonsi.targets import activate
+from operonsi.plugins import load_runtime
 state=json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
 state['_runtime_root']=str(Path(sys.argv[1]).parent)
 activate(state); load_runtime(state)

@@ -1,6 +1,6 @@
 """K08 tests require an actual, disposable PostgreSQL 17 database.
 
-Set OPERON_TEST_POSTGRES_DSN to opt in. Every run owns a random schema; no
+Set OPERONSI_TEST_POSTGRES_DSN to opt in. Every run owns a random schema; no
 SQLite substitute is accepted. Missing infrastructure is an unmet gate.
 """
 from contextlib import contextmanager
@@ -11,11 +11,11 @@ import uuid
 
 import pytest
 
-from operon.contracts.run_plan import CodeRef, InvocationSpec, PlacementPolicy, ResourceRequestSpec, RunPlan, TargetSpec, UnitSpec
-from operon.cluster.postgres import DatabaseConfig, Leadership, Postgres
-from operon.cluster.receipts import AdmissionLimits, ClusterError, LeadershipLost, Observation
-from operon.cluster.repository import ClusterRepository
-from operon.engine.contracts import BusyError, CommitOutcomeUnknown, IdempotencyConflictError, StaleRevisionError
+from operonsi.contracts.run_plan import CodeRef, InvocationSpec, PlacementPolicy, ResourceRequestSpec, RunPlan, TargetSpec, UnitSpec
+from operonsi.cluster.postgres import DatabaseConfig, Leadership, Postgres
+from operonsi.cluster.receipts import ClusterError, LeadershipLost, Observation
+from operonsi.cluster.repository import ClusterRepository
+from operonsi.engine.contracts import BusyError, CommitOutcomeUnknown, IdempotencyConflictError, StaleRevisionError
 
 
 def plan():
@@ -28,13 +28,13 @@ def plan():
 
 @pytest.fixture
 def database():
-    dsn = os.environ.get('OPERON_TEST_POSTGRES_DSN')
+    dsn = os.environ.get('OPERONSI_TEST_POSTGRES_DSN')
     if not dsn:
-        pytest.skip('K08 real PostgreSQL 17 gate NOT RUN: OPERON_TEST_POSTGRES_DSN is not set')
+        pytest.skip('K08 real PostgreSQL 17 gate NOT RUN: OPERONSI_TEST_POSTGRES_DSN is not set')
     psycopg = pytest.importorskip('psycopg', reason='K08 pinned psycopg extra unavailable')
     pytest.importorskip('psycopg_pool', reason='K08 pinned psycopg_pool extra unavailable')
     from psycopg import sql
-    schema = 'operon_test_' + uuid.uuid4().hex
+    schema = 'operonsi_test_' + uuid.uuid4().hex
     with psycopg.connect(dsn, autocommit=True) as admin:
         assert admin.info.server_version // 10000 == 17
         admin.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(schema)))
@@ -68,21 +68,20 @@ def test_same_key_concurrent_admission_is_one_transaction(database):
     with database.connection() as connection:
         assert connection.execute('SELECT count(*) AS n FROM runs').fetchone()['n'] == 1
         assert connection.execute('SELECT count(*) AS n FROM outbox').fetchone()['n'] == 1
-        usage = connection.execute('SELECT * FROM quota_usage').fetchone()
-        assert usage['runs'] == usage['units'] == usage['retained_requests'] == 1
+        assert connection.execute('SELECT count(*) AS n FROM requests').fetchone()['n'] == 1
 
 
-def test_replay_precedes_quota_and_conflict_is_explicit(database):
-    repository = ClusterRepository(database, limits=AdmissionLimits(runs=1))
+def test_replay_and_independent_submissions_with_conflicting_ids(database):
+    repository = ClusterRepository(database)
     frozen = plan()
     receipt = repository.submit(principal='alice', request_id='one', plan=frozen)
     assert repository.submit(principal='alice', request_id='one', plan=frozen) == receipt
-    with pytest.raises(BusyError):
-        repository.submit(principal='alice', request_id='two', plan=frozen)
+    other = repository.submit(principal='alice', request_id='two', plan=frozen)
+    assert other['run_id'] != receipt['run_id']
     changed = frozen.model_copy(update={'parameters_digest': 'c' * 64}).with_identity()
     with pytest.raises(IdempotencyConflictError):
         repository.submit(principal='alice', request_id='one', plan=changed)
-    assert repository.request('alice', 'two') is None
+    assert repository.request('alice', 'two') == other
 
 
 def test_real_rollback_leaves_no_admission(database):
@@ -120,7 +119,7 @@ def test_lost_commit_reply_requires_lookup_of_real_committed_receipt(database, m
 
 
 def test_migration_checksum_and_newer_binary_guard(database, tmp_path):
-    source = Path(__file__).parents[1] / 'operon' / 'cluster' / 'migrations'
+    source = Path(__file__).parents[1] / 'operonsi' / 'cluster' / 'migrations'
     for migration in source.glob('*.sql'):
         (tmp_path / migration.name).write_bytes(migration.read_bytes() + b'\n-- changed\n')
     with pytest.raises(ClusterError, match='checksum'):
@@ -163,8 +162,8 @@ def test_lost_submit_receipt_is_pinned_to_same_host_and_key(database, leader):
             controller_id='cluster', epoch=leader.epoch, expected_revision=3, payload={})
 
 
-def test_cancel_unstarted_run_releases_quota_but_preserves_request(database):
-    repository = ClusterRepository(database, limits=AdmissionLimits(runs=1))
+def test_cancel_unstarted_run_preserves_request(database):
+    repository = ClusterRepository(database)
     receipt = repository.submit(principal='alice', request_id='one', plan=plan())
     assert repository.cancel('alice', receipt['run_id'])['state'] == 'cancelled'
     assert repository.request('alice', 'one') == receipt

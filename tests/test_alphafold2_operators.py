@@ -179,7 +179,7 @@ def test_alphafold2_predict_returns_the_ranked_model(tmp_path, monkeypatch, chec
     fasta = tmp_path / "query.fasta"
     fasta.write_text(">query\nMKTAYIAKQR\n", encoding="utf-8")
     output = tmp_path / "af2"
-    monkeypatch.setenv("OPERON_ALPHAFOLD2_HOME", str(checkout["home"]))
+    monkeypatch.setenv("OPERONSI_ALPHAFOLD2_HOME", str(checkout["home"]))
 
     ctx, artifact = _execute(
         Alphafold2PredictStep(),
@@ -236,7 +236,7 @@ def test_alphafold2_predict_forwards_non_default_models(tmp_path, monkeypatch, c
     fasta = tmp_path / "query.fasta"
     fasta.write_text(">query\nMKTAYIAKQR\n", encoding="utf-8")
     output = tmp_path / "af2"
-    monkeypatch.setenv("OPERON_ALPHAFOLD2_HOME", str(checkout["home"]))
+    monkeypatch.setenv("OPERONSI_ALPHAFOLD2_HOME", str(checkout["home"]))
 
     _, artifact = _execute(
         Alphafold2PredictStep(),
@@ -276,11 +276,11 @@ def test_alphafold2_predict_without_data_dir_names_the_variable(
 ):
     fasta = tmp_path / "query.fasta"
     fasta.write_text(">query\nMKTAYIAKQR\n", encoding="utf-8")
-    monkeypatch.setenv("OPERON_ALPHAFOLD2_HOME", str(checkout["home"]))
-    monkeypatch.delenv("OPERON_ALPHAFOLD2_DATA", raising=False)
-    monkeypatch.delenv("OPERON_ALPHAFOLD_DATA", raising=False)
+    monkeypatch.setenv("OPERONSI_ALPHAFOLD2_HOME", str(checkout["home"]))
+    monkeypatch.delenv("OPERONSI_ALPHAFOLD2_DATA", raising=False)
+    monkeypatch.delenv("OPERONSI_ALPHAFOLD_DATA", raising=False)
 
-    with pytest.raises(StepError, match="OPERON_ALPHAFOLD2_DATA"):
+    with pytest.raises(StepError, match="OPERONSI_ALPHAFOLD2_DATA"):
         _execute(
             Alphafold2PredictStep(),
             tmp_path,
@@ -298,7 +298,7 @@ def test_alphafold2_batch_predict_writes_a_summary(tmp_path, monkeypatch, checko
     extra = tmp_path / "gamma.fa"
     extra.write_text(">gamma\nMKTAY\n", encoding="utf-8")
     output = tmp_path / "batch"
-    monkeypatch.setenv("OPERON_ALPHAFOLD2_HOME", str(checkout["home"]))
+    monkeypatch.setenv("OPERONSI_ALPHAFOLD2_HOME", str(checkout["home"]))
 
     _, artifact = _execute(
         Alphafold2BatchPredictStep(),
@@ -422,7 +422,7 @@ def test_alphafold2_msa_search_converts_stockholm_to_a3m(tmp_path, checkout):
 
 
 def test_the_four_operators_declare_the_alphafold2_environment():
-    from operon_sdk.declarations import compile_declaration, source_declarations
+    from operonsi_sdk.declarations import compile_declaration, source_declarations
 
     for operator_id, class_name in OPERATORS.items():
         path = OPERATOR_DIR / f"{operator_id}.py"
@@ -449,7 +449,7 @@ def test_the_four_operators_declare_the_alphafold2_environment():
 
 def test_environment_metadata_lists_the_alphafold2_family():
     assignments = json.loads(
-        (ROOT / "library/seed/operon/environment_assignments.json").read_text(
+        (ROOT / "library/seed/operonsi/environment_assignments.json").read_text(
             encoding="utf-8"
         )
     )
@@ -457,7 +457,7 @@ def test_environment_metadata_lists_the_alphafold2_family():
         assert assignments["operators"][operator_id] == "alphafold2"
 
     environments = json.loads(
-        (ROOT / "library/seed/operon/environments.json").read_text(encoding="utf-8")
+        (ROOT / "library/seed/operonsi/environments.json").read_text(encoding="utf-8")
     )
     card = environments["environments"]["alphafold2"]
     assert card["planned"] is False
@@ -471,7 +471,7 @@ def test_environment_metadata_lists_the_alphafold2_family():
         (OPERATOR_DIR / "resources.json").read_text(encoding="utf-8")
     )
     record = next(item for item in resources["resources"] if item["id"] == "alphafold2")
-    assert record["env"] == "OPERON_ALPHAFOLD_DATA"
+    assert record["env"] == "OPERONSI_ALPHAFOLD_DATA"
     units = {unit["name"]: unit for unit in record["units"]}
     assert {
         "params",
@@ -488,5 +488,5 @@ def test_environment_metadata_lists_the_alphafold2_family():
         str(name) for unit in record["units"] for name in (unit.get("files") or [])
     }
     resource = common.load_resources(OPERATOR_DIR / "resources.json")["alphafold2"]
-    assert resource.env == "OPERON_ALPHAFOLD_DATA"
+    assert resource.env == "OPERONSI_ALPHAFOLD_DATA"
     assert set(common.expected_files(resource)) == declared

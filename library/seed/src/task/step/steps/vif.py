@@ -10,7 +10,7 @@ from ._matrix_common import matrix
 
 
 class VifStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'vif.VifStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

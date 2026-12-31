@@ -98,7 +98,7 @@ def encode_generated(sequence: str, operator: str) -> tuple[Form, dict]:
 class Esm3SequenceGenerationStep(Step):
     """Sample a protein sequence from an ESM-3 masked prompt."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "esm3_sequence_generation.Esm3SequenceGenerationStep.parameters.json"
 
     definition = {

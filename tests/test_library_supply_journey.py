@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from operon import analysis
-from operon.accounts import Accounts
-from operon.assets import blob_store
-from operon.capsules import frozen, interpreter
-from operon.libraries import (LibraryError, build_library_wheel, deploy_assets, fetch_library_assets,
+from operonsi import analysis
+from operonsi.accounts import Accounts
+from operonsi.assets import blob_store
+from operonsi.capsules import frozen, interpreter
+from operonsi.libraries import (LibraryError, build_library_wheel, deploy_assets, fetch_library_assets,
                               fetch_status, install_library, show_operator,
                               verify_library_assets)
 from library_fixtures import csv_writer, measure_reader, table_companions
@@ -28,7 +28,7 @@ from scripts.build_operator_runtime import FILENAME, SIZE, SHA256, runtime_decla
 CODES = b"code,region\n002,Africa\n009,Oceania\n019,Americas\n142,Asia\n150,Europe\n"
 SALES = b"store,turnover\nA,31\nB,45\n"
 VERSION = "1.9.0"
-TRUSTED = "1.4.1"
+TRUSTED = "1.4.2"
 ARGS = ("--library", "tables", "--version", TRUSTED)
 
 
@@ -138,7 +138,7 @@ def test_installed_mixed_library_offline_deployment_then_real_frozen_lookup(
     package = _package(tmp_path, base, name="tables", version=TRUSTED)
     # Use a client with only the three basic operators. M49 must come from this wheel.
     app = tmp_path / "app"
-    for folder in ("operon", "operon_sdk", "src"):
+    for folder in ("operonsi", "operonsi_sdk", "src"):
         shutil.copytree(routes.ROOT / folder, app / folder, ignore=shutil.ignore_patterns("__pycache__", "*.md"))
     shutil.copytree(analysis.TABLES, app / "library/tables", ignore=shutil.ignore_patterns("table.m49_region"))
     monkeypatch.setattr(routes, "ROOT", app)
@@ -386,7 +386,7 @@ def test_same_paths_and_lengths_across_two_library_versions_keep_frozen_bytes(tm
 
 
 def test_default_fetch_preserves_offline_files_for_two_installed_versions(tmp_path, local_mirror, record_property):
-    from operon import mcp_server
+    from operonsi import mcp_server
 
     base, files, calls = local_mirror
     files.update({"/backup/codes.csv": CODES, "/codes.csv": CODES, "/sales.csv": SALES})

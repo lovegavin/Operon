@@ -26,12 +26,12 @@ def _function(name: str) -> str:
     return matches[-1].group(0)
 
 
-def test_capsules_page_warms_root_targets_before_first_render() -> None:
+def test_capsules_page_loads_personal_files_before_history_without_delegation() -> None:
     body = _function("loadCapsulesPage")
-    warm = body.index("await loadRootTargets();")
-    load = body.index("await loadCapsules();")
-    assert warm < load
-    assert body.count("loadRootTargets") == 1
+    assert body.index("showCapsuleFiles();") < body.index("await loadCapsules();")
+    assert "loadRootTargets" not in body
+    assert "epoch === state.sessionEpoch" in body and "choice === capsulePage.choice" in body
+    assert "refreshRunCapsules()" in _function("loadCapsules")
 
 
 def test_canvas_pool_uses_account_revision_counts_without_opening_each_graph() -> None:
@@ -44,4 +44,4 @@ def test_canvas_pool_uses_account_revision_counts_without_opening_each_graph() -
         assert f"Number.isInteger(row.{field})" in _function("validGraphRows")
         assert f"row.{field}" in _function("renderCanvasSavedGraphs")
     assert "state.sessionEpoch" in body and "catch (error)" in body
-    assert 'runQuery("analysis.show", {revision})' in _function("loadCanvasSavedGraph")
+    assert 'runQuery("analysis.show", {revision, graph_inputs:true})' in _function("loadCanvasSavedGraph")

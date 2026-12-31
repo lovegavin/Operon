@@ -41,7 +41,7 @@ from src.task.step.steps._plot_helpers import save_figure, setup_style, figure_r
 
 class VolcanoStep(Step):
     """Draw a volcano plot."""
-    provider = 'operon-plots'
+    provider = 'operonsi-plots'
     parameters_file = 'volcano.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -121,7 +121,8 @@ class VolcanoStep(Step):
                     f"Available: {form.dims}"
                 )
 
-        feat_axis = form.dims.index(dim)
+        if dim == stat_dim:
+            raise StepError("volcano: expected distinct axes")
         stat_axis = form.dims.index(stat_dim)
         stat_labels = form.labels.get(stat_dim, {})
         for lbl, name in ((lfc_label, "lfc_label"), (p_label, "p_label")):
@@ -150,6 +151,8 @@ class VolcanoStep(Step):
             pos_to_label.get(i, f"#{i}") for i in range(lfc.shape[0])
         ]
 
+        if ((p < 0) | (p > 1)).any():
+            raise StepError("volcano: invalid probability")
         valid = (
             np.isfinite(lfc)
             & np.isfinite(p)
@@ -218,7 +221,7 @@ class VolcanoStep(Step):
         if label_top > 0:
             # Rank by P ascending; annotate the top N.
             p_v = p[valid]
-            order = np.argsort(p_v)
+            order = np.argsort(p_v, kind="stable")
             top_idx = order[:label_top]
             for i in top_idx:
                 ax.annotate(

@@ -66,7 +66,7 @@ def ligand_rmsd_series(frames: np.ndarray, receptor: np.ndarray, ligand: np.ndar
 
 
 class StructureMdLigandRmsdStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_md_ligand_rmsd.StructureMdLigandRmsdStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

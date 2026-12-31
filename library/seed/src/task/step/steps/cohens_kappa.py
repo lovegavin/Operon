@@ -7,14 +7,14 @@ from statsmodels.stats.inter_rater import cohens_kappa
 from src.core import StepError
 from src.task.context import Context
 from src.task.step.base import Step
-from ._stats20_common import scalar_form, table
+from ._stats20_common import paired_counts, scalar_form
 
 
 _NAMES = ["kappa", "std_kappa", "z", "p", "ci_low", "ci_high"]
 
 
 class CohensKappaStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'cohens_kappa.CohensKappaStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -50,14 +50,10 @@ class CohensKappaStep(Step):
      'description': "Cohen's kappa：接收 1 个输入，输出 Form；主要参数：Row Dim、Col Dim、Weights。"}
 
     def run(self, ctx: Context, inputs) -> None:
-        data, rows, cols = table(
+        data = paired_counts(
             inputs[0], ctx.step_params.get("row_dim", "rater_a"),
             ctx.step_params.get("col_dim", "rater_b"), "cohens_kappa",
         )
-        if data.ndim != 2 or data.shape[0] != data.shape[1]:
-            raise StepError("cohens_kappa: the contingency table must be square")
-        if np.any(data < 0):
-            raise StepError("cohens_kappa: cell counts must be non-negative")
         weights = str(ctx.step_params.get("weights", "none"))
         if weights not in {"none", "linear", "quadratic"}:
             raise StepError(

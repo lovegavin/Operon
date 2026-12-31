@@ -2,17 +2,17 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Win32;
 
-namespace Operon.Desktop;
+namespace OperonSI.Desktop;
 
 internal static class RuntimePreferences
 {
     // Bootstrap only, independent of canvas profiles. Keep this tiny contract in
-    // sync with operon/runtime.py; profile resolution still belongs to Python.
+    // sync with operonsi/runtime.py; profile resolution still belongs to Python.
     internal static string UserHome => Environment.GetEnvironmentVariable("USERPROFILE")
         is { Length: > 0 } home ? home : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     internal static string FilePath => Path.GetFullPath(
-        Environment.GetEnvironmentVariable("OPERON_RUNTIME_CONFIG") is { Length: > 0 } value
-            ? value : ".operon/runtime.json", UserHome);
+        Environment.GetEnvironmentVariable("OPERONSI_RUNTIME_CONFIG") is { Length: > 0 } value
+            ? value : ".operonsi/runtime.json", UserHome);
 
     internal static string? Read()
     {

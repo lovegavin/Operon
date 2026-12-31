@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 from types import SimpleNamespace
-import operon
+import operonsi
 from src.web.remote_service import RemoteManager
 
 
@@ -16,7 +16,7 @@ def test_upgrade_drops_catalogue_from_another_application(tmp_path):
     stale = manager.directory / 'srv.catalog.json'
     stale.write_text(json.dumps({'build': {'application': {'version': '5.1.9'}}}), encoding='utf-8')
     current = manager.directory / 'live.catalog.json'
-    current.write_text(json.dumps({'build': {'application': {'version': operon.__version__}}}), encoding='utf-8')
+    current.write_text(json.dumps({'build': {'application': {'version': operonsi.__version__}}}), encoding='utf-8')
     fresh = RemoteManager(SimpleNamespace(directory=tmp_path / 'state'))
     assert not stale.exists()
     assert current.exists()

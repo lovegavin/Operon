@@ -25,7 +25,7 @@ from ._stats20_common import scalar_form
 
 
 class RobinsonFouldsStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'robinson_foulds.RobinsonFouldsStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

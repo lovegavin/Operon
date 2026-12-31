@@ -22,7 +22,7 @@ def mount_plugins(app, service):
         result["packages"] = [{**p, "source_managed": p["name"] in source_managed} for p in state["packages"]]
         result["bundled_packages"] = service.plugins.bundled_state()["packages"]
         result["inbox"] = str(service.plugins.inbox)
-        from operon.source_library import directories
+        from operonsi.source_library import directories
         result["source_directories"] = {kind: str(path) for kind, path in directories(service.plugins.source_root).items()}
         result['dependencies'] = service.dependencies.snapshot()
         return result
@@ -40,7 +40,7 @@ def mount_plugins(app, service):
             elif action:
                 await asyncio.to_thread(service.plugins.manage, name, action)
             else:
-                from operon.library_install import is_library_archive
+                from operonsi.library_install import is_library_archive
                 result = await asyncio.to_thread(service.plugins.install, wheel, remove=remove)
                 if wheel is not None and is_library_archive(wheel):
                     operations[key]["result"] = result
@@ -115,7 +115,7 @@ def mount_plugins(app, service):
     @app.post("/api/plugins/open-folder")
     def open_folder(payload: dict):
         # The request cannot select arbitrary paths or executable files.
-        from operon.source_library import directories
+        from operonsi.source_library import directories
         paths = {**directories(service.plugins.source_root), "extra": service.plugins.inbox}
         kind = payload.get("kind", "operator")
         if not isinstance(kind, str) or kind not in paths:

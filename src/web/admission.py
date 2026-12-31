@@ -95,7 +95,7 @@ def cpu_capacity():
 
 def gpu_capacity():
     """Return the number of visible NVIDIA devices (0 when unavailable)."""
-    override = os.environ.get('OPERON_GPU_COUNT')
+    override = os.environ.get('OPERONSI_GPU_COUNT')
     if override is not None:
         try:
             return max(0, int(override))
@@ -114,8 +114,8 @@ def gpu_capacity():
 class HostAdmission:
     def __init__(self, directory=None, *, available_bytes=None, cpu_threads=None, gpu_devices=None,
                  preserve_snapshot=False):
-        self.directory = Path(directory or os.environ.get('OPERON_ADMISSION_DIR') or
-                              Path.home() / '.operon' / 'admission' / socket.gethostname())
+        self.directory = Path(directory or os.environ.get('OPERONSI_ADMISSION_DIR') or
+                              Path.home() / '.operonsi' / 'admission' / socket.gethostname())
         self.path = self.directory / 'resources.json'
         self.lock = FileLock(self.directory / 'resources.lock')
         self.identity = process_identity()

@@ -12,7 +12,7 @@ from ._ext_common import make_form
 
 
 class NetReclassificationImprovementStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'net_reclassification_improvement.NetReclassificationImprovementStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

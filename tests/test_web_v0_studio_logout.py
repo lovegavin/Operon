@@ -1,10 +1,4 @@
-"""Regression guard for account-scoped Studio state on logout.
-
-The v2 asset workspace is rendered outside the list that resetSessionView
-originally cleared.  Its editor and the graph/capsule/receipt caches must be
-part of the same logout reset so the next account cannot see the prior
-account's editor (the V2-25 dry-run leak).
-"""
+"""Account-scoped views follow docs/protocol/security.md and identity.md."""
 
 from pathlib import Path
 
@@ -17,14 +11,14 @@ def _reset_session_body() -> str:
     return js[start:end]
 
 
-def test_logout_closes_asset_editor_and_clears_v2_account_caches() -> None:
+def test_logout_resets_managed_assets_and_account_caches() -> None:
     body = _reset_session_body()
     for token in (
-        "closeAssetPlanEditor();",
-        "state.editingAssetPlan = null;",
-        "state.assetFileEntries = [];",
-        "state.assetLibraries = [];",
-        "state.assetOperators = [];",
+        "managedAssets.reset();",
+        "sharedPackage.reset();",
+        "state.assetPlan = null;",
+        "state.assetFiles = null;",
+        "resetCanvasSession();",
         "canvasGraphPool.rows = [];",
         "canvasGraphPool.loaded = false;",
         "canvasState.nodes = [];",
@@ -33,7 +27,6 @@ def test_logout_closes_asset_editor_and_clears_v2_account_caches() -> None:
         'state.invalidCapsules = [];',
         'state.capsuleGraphError = "";',
         "resetHistoryView();",
-        "resetFetchView();",
         '"#asset-saved-rows"',
         '"#asset-editor-title"',
         '"#asset-dep-editor-selector"',
@@ -68,6 +61,8 @@ def test_enter_app_does_not_block_first_paint_on_remote_root_targets() -> None:
     start = js.index("async function enterApp() {")
     end = js.index("\n}\n", start)
     body = js[start:end]
-    assert "await Promise.all([refreshStatus(), refreshCatalog(), refreshReceipts()]);" in body
+    assert body.index("await refreshCatalog()") < body.index("showApp();") < body.index("route();")
+    assert body.index("route();") < body.index("refreshReceipts()")
+    assert body.count("route();") == 1 and "refreshStatus()" in body
     assert "loadRootTargets()" not in body
     assert "route();" in body

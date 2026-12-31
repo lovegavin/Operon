@@ -1,4 +1,4 @@
-"""Tests for :mod:`operon.github_release` — no network, no real GitHub."""
+"""Tests for :mod:`operonsi.github_release` — no network, no real GitHub."""
 import hashlib
 import io
 import json
@@ -7,7 +7,7 @@ import urllib.error
 
 import pytest
 
-from operon import github_release as gh
+from operonsi import github_release as gh
 
 
 API = 'https://api.github.com'
@@ -52,7 +52,7 @@ class FakeOpener:
 def release_payload(tag='v5.12.26', *, prerelease=False, assets=()):
     return {
         'tag_name': tag,
-        'name': f'Operon Studio {tag}',
+        'name': f'OperonSI Studio {tag}',
         'body': 'notes',
         'draft': False,
         'prerelease': prerelease,
@@ -75,7 +75,7 @@ def asset_payload(name, url, *, size=10, digest=None, content_type=''):
 
 def make_client(handler, tmp_path, **kwargs):
     opener = FakeOpener(handler)
-    client = gh.Client('acme/operon', cache_dir=tmp_path / 'cache', opener=opener, **kwargs)
+    client = gh.Client('acme/operonsi', cache_dir=tmp_path / 'cache', opener=opener, **kwargs)
     return client, opener
 
 
@@ -84,8 +84,8 @@ def sha(data):
 
 
 def test_latest_release_parses_assets_and_selects_setup(tmp_path):
-    setup = asset_payload('Operon_Setup_v5.12.26_Windows_x64.exe', 'https://github.com/acme/operon/releases/download/v5.12.26/Operon_Setup_v5.12.26_Windows_x64.exe', size=4)
-    library = asset_payload('Operon-Library-v2.6.15-Windows.operon-library.zip', 'https://github.com/acme/operon/releases/download/v5.12.26/Operon-Library-v2.6.15-Windows.operon-library.zip')
+    setup = asset_payload('OperonSI_Setup_v5.12.26_Windows_x64.exe', 'https://github.com/acme/operonsi/releases/download/v5.12.26/OperonSI_Setup_v5.12.26_Windows_x64.exe', size=4)
+    library = asset_payload('OperonSI-Library-v2.6.15-Windows.operon-library.zip', 'https://github.com/acme/operonsi/releases/download/v5.12.26/OperonSI-Library-v2.6.15-Windows.operon-library.zip')
     payload = release_payload(assets=[setup, library])
 
     def handler(request):
@@ -95,7 +95,7 @@ def test_latest_release_parses_assets_and_selects_setup(tmp_path):
     release = client.latest_release()
     assert release.version == '5.12.26'
     assert release.kind == 'application'
-    assert release.asset('setup', platform='windows', arch='x64').name.startswith('Operon_Setup')
+    assert release.asset('setup', platform='windows', arch='x64').name.startswith('OperonSI_Setup')
     assert release.asset('library', platform='windows').kind == 'library'
     with pytest.raises(gh.UnsupportedAsset):
         release.asset('index')
@@ -108,10 +108,10 @@ def test_version_key_orders_suffix_before_release():
 
 
 def test_download_verifies_digest_and_reports_progress(tmp_path):
-    data = b'operon-payload' * 4000
+    data = b'operonsi-payload' * 4000
     digest = sha(data)
-    url = 'https://github.com/acme/operon/releases/download/v5.12.26/Operon_Setup_v5.12.26_Windows_x64.exe'
-    asset = gh.Asset('Operon_Setup_v5.12.26_Windows_x64.exe', url, len(data), digest)
+    url = 'https://github.com/acme/operonsi/releases/download/v5.12.26/OperonSI_Setup_v5.12.26_Windows_x64.exe'
+    asset = gh.Asset('OperonSI_Setup_v5.12.26_Windows_x64.exe', url, len(data), digest)
     seen = []
 
     def handler(request):
@@ -128,8 +128,8 @@ def test_download_verifies_digest_and_reports_progress(tmp_path):
 def test_download_resumes_partial_file_with_range(tmp_path):
     data = b'0123456789' * 100
     digest = sha(data)
-    url = 'https://github.com/acme/operon/releases/download/v5.12.26/Operon_Setup_v5.12.26_Windows_x64.exe'
-    asset = gh.Asset('Operon_Setup_v5.12.26_Windows_x64.exe', url, len(data), digest)
+    url = 'https://github.com/acme/operonsi/releases/download/v5.12.26/OperonSI_Setup_v5.12.26_Windows_x64.exe'
+    asset = gh.Asset('OperonSI_Setup_v5.12.26_Windows_x64.exe', url, len(data), digest)
     destination = tmp_path / 'setup.exe'
     destination.with_name('setup.exe.part').write_bytes(data[:37])
     ranges = []
@@ -147,8 +147,8 @@ def test_download_resumes_partial_file_with_range(tmp_path):
 def test_download_resumes_after_a_short_body(tmp_path):
     data = b'0123456789' * 5000
     digest = sha(data)
-    url = 'https://github.com/acme/operon/releases/download/v5.12.26/Operon_Setup_v5.12.26_Windows_x64.exe'
-    asset = gh.Asset('Operon_Setup_v5.12.26_Windows_x64.exe', url, len(data), digest)
+    url = 'https://github.com/acme/operonsi/releases/download/v5.12.26/OperonSI_Setup_v5.12.26_Windows_x64.exe'
+    asset = gh.Asset('OperonSI_Setup_v5.12.26_Windows_x64.exe', url, len(data), digest)
     ranges = []
     calls = []
 
@@ -171,8 +171,8 @@ def test_download_resumes_after_a_short_body(tmp_path):
 
 
 def test_download_digest_mismatch_removes_partial(tmp_path):
-    url = 'https://github.com/acme/operon/releases/download/v5.12.26/Operon_Setup_v5.12.26_Windows_x64.exe'
-    asset = gh.Asset('Operon_Setup_v5.12.26_Windows_x64.exe', url, 4, '0' * 64)
+    url = 'https://github.com/acme/operonsi/releases/download/v5.12.26/OperonSI_Setup_v5.12.26_Windows_x64.exe'
+    asset = gh.Asset('OperonSI_Setup_v5.12.26_Windows_x64.exe', url, 4, '0' * 64)
 
     def handler(request):
         return FakeResponse(200, b'nope')
@@ -187,8 +187,8 @@ def test_download_digest_mismatch_removes_partial(tmp_path):
 
 
 def test_download_refuses_executable_without_digest(tmp_path):
-    url = 'https://github.com/acme/operon/releases/download/v5.12.26/Operon_Setup_v5.12.26_Windows_x64.exe'
-    asset = gh.Asset('Operon_Setup_v5.12.26_Windows_x64.exe', url, 4, '')
+    url = 'https://github.com/acme/operonsi/releases/download/v5.12.26/OperonSI_Setup_v5.12.26_Windows_x64.exe'
+    asset = gh.Asset('OperonSI_Setup_v5.12.26_Windows_x64.exe', url, 4, '')
     client, _ = make_client(lambda request: FakeResponse(200, b'nope'), tmp_path)
     with pytest.raises(gh.DigestMismatch) as caught:
         client.download(asset, tmp_path / 'setup.exe')
@@ -197,16 +197,16 @@ def test_download_refuses_executable_without_digest(tmp_path):
 
 def test_sha256_for_falls_back_to_release_sums(tmp_path):
     data = b'1234'
-    url = 'https://github.com/acme/operon/releases/download/v5.12.26/Operon_Setup_v5.12.26_Windows_x64.exe'
-    sums_url = 'https://github.com/acme/operon/releases/download/v5.12.26/SHA256SUMS.txt'
+    url = 'https://github.com/acme/operonsi/releases/download/v5.12.26/OperonSI_Setup_v5.12.26_Windows_x64.exe'
+    sums_url = 'https://github.com/acme/operonsi/releases/download/v5.12.26/SHA256SUMS.txt'
     release = gh.Release(tag='v5.12.26', assets=(
-        gh.Asset('Operon_Setup_v5.12.26_Windows_x64.exe', url, 4, ''),
+        gh.Asset('OperonSI_Setup_v5.12.26_Windows_x64.exe', url, 4, ''),
         gh.Asset('SHA256SUMS.txt', sums_url, 80, ''),
     ))
 
     def handler(request):
         if request.full_url == sums_url:
-            return FakeResponse(200, f'{sha(data)}  Operon_Setup_v5.12.26_Windows_x64.exe\n'.encode())
+            return FakeResponse(200, f'{sha(data)}  OperonSI_Setup_v5.12.26_Windows_x64.exe\n'.encode())
         raise AssertionError(request.full_url)
 
     client, _ = make_client(handler, tmp_path)
@@ -214,7 +214,7 @@ def test_sha256_for_falls_back_to_release_sums(tmp_path):
 
 
 def test_rejects_plain_http_and_foreign_hosts(tmp_path):
-    client = gh.Client('acme/operon', 'http://api.github.com', opener=FakeOpener(lambda r: FakeResponse(200, '{}')))
+    client = gh.Client('acme/operonsi', 'http://api.github.com', opener=FakeOpener(lambda r: FakeResponse(200, '{}')))
     with pytest.raises(gh.UnsupportedAsset):
         client.release('v5.12.26')
     asset = gh.Asset('x.exe', 'https://evil.example.com/x.exe', 1, sha(b'x'))
@@ -236,6 +236,19 @@ def test_rate_limit_maps_to_rate_limited(tmp_path):
     assert caught.value.reset_at == 1700000000.0
 
 
+@pytest.mark.parametrize("status, headers, exception, reset", [
+    (403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1798566334"}, gh.RateLimited, 1798566334),
+    (403, {"X-RateLimit-Remaining": "25"}, gh.GitHubError, None),
+    (429, {"Retry-After": "60", "X-RateLimit-Remaining": "25"}, gh.RateLimited, 1060),
+    (429, {"X-RateLimit-Reset": "nan"}, gh.RateLimited, None),
+])
+def test_repository_response_distinguishes_limits(monkeypatch, status, headers, exception, reset):
+    monkeypatch.setattr(gh.time, "time", lambda: 1000)
+    error = urllib.error.HTTPError("https://api.github.com/", status, "Refused", headers, io.BytesIO(b"{}"))
+    result = gh.Client._http_error(error)
+    assert type(result) is exception and getattr(result, "reset_at", None) == reset
+
+
 def test_unknown_release_maps_to_not_found(tmp_path):
     def handler(request):
         return urllib.error.HTTPError(request.full_url, 404, 'Not Found', {}, io.BytesIO(b'{"message": "Not Found"}'))
@@ -253,14 +266,14 @@ def test_offline_serves_cached_releases_without_network(tmp_path):
 
     client, _ = make_client(handler, tmp_path)
     first = client.releases()
-    offline = gh.Client('acme/operon', cache_dir=tmp_path / 'cache', offline=True, opener=FakeOpener(lambda r: pytest.fail('no network in offline mode')))
+    offline = gh.Client('acme/operonsi', cache_dir=tmp_path / 'cache', offline=True, opener=FakeOpener(lambda r: pytest.fail('no network in offline mode')))
     cached = offline.releases()
     assert [release.tag for release in cached] == [release.tag for release in first] == ['v5.12.26']
     assert offline.last_fetch_stale is True
 
 
 def test_offline_without_cache_raises(tmp_path):
-    client = gh.Client('acme/operon', cache_dir=tmp_path / 'cache', offline=True, opener=FakeOpener(lambda r: pytest.fail('no network')))
+    client = gh.Client('acme/operonsi', cache_dir=tmp_path / 'cache', offline=True, opener=FakeOpener(lambda r: pytest.fail('no network')))
     with pytest.raises(gh.Offline):
         client.releases()
 
@@ -300,15 +313,15 @@ def test_stable_channel_hides_prereleases_and_sorts_descending(tmp_path):
 
 
 def test_asset_selection_prefers_platform_specific(tmp_path):
-    generic = asset_payload('Operon-Library-v2.6.15.operon-library.zip', 'https://github.com/acme/operon/releases/download/library-v2.6.15/Operon-Library-v2.6.15.operon-library.zip')
-    windows = asset_payload('Operon-Library-v2.6.15-Windows.operon-library.zip', 'https://github.com/acme/operon/releases/download/library-v2.6.15/Operon-Library-v2.6.15-Windows.operon-library.zip')
+    generic = asset_payload('OperonSI-Library-v2.6.15.operon-library.zip', 'https://github.com/acme/operonsi/releases/download/library-v2.6.15/OperonSI-Library-v2.6.15.operon-library.zip')
+    windows = asset_payload('OperonSI-Library-v2.6.15-Windows.operon-library.zip', 'https://github.com/acme/operonsi/releases/download/library-v2.6.15/OperonSI-Library-v2.6.15-Windows.operon-library.zip')
     payload = release_payload('library-v2.6.15', assets=[generic, windows])
 
     client, _ = make_client(lambda request: FakeResponse(200, json.dumps(payload)), tmp_path)
     release = client.latest_release(channel='stable')
     assert release.kind == 'library'
     assert release.asset('library', platform='windows').name.endswith('-Windows.operon-library.zip')
-    assert release.asset('library', platform='linux').name == 'Operon-Library-v2.6.15.operon-library.zip'
+    assert release.asset('library', platform='linux').name == 'OperonSI-Library-v2.6.15.operon-library.zip'
 
 
 def test_oversized_response_is_rejected(tmp_path, monkeypatch):
@@ -332,8 +345,8 @@ def test_token_is_sent_as_bearer(tmp_path):
 def test_download_retries_without_a_dead_environment_proxy(tmp_path, monkeypatch):
     data = b'payload-' * 200
     asset = gh.Asset(
-        name='Operon-Setup-5.12.55.exe',
-        url='https://github.com/acme/operon/releases/download/v5.12.55/Operon-Setup-5.12.55.exe',
+        name='OperonSI-Setup-5.12.55.exe',
+        url='https://github.com/acme/operonsi/releases/download/v5.12.55/OperonSI-Setup-5.12.55.exe',
         size_bytes=len(data),
         sha256=sha(data),
     )
@@ -376,8 +389,8 @@ def test_slow_but_progressing_download_is_not_aborted(tmp_path, monkeypatch):
             self.closed = True
 
     asset = gh.Asset(
-        name='Operon-Setup-slow.exe',
-        url='https://github.com/acme/operon/releases/download/v1/slow.exe',
+        name='OperonSI-Setup-slow.exe',
+        url='https://github.com/acme/operonsi/releases/download/v1/slow.exe',
         size_bytes=len(data),
         sha256=sha(data),
     )
@@ -399,8 +412,8 @@ def test_rejected_resume_range_restarts_from_zero(tmp_path):
     part = tmp_path / 'setup.exe.part'
     part.write_bytes(b'r' * 40)
     asset = gh.Asset(
-        name='Operon-Setup-5.12.55.exe',
-        url='https://github.com/acme/operon/releases/download/v5.12.55/Operon-Setup-5.12.55.exe',
+        name='OperonSI-Setup-5.12.55.exe',
+        url='https://github.com/acme/operonsi/releases/download/v5.12.55/OperonSI-Setup-5.12.55.exe',
         size_bytes=len(data),
         sha256=sha(data),
     )
@@ -421,13 +434,13 @@ def test_rejected_resume_range_restarts_from_zero(tmp_path):
 
 
 @pytest.mark.parametrize(('name', 'expected'), [
-    ('operon-1.0.0-setup-windows-x86_64.exe', ('windows', 'x64')),
-    ('operon-1.0.0-portable-windows-x86_64.zip', ('windows', 'x64')),
-    ('operon-1.0.0-portable-linux-x86_64.tar.gz', ('linux', 'x64')),
-    ('Operon_Setup_1.0.0_Windows_X86-64.exe', ('windows', 'x64')),
-    ('Operon_Setup_1.0.0_Windows_x86.exe', ('windows', 'x86')),
-    ('Operon_Setup_1.0.0_Windows_ARM64.exe', ('windows', 'arm64')),
-    ('Operon_Setup_1.0.0_Windows.exe', ('windows', '')),
+    ('operonsi-1.0.0-setup-windows-x86_64.exe', ('windows', 'x64')),
+    ('operonsi-1.0.0-portable-windows-x86_64.zip', ('windows', 'x64')),
+    ('operonsi-1.0.0-portable-linux-x86_64.tar.gz', ('linux', 'x64')),
+    ('OperonSI_Setup_1.0.0_Windows_X86-64.exe', ('windows', 'x64')),
+    ('OperonSI_Setup_1.0.0_Windows_x86.exe', ('windows', 'x86')),
+    ('OperonSI_Setup_1.0.0_Windows_ARM64.exe', ('windows', 'arm64')),
+    ('OperonSI_Setup_1.0.0_Windows.exe', ('windows', '')),
 ])
 def test_asset_architecture_matches_release_filename(name, expected):
     assert gh.asset_platform(name) == expected
@@ -435,8 +448,8 @@ def test_asset_architecture_matches_release_filename(name, expected):
 
 def test_published_latest_survives_higher_legacy_version_and_offline_use(tmp_path):
     tag = 'studio-v1.0.0-build.2026122804'
-    name = 'operon-1.0.0-portable-linux-x86_64.tar.gz'
-    asset = asset_payload(name, f'https://github.com/acme/operon/releases/download/{tag}/{name}')
+    name = 'operonsi-1.0.0-portable-linux-x86_64.tar.gz'
+    asset = asset_payload(name, f'https://github.com/acme/operonsi/releases/download/{tag}/{name}')
 
     def handler(request):
         if request.full_url.endswith('/latest'):

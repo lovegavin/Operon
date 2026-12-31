@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from operon.assets import plan
+from operonsi.assets import plan
 from test_capsule_versioned_assets import NEW, OLD, _frozen_versions
 from test_studio_analysis_live import live_studio, studio_chrome
 
@@ -138,8 +138,8 @@ DOWNLOAD_ORIGINAL = ORIGINAL_PLAN + r"""
 @pytest.mark.parametrize("live_studio", [DOWNLOAD_ORIGINAL], indirect=True, ids=["download-original"])
 def test_download_frozen_plan_and_preserve_local_paths(live_studio, tmp_path, monkeypatch, record_property):
     import sales_library
-    from operon.analysis import Workspace
-    from operon.assets import saved
+    from operonsi.analysis import Workspace
+    from operonsi.assets import saved
     from test_frozen_asset_plan import _sales
 
     observations, resume, accounts, _ = live_studio

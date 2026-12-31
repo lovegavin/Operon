@@ -1,32 +1,35 @@
-"""Compute-location discovery with fresh CLI processes and a real loopback peer."""
+"""Personal HTTPS locations via fresh CLI processes. See docs/protocol/remote-connection.md."""
 
 import json
 import os
 from pathlib import Path
-import shlex
+import socket
 import site
 import subprocess
 import sys
 
 import pytest
 
-from operon.root_remote import RemoteAdapter
+from operonsi.accounts import Accounts
+from operonsi.root_maintenance import tls_rotate
+from operonsi.serve import create_gateway
+from test_studio_analysis_live import _serve_studio
 
 
 REPO = Path(__file__).resolve().parents[1]
-CLI = [sys.executable, "-m", "operon.root_cli", "--root"]
+CLI = [sys.executable, "-m", "operonsi.root_cli", "--root"]
 
 
-def _cli(root, *args, password=None, error=None, ticket=None):
-    options = ["--ticket", ticket] if ticket else []
+def _cli(root, *args, password=None, error=None):
     result = subprocess.run(
-        [*CLI, str(root), "--json", *options, *args],
+        [*CLI, str(root), "--json", *args],
         cwd=root.parent,
         env={
             "PATH": os.environ["PATH"],
             "HOME": str(root.parent),
             "PYTHONUSERBASE": site.getuserbase(),
             "PYTHONPATH": str(REPO),
+            "SSL_CERT_FILE": os.environ["SSL_CERT_FILE"],
             "PYTHONDONTWRITEBYTECODE": "1",
         },
         text=True,
@@ -46,7 +49,7 @@ def _cli(root, *args, password=None, error=None, ticket=None):
         return
     assert result.returncode == 0, (args, result.stderr)
     body = json.loads(result.stdout)
-    if args[:2] in (("account", "bootstrap"), ("account", "create")):
+    if args[:2] == ("account", "bootstrap"):
         assert body["password_delivery"] == "stderr"
         prefix = "one-time password for '%s': " % body["account"]["username"]
         return next(line[len(prefix):] for line in result.stderr.splitlines() if line.startswith(prefix))
@@ -65,13 +68,18 @@ def _bootstrap(root, user):
     return password
 
 
-def _manage(root, password, action, user):
-    issued = _cli(
-        root, "elevated", "issue", "--purpose", "account." + action,
-        "--password-stdin", password=password,
-    )
-    options = ["--role", "agent"] if action == "create" else []
-    return _cli(root, "account", action, user, *options, ticket=issued["token"])
+def _accounts(root):
+    return Accounts(root / "data", root / "secrets")
+
+
+def _register(client, actor, peer_id, origin):
+    added = _cli(client, "remote", "add", "--name", "lab", "--channel", "https", "--target", origin)
+    assert added["created_by"] == actor and added["service_address"] == origin + "/"
+    assert not added["identity_verified"] and added["next_action"] == "remote.connect"
+    connected = _cli(client, "remote", "connect", "lab")
+    assert connected["identity_verified"] and connected["root_id"] == peer_id
+    assert connected["last_connected"] and not connected["logged_in"]
+    _location(client, actor, peer_id)
 
 
 def _remote_login(client, user, password, *, error=None):
@@ -90,7 +98,7 @@ def _location(client, actor, peer_id, account="", *, accounts=None):
     assert local["local"] and local["selectable"] and local["account"] == actor
     assert local["admin"] is (actor == "owner")
     assert local["root_id"] and local["root_id"] != peer_id
-    assert remote["target"] == "lab" and remote["channel"] == "loopback"
+    assert remote["target"] == "lab" and remote["channel"] == "https" and remote["created_by"] == actor
     assert remote["identity_verified"] and remote["root_id"] == peer_id
     assert not remote["local"] and not remote["admin"]
     assert not {"exec", "actor_sessions", "capsules", "libraries", "connected"} & remote.keys()
@@ -109,44 +117,46 @@ def _location(client, actor, peer_id, account="", *, accounts=None):
 
 
 @pytest.fixture
-def pair(tmp_path):
+def pair(tmp_path, monkeypatch):
     client, peer = tmp_path / "client", tmp_path / "peer root"
+    tls_rotate(peer / "data")
+    tls = peer / "data/tls"
+    monkeypatch.setenv("SSL_CERT_FILE", str(tls / "ca.pem"))
     owner_password = _bootstrap(client, "owner")
     peer_password = _bootstrap(peer, "supervisor")
     (local,) = _targets(client)
     (other,) = _targets(peer)
     assert local["root_id"] != other["root_id"]
-    command = shlex.join([*CLI, str(peer), "__remote-exec"])
-    added = RemoteAdapter(client, client / "data", actor="owner").add(
-        "lab", "loopback", exec=command, account="supervisor", created_by="owner",
-    )
-    connected = _cli(client, "remote", "connect", "lab")
-    assert added["root_id"] == connected["root_id"] == other["root_id"]
-    assert connected["last_connected"] and not connected["logged_in"]
-    _location(client, "owner", other["root_id"])
-    return client, peer, other["root_id"], owner_password, peer_password
+    app = create_gateway(peer)
+    with socket.create_server(("127.0.0.1", 0)) as sock:
+        origin = f"https://127.0.0.1:{sock.getsockname()[1]}"
+        with _serve_studio(app, sock, ssl_certfile=str(tls / "server.pem"), ssl_keyfile=str(tls / "server.key")):
+            _register(client, "owner", other["root_id"], origin)
+            yield client, peer, other["root_id"], owner_password, peer_password, origin
 
 
 def test_switching_local_users_keeps_remote_accounts_separate(pair):
-    client, peer, peer_id, owner_password, peer_password = pair
-    analyst_password = _manage(client, owner_password, "create", "analyst")
-    worker_password = _manage(peer, peer_password, "create", "worker")
+    client, peer, peer_id, owner_password, peer_password, origin = pair
+    analyst_password = _accounts(client).create("analyst", "agent")["password"]
+    worker_password = _accounts(peer).create("worker", "agent")["password"]
     _remote_login(client, "supervisor", peer_password)
     owner_view = _location(client, "owner", peer_id, "supervisor")
 
     assert _cli(client, "logout")["logged_out"]
     _cli(client, "root", "targets", error=(3, "not_logged_in"))
     _login(client, "analyst", analyst_password)
-    _location(client, "analyst", peer_id)
-    _cli(client, "remote", "connect", "lab", error=(3, "forbidden"))
-    _cli(client, "remote", "remove", "lab", error=(3, "forbidden"))
+    assert [row["target"] for row in _targets(client)] == ["local"]
+    assert _cli(client, "remote", "list")["profiles"] == []
+    _cli(client, "remote", "connect", "lab", error=(4, "remote_unknown"))
+    _cli(client, "remote", "remove", "lab", error=(4, "remote_unknown"))
+    _register(client, "analyst", peer_id, origin)
     _cli(client, "remote", "use", "lab", "--account", "supervisor",
          error=(4, "remote_account_not_signed_in"))
     _cli(client, "remote", "check", "lab", error=(3, "remote_login_required"))
     assert _remote_login(client, "worker", worker_password)["accounts"] == ["worker"]
     access = _cli(client, "remote", "check", "lab")
     assert access["root_id"] == peer_id and access["account"] == "worker"
-    assert access["signed_in"] and not access["compute_granted"] and not access["analysis_submission"]
+    assert access["signed_in"] and access["analysis_submission"]
     analyst_view = _location(client, "analyst", peer_id, "worker")
     assert _cli(client, "remote", "show", "lab")["accounts"] == analyst_view["accounts"]
 
@@ -156,21 +166,24 @@ def test_switching_local_users_keeps_remote_accounts_separate(pair):
     _cli(client, "remote", "remove", "lab")
     _cli(client, "logout")
     _login(client, "analyst", analyst_password)
+    assert _location(client, "analyst", peer_id, "worker") == analyst_view
+    assert _cli(client, "remote", "check", "lab")["signed_in"]
+    _cli(client, "remote", "remove", "lab")
     (remaining,) = _targets(client)
     assert remaining["local"] and remaining["account"] == "analyst"
     assert _cli(client, "remote", "list")["profiles"] == []
 
 
 def test_failed_peer_login_preserves_selection_until_successful_retry(pair):
-    client, peer, peer_id, _, peer_password = pair
-    worker_password = _manage(peer, peer_password, "create", "worker")
+    client, peer, peer_id, _, peer_password, _ = pair
+    worker_password = _accounts(peer).create("worker", "agent")["password"]
     _remote_login(client, "supervisor", peer_password)
     before = _location(client, "owner", peer_id, "supervisor")
 
-    _manage(peer, peer_password, "disable", "worker")
+    _accounts(peer).disable("worker")
     _remote_login(client, "worker", worker_password, error=(3, "account_disabled"))
     assert _location(client, "owner", peer_id, "supervisor") == before
-    _manage(peer, peer_password, "enable", "worker")
+    _accounts(peer).enable("worker")
     _remote_login(client, "worker", worker_password)
     accounts = {"supervisor", "worker"}
     _location(client, "owner", peer_id, "worker", accounts=accounts)
@@ -180,8 +193,8 @@ def test_failed_peer_login_preserves_selection_until_successful_retry(pair):
 
 
 def test_logout_uses_the_saved_remote_identity_and_preserves_the_local_account(pair):
-    client, peer, peer_id, _, peer_password = pair
-    worker_password = _manage(peer, peer_password, "create", "worker")
+    client, peer, peer_id, _, peer_password, _ = pair
+    worker_password = _accounts(peer).create("worker", "agent")["password"]
     other = _remote_login(client, "supervisor", peer_password)
     signed = _remote_login(client, "worker", worker_password)
     command = ["remote", "logout", "lab", "--expected-root-id", peer_id, "--expected-account", "worker",

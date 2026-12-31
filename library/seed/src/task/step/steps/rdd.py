@@ -30,7 +30,7 @@ def _kernel_weights(u: np.ndarray, kernel: str) -> np.ndarray:
 
 
 class RddStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'rdd.RddStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

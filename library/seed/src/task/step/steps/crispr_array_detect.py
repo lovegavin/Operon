@@ -519,7 +519,7 @@ def detect_arrays(
 
 
 class CrisprArrayDetectStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "crispr_array_detect.CrisprArrayDetectStep.parameters.json"
 
     definition = {

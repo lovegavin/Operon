@@ -18,7 +18,7 @@
       "x-ui-order": 2
     },
     "structure_path": {
-      "x-operon-path": "workflow",
+      "x-operonsi-path": "workflow",
       "type": "string",
       "default": "",
       "title": "结构路径",
@@ -30,7 +30,7 @@
       "type": "string",
       "default": "",
       "title": "ProteinMPNN 路径",
-      "description": "Official ProteinMPNN checkout; empty uses OPERON_PROTEINMPNN_PATH.",
+      "description": "Official ProteinMPNN checkout; empty uses OPERONSI_PROTEINMPNN_PATH.",
       "x-ui-group": "basic",
       "x-ui-order": 10
     },

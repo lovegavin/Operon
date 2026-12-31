@@ -13,7 +13,7 @@ from ._kmer_utils import mash_distance, unique_kmers
 class GenomeMashDistanceStep(Step):
     """Mash distance/ANI computed from the exact k-mer Jaccard index."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "genome_mash_distance.parameters.json"
     definition = {
         'protocol_revision': '1.0',

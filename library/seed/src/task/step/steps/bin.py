@@ -47,9 +47,8 @@ Layout
 
 NaNs and out-of-range values
 ----------------------------
-Positions whose value is NaN get bin id -1. Positions outside the
-observed range (only possible with ``uniform``) get clamped to the
-nearest bin.
+See docs/protocol/form-info.md for missing cells. Unassigned rows
+retain a missing cell so a downstream grouping skips them.
 
 Params:
     dim          : dimension to bin along (required)
@@ -70,6 +69,7 @@ from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
 from ._axis_contracts import estimate_axis
+from ._observed_values import observed_data
 from ._microbiome import metadata
 
 
@@ -79,7 +79,7 @@ _STATS = ("mean", "median", "min", "max", "first")
 
 class BinStep(Step):
     """Discretize a continuous axis into bins."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'bin.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -121,7 +121,7 @@ class BinStep(Step):
     def run(self, ctx: Context, inputs) -> None:
         form = inputs[0]
         dim = ctx.step_params.get("dim")
-        bins = int(ctx.step_params.get("bins", 10))
+        bins = ctx.step_params.get("bins", 10)
         method = ctx.step_params.get("method", "quantile")
         value_label = ctx.step_params.get("value_label")
         stat = ctx.step_params.get("stat", "mean")
@@ -134,16 +134,17 @@ class BinStep(Step):
                 f"bin: dim '{dim}' not present. "
                 f"Available: {form.dims}"
             )
-        if bins < 2:
-            raise StepError(
-                f"bin: bins must be >= 2, got {bins}"
-            )
+        if isinstance(bins, bool) or not isinstance(bins, (int, np.integer)) or bins < 1:
+            raise StepError("bin: bins must be a positive integer")
+        bins = int(bins)
+        if dim == "bin":
+            raise StepError("bin: dim conflicts with the output bin axis")
         if method not in _METHODS:
             raise StepError(
                 f"bin: method must be one of {list(_METHODS)}, "
                 f"got {method!r}"
             )
-        if value_label is None and stat not in _STATS:
+        if stat not in _STATS:
             raise StepError(
                 f"bin: stat must be one of {list(_STATS)}, "
                 f"got {stat!r}"
@@ -152,26 +153,25 @@ class BinStep(Step):
         axis = form.dims.index(dim)
         n_positions = form.data.shape[axis]
 
+        data = observed_data(form)
         if value_label is not None:
-            summaries, valid = _values_from_column(
-                form, dim, value_label
-            )
+            if data.ndim != 2:
+                raise StepError("bin: value_label requires exactly two dims")
+            columns = form.labels[form.dims[1-axis]]
+            if not isinstance(value_label, str) or value_label not in columns:
+                raise StepError(f"bin: unknown value_label {value_label!r}")
+            summaries = np.take(data, columns[value_label], axis=1-axis)
         else:
-            moved = np.moveaxis(
-                form.data, axis, 0
-            ).astype(np.float64)
-            flat = moved.reshape(n_positions, -1)
-
-            missing_code = form.info.get("missing_code", np.nan)
-            if isinstance(missing_code, float) and \
-                    np.isnan(missing_code):
-                missing = np.isnan(flat)
-            else:
-                missing = flat == missing_code
-            masked = np.where(missing, np.nan, flat)
-
-            summaries = _compute_summary(stat, masked)
-            valid = np.isfinite(summaries)
+            if not data.size:
+                raise StepError("bin: cannot bin an empty array")
+            flat = np.moveaxis(data, axis, 0).reshape(n_positions, -1)
+            selected = np.isfinite(flat).any(axis=1)
+            summaries = np.full(n_positions, np.nan)
+            if selected.any():
+                summaries[selected] = _compute_summary(stat, flat[selected])
+                if not np.isfinite(summaries[selected]).all():
+                    raise StepError("bin: non-finite position summary")
+        valid = np.isfinite(summaries)
 
         n_valid = int(valid.sum())
         if n_valid < 2:
@@ -193,7 +193,9 @@ class BinStep(Step):
                 hi = lo + 1e-9
             edges = np.linspace(lo, hi, bins + 1)
 
-        bin_ids = np.full(n_positions, -1, dtype=int)
+        if not np.isfinite(edges).all():
+            raise StepError("bin: non-finite interval edges")
+        bin_ids = np.full(n_positions, np.nan)
         raw = np.digitize(summaries, edges[1:-1], right=False)
         raw = np.clip(raw, 0, bins - 1)
         bin_ids[valid] = raw[valid]
@@ -217,7 +219,7 @@ class BinStep(Step):
 
         bin_edges_list = [float(e) for e in edges]
         bin_of_label = {
-            ordered_labels[i]: int(bin_ids[i])
+            ordered_labels[i]: int(bin_ids[i]) if valid[i] else None
             for i in range(n_positions)
         }
         bin_counts = {}
@@ -271,38 +273,6 @@ class BinStep(Step):
 
     def export(self, ctx: Context) -> dict:
         return self._export_data
-
-
-def _values_from_column(form: Form, dim: str, value_label: str):
-    """Read one column from the 'other' axis of the form, returning
-    a 1D array of length = form.data.shape[axis(dim)] plus a valid
-    mask."""
-    other_dims = [d for d in form.dims if d != dim]
-    if not other_dims:
-        raise StepError(
-            f"bin: value_label requires at least two dims; "
-            f"input has only '{dim}'"
-        )
-    other_dim = other_dims[0]
-    if value_label not in form.labels.get(other_dim, {}):
-        raise StepError(
-            f"bin: value_label '{value_label}' not in dim "
-            f"'{other_dim}'. Available: "
-            f"{sorted(form.labels.get(other_dim, {}))}"
-        )
-    col_pos = form.labels[other_dim][value_label]
-    col_axis = form.dims.index(other_dim)
-    values = np.take(form.data, col_pos, axis=col_axis).astype(
-        np.float64
-    )
-
-    missing_code = form.info.get("missing_code", np.nan)
-    if isinstance(missing_code, float) and np.isnan(missing_code):
-        missing = np.isnan(values)
-    else:
-        missing = values == missing_code
-    valid = ~missing
-    return values, valid
 
 
 def _compute_summary(stat: str, masked: np.ndarray) -> np.ndarray:

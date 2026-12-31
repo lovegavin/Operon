@@ -48,7 +48,7 @@ def _convolve(distribution: list[tuple[float, float]], isotopes: list[tuple[floa
 
 
 class LigandIsotopePatternStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     """Theoretical isotope envelope from natural abundances."""
     parameters_file = "ligand_isotope_pattern.LigandIsotopePatternStep.parameters.json"
     definition = {

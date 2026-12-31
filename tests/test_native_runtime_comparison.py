@@ -9,8 +9,8 @@ import sys
 from time import perf_counter_ns
 from zipfile import ZipFile
 
-from operon.assets import blob_store, local_files
-from operon.capsules import interpreter, python_runtime, wheels
+from operonsi.assets import blob_store, local_files
+from operonsi.capsules import interpreter, python_runtime, wheels
 from test_frozen_wheel_environments import _before_first_step
 from test_operator_python_runtime import _archive, _freeze
 
@@ -62,21 +62,21 @@ def _standalone(directory, operator, files, inputs, value):
                 source_sha256=_sha(source.encode()), executable_sha256=_sha(program.read_bytes()))
 
 
-def _link_measurement(ws, cap, operators, files):
+def _store_measurement(ws, operators, files):
     items = local_files.requirements(operators)
     hints = {item["selector"]["sha256"]: files[item["id"]][0] for item in items["requirements"]}
     before = {row["sha256"] for row in blob_store.list_assets(ws.data)}
     start = perf_counter_ns()
-    plan = local_files.link_plan(ws.data, "alice", items, hints, capsule_id=cap)
-    linked = local_files.link(ws.data, "alice", items, plan)
+    stored = [blob_store.add_asset(ws.data, str(ws.data.parent / "independent-assets" / name))
+              for name in hints.values()]
     duration = perf_counter_ns() - start
-    assert {item["sha256"] for item in linked} == hints.keys()
+    assert {item["sha256"] for item in stored} == hints.keys()
     assert {row["sha256"] for row in blob_store.list_assets(ws.data)} == before | hints.keys()
-    for item in linked:
+    for item in stored:
         blob = ws.data / "assets/blobs" / item["sha256"]
-        assert blob.samefile(ws.data / "workspaces/alice" / hints[item["sha256"]])
-    return dict(duration_ns=duration, submitted_bytes=sum(item["size"] for item in linked),
-                new_digests=sorted(hints.keys() - before), source_kind="local hardlink")
+        assert not blob.samefile(ws.data.parent / "independent-assets" / hints[item["sha256"]])
+    return dict(duration_ns=duration, submitted_bytes=sum(item["size"] for item in stored),
+                new_digests=sorted(hints.keys() - before), source_kind="independent test copy")
 
 
 def _run_measured(ws, cap, references, monkeypatch, homes):
@@ -134,7 +134,7 @@ def _run_measured(ws, cap, references, monkeypatch, homes):
                 operators_ns=sum(p["duration_ns"] for p in phases if p["phase"] == "execute"))
 
 
-def test_native_runtimes_against_two_isolated_calls_and_relinked_assets(tmp_path, monkeypatch, record_property):
+def test_native_runtimes_against_two_isolated_calls_and_restored_assets(tmp_path, monkeypatch, record_property):
     versions = ("3.10", "3.12")
     ws, cap, catalog, files = _freeze(tmp_path, monkeypatch, versions, tuple(map(_archive, versions)))
     path = ws.capsules / cap / "plan.json"
@@ -152,23 +152,24 @@ def test_native_runtimes_against_two_isolated_calls_and_relinked_assets(tmp_path
         assert row["outputs"] == dict(version=f"3.{minor}/{dependency}", form=dict(form, data=[[value]]))
     missing = _before_first_step(ws, cap, monkeypatch)
     assert missing["error"]["reason"] == "asset_not_found"
-    workspace = ws.data / "workspaces/alice"
+    workspace = ws.data.parent / "independent-assets"
     workspace.mkdir(parents=True)
     for name, content in files.values():
         (workspace / name).write_bytes(content)
-    initial = [_link_measurement(ws, cap, {first: catalog[first]}, files)]
+    initial = [_store_measurement(ws, {first: catalog[first]}, files)]
     partial = _before_first_step(ws, cap, monkeypatch)
     assert partial["error"]["reason"] == "asset_not_found"
     assert "rate_v2" in partial["error"]["message"]
-    initial.append(_link_measurement(ws, cap, {second: catalog[second]}, files))
+    initial.append(_store_measurement(ws, {second: catalog[second]}, files))
     # Damage only the test-local synthetic wheel, keeping the length unchanged.
     name, data = files["rate_v2"]
-    source = ws.data / "workspaces" / "alice" / name
+    source = ws.data / "assets/blobs" / _sha(data)
     source.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+    assert (workspace / name).read_bytes() == data
     corrupt = _before_first_step(ws, cap, monkeypatch)
     assert "asset_store_corrupt" in corrupt["error"]["message"] and not corrupt["error"].get("reason")
     source.write_bytes(data)
-    rechecked = _link_measurement(ws, cap, catalog, files)
+    rechecked = _store_measurement(ws, catalog, files)
     assert not rechecked["new_digests"]
     index = ws.data / "assets/store.json"
     before = index.read_bytes()
@@ -189,7 +190,7 @@ def test_native_runtimes_against_two_isolated_calls_and_relinked_assets(tmp_path
         assert index.read_bytes() == before and path.read_bytes() == immutable
         for filename, content in files.values():
             blob = folder / _sha(content)
-            assert blob.samefile(ws.data / "workspaces" / "alice" / filename) and blob.read_bytes() == content
+            assert not blob.samefile(workspace / filename) and blob.read_bytes() == content
         assert all(f.read_bytes() == data for f, data in saved.items())
         saved = {f: f.read_bytes() for f in (path.parent / "runs").glob("*.json")}
         runs.append(run)
@@ -198,6 +199,6 @@ def test_native_runtimes_against_two_isolated_calls_and_relinked_assets(tmp_path
     assert len(set(homes)) == 4
     record_property("isolated_and_combined", json.dumps(dict(
         acceptance=False, platform=sys.platform, fixture="rate_math arithmetic", standalone=references,
-        capsule=cap, plan_sha256=_sha(immutable), failures=history, combined=runs, local_links=assets,
-        linked_bytes=sum(assets.values()), initial_links=initial, repeat_link=rechecked, distinct_environments=len(set(homes)),
+        capsule=cap, plan_sha256=_sha(immutable), failures=history, combined=runs, stored_assets=assets,
+        copied_bytes=sum(assets.values()), initial_copies=initial, repeat_copy=rechecked, distinct_environments=len(set(homes)),
         stored={file.stem:_sha(data) for file, data in saved.items()}, cache_cleared=True)))

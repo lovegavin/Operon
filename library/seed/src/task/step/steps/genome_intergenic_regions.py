@@ -18,7 +18,7 @@ from ._annotation_utils import (
 class GenomeIntergenicRegionsStep(Step):
     """Gaps between merged feature intervals, per sequence."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "genome_intergenic_regions.parameters.json"
     definition = {
         'protocol_revision': '1.0',

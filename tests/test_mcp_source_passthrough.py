@@ -7,8 +7,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from operon import analysis, analysis_files, control_api, mcp_server, root_remote, workspace_actions
-from operon.accounts import Accounts
+from operonsi import analysis, analysis_files, control_api, mcp_server, root_remote, workspace_actions
+from operonsi.accounts import Accounts
 from src.web.v0 import create_app
 
 
@@ -31,13 +31,13 @@ class Bridge:
 def test_v1_remote_source_forwards_payload(monkeypatch):
     # mount_control also mounts viewer/storage/plan APIs; those are unrelated
     # to this route and need a full Application, so stub their mounters.
-    import operon.viewer_api
-    import operon.storage_api
-    import operon.plan_api
+    import operonsi.viewer_api
+    import operonsi.storage_api
+    import operonsi.plan_api
 
-    monkeypatch.setattr(operon.viewer_api, "mount_viewers", lambda *a, **k: None)
-    monkeypatch.setattr(operon.storage_api, "mount_storage", lambda *a, **k: None)
-    monkeypatch.setattr(operon.plan_api, "mount_plans", lambda *a, **k: None)
+    monkeypatch.setattr(operonsi.viewer_api, "mount_viewers", lambda *a, **k: None)
+    monkeypatch.setattr(operonsi.storage_api, "mount_storage", lambda *a, **k: None)
+    monkeypatch.setattr(operonsi.plan_api, "mount_plans", lambda *a, **k: None)
 
     remotes = Remotes()
 

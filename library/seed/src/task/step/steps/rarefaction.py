@@ -37,7 +37,7 @@ def _expected_richness(counts: np.ndarray, depth: int) -> float:
 
 
 class RarefactionStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Expected species richness at a fixed number of individuals."""
     parameters_file = 'rarefaction.RarefactionStep.parameters.json'
     definition = {

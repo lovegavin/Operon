@@ -1,12 +1,12 @@
 {
-  "schema": "operon.example/1",
+  "schema": "operonsi.example/1",
   "id": "ecoli-gene-counts",
   "title": "E. coli gene-level counting",
   "description": "Per-gene alignment counting, TPM/FPKM/CPM normalisation and 5'/3' coverage bias from a real *E. coli* K-12 resequencing alignment.",
   "tags": [],
   "version": 1,
   "source": "route:ecoli_gene_counts",
-  "graph_format": "operon.graph/1",
+  "graph_format": "operonsi.graph/1",
   "graph_sha256": "6930634b38c1f4f0a753a3e00ac45be4103bcea82c80eb72ae93e1700d396968",
   "plan_id": "9f95525ab5df38111d1f054322a6e04f7b0e9314f94847a0e6952f2c765816c4",
   "plan_scope": "example",
@@ -19,7 +19,7 @@
   "requires": [
     {
       "kind": "library",
-      "name": "operon-core",
+      "name": "operonsi-core",
       "version": "1.0.0"
     },
     {

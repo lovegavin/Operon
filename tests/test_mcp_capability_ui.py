@@ -9,9 +9,9 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from operon import mcp_service
-from operon.accounts import Accounts
-from operon.serve import create_gateway
+from operonsi import mcp_service
+from operonsi.accounts import Accounts
+from operonsi.serve import create_gateway
 
 
 def _accounts(root):
@@ -34,7 +34,7 @@ def test_plain_api_app_reports_no_live_mcp_capability(tmp_path):
 
     accounts = _accounts(tmp_path)
     issued = accounts.issue_mcp_key("owner")
-    mcp_service.write_service(tmp_path, issued["key_id"])
+    mcp_service.write_service(tmp_path, issued["key_id"], account=accounts._peer_account("owner"))
     client = TestClient(create_app(tmp_path))
     headers = _headers(client, "owner", "owner-pass-1")
 
@@ -114,10 +114,13 @@ def test_startup_token_mode_is_not_masqueraded_as_selected(tmp_path):
 def test_inactive_token_is_not_advertised_or_accepted(tmp_path, fixed, inactive):
     accounts = _accounts(tmp_path)
     issued = accounts.issue_mcp_key("viewer")
-    mcp_service.write_service(tmp_path, issued["key_id"])
+    mcp_service.write_service(tmp_path, issued["key_id"], account=accounts._peer_account("viewer"))
     app = create_gateway(tmp_path, mcp_token=issued["key"] if fixed else None, allow_configured_mcp=True)
     with TestClient(app) as client:
-        headers = _headers(client, "owner", "owner-pass-1")
+        owner = _headers(client, "owner", "owner-pass-1")
+        assert issued["key_id"] not in client.get("/api/mcp-service", headers=owner).text
+        headers = _headers(client, "viewer", "viewer-pass-1")
+
         def effective():
             return client.get("/api/mcp-service", headers=headers).json()["capability"]["effective_key_id"]
 
@@ -130,7 +133,10 @@ def test_inactive_token_is_not_advertised_or_accepted(tmp_path, fixed, inactive)
             store = accounts._load_mcp_keys()
             store["keys"][issued["key_id"]]["expires_at"] = "2000-01-01T00:00:00Z"
             accounts._save_mcp_keys(store)
-        assert effective() is None
-        assert client.post("/api/mcp-service", headers=headers, json={"key_id": issued["key_id"]}).status_code == 409
+        if inactive == "disabled":
+            assert client.get("/api/mcp-service", headers=headers).status_code in (401, 403)
+        else:
+            assert effective() is None
+            assert client.post("/api/mcp-service", headers=headers, json={"key_id": issued["key_id"]}).status_code == 409
         response = client.post("/mcp", headers={"Authorization": "Bearer " + issued["key"]}, json={})
         assert response.status_code == 401

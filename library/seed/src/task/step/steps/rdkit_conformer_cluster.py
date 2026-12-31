@@ -94,7 +94,7 @@ def cluster_conformers(distances: np.ndarray, cutoff: float) -> list[list[int]]:
 
 
 class RdkitConformerClusterStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = (
         "rdkit_conformer_cluster.RdkitConformerClusterStep.parameters.json"
     )

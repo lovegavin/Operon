@@ -2,11 +2,11 @@
   "protocol_version": 1,
   "description": "Large resources (model weights, databases, external checkouts) that operators load at run time. Each entry lists the files that must exist before the dependent operator can run.",
   "link_roots": [
-    "/public/home/lihj/operon-resources",
+    "/public/home/lihj/operonsi-resources",
     "~/.cache/huggingface",
     "~/.cache/torch",
-    "~/.local/share/operon/external",
-    "~/operon-resources"
+    "~/.local/share/operonsi/external",
+    "~/operonsi-resources"
   ],
   "version": 2,
   "resources": [
@@ -16,9 +16,9 @@
       "kind": "code+weights",
       "url": "https://github.com/dauparas/ProteinMPNN",
       "install": "git clone https://github.com/dauparas/ProteinMPNN.git && download the v_48_* weights into vanilla_model_weights/",
-      "env": "OPERON_PROTEINMPNN_PATH",
+      "env": "OPERONSI_PROTEINMPNN_PATH",
       "roots": [
-        "~/.local/share/operon/resources/proteinmpnn"
+        "~/.local/share/operonsi/resources/proteinmpnn"
       ],
       "files": [
         "protein_mpnn_run.py",
@@ -79,9 +79,9 @@
       "kind": "code+weights",
       "url": "https://github.com/dauparas/LigandMPNN",
       "install": "git clone https://github.com/dauparas/LigandMPNN.git && download model_params/ligandmpnn_v_32_010_25.pt",
-      "env": "OPERON_LIGANDMPNN_PATH",
+      "env": "OPERONSI_LIGANDMPNN_PATH",
       "roots": [
-        "~/.local/share/operon/resources/ligandmpnn"
+        "~/.local/share/operonsi/resources/ligandmpnn"
       ],
       "files": [
         "run.py",
@@ -132,9 +132,9 @@
       "kind": "weights",
       "url": "https://dl.fbaipublicfiles.com/fair-esm/models/esm2_t6_8M_UR50D.pt",
       "install": "curl -L https://dl.fbaipublicfiles.com/fair-esm/models/esm2_t6_8M_UR50D.pt -o esm2_t6_8M_UR50D.pt",
-      "env": "OPERON_ESM_MODEL_DIR",
+      "env": "OPERONSI_ESM_MODEL_DIR",
       "roots": [
-        "~/.local/share/operon/resources/esm2"
+        "~/.local/share/operonsi/resources/esm2"
       ],
       "files": [
         "esm2_t6_8M_UR50D.pt",
@@ -191,9 +191,9 @@
       "kind": "weights",
       "url": "https://dl.fbaipublicfiles.com/fair-esm/models/esm_if1_gvp4_t16_142M_UR50.pt",
       "install": "curl -L https://dl.fbaipublicfiles.com/fair-esm/models/esm_if1_gvp4_t16_142M_UR50.pt -o esm_if1_gvp4_t16_142M_UR50.pt",
-      "env": "OPERON_ESM_MODEL_DIR",
+      "env": "OPERONSI_ESM_MODEL_DIR",
       "roots": [
-        "~/.local/share/operon/resources/esm_if1"
+        "~/.local/share/operonsi/resources/esm_if1"
       ],
       "files": [
         "esm_if1_gvp4_t16_142M_UR50.pt"
@@ -226,10 +226,10 @@
       "kind": "weights",
       "url": "https://dl.fbaipublicfiles.com/fair-esm/models/esmfold_3B_v1.pt",
       "install": "python -c \"import esm; esm.pretrained.esmfold_v1()\" (downloads about 2.5 GB on first use)",
-      "env": "OPERON_ESMFOLD_WEIGHTS",
+      "env": "OPERONSI_ESMFOLD_WEIGHTS",
       "roots": [
         "~/.cache/torch/hub/checkpoints",
-        "~/.local/share/operon/resources/esmfold"
+        "~/.local/share/operonsi/resources/esmfold"
       ],
       "files": [
         "esmfold_3B_v1.pt"
@@ -262,9 +262,9 @@
       "kind": "python-wheel",
       "url": "https://files.pythonhosted.org/packages/3f/bb/915b13ad2b9e8cd31e07f980d7b0095ef9d801ff510a9c2fe60299220258/colabfold-1.6.3-py3-none-any.whl",
       "install": "download the pinned wheel, then install it with pip (pip install colabfold-1.6.3-py3-none-any.whl); Python, transitive dependencies and the MMseqs2/UniRef databases are separate prerequisites",
-      "env": "OPERON_COLABFOLD_PATH",
+      "env": "OPERONSI_COLABFOLD_PATH",
       "roots": [
-        "~/.local/share/operon/resources/colabfold",
+        "~/.local/share/operonsi/resources/colabfold",
         "/usr/local/bin"
       ],
       "files": [
@@ -308,9 +308,9 @@
       "kind": "weights+databases",
       "url": "https://github.com/google-deepmind/alphafold",
       "install": "each component downloads on demand from the link above; a run only reads the components its preset needs (about 224 GB in total)",
-      "env": "OPERON_ALPHAFOLD_DATA",
+      "env": "OPERONSI_ALPHAFOLD_DATA",
       "roots": [
-        "~/.local/share/operon/resources/alphafold2"
+        "~/.local/share/operonsi/resources/alphafold2"
       ],
       "files": [
         "params/params_model_1.npz",
@@ -604,9 +604,9 @@
       "kind": "code+weights",
       "url": "https://github.com/RosettaCommons/RFdiffusion",
       "install": "git clone https://github.com/RosettaCommons/RFdiffusion.git && download the model weights into models/",
-      "env": "OPERON_RFDIFFUSION_PATH",
+      "env": "OPERONSI_RFDIFFUSION_PATH",
       "roots": [
-        "~/.local/share/operon/resources/rfdiffusion"
+        "~/.local/share/operonsi/resources/rfdiffusion"
       ],
       "files": [
         "scripts/run_inference.py",
@@ -660,9 +660,9 @@
       "kind": "binary",
       "url": "https://github.com/hyattpd/Prodigal/releases/download/v2.6.3/prodigal.linux",
       "install": "download the pinned prodigal.linux v2.6.3 release asset, set its executable bit (chmod +x prodigal.linux), check shared-library dependencies with ldd, and smoke-run it (./prodigal.linux -v)",
-      "env": "OPERON_PRODIGAL_PATH",
+      "env": "OPERONSI_PRODIGAL_PATH",
       "roots": [
-        "~/.local/share/operon/resources/prodigal",
+        "~/.local/share/operonsi/resources/prodigal",
         "/usr/local/bin",
         "/usr/bin"
       ],
@@ -707,9 +707,9 @@
       "kind": "database",
       "url": "https://ftp.ebi.ac.uk/pub/databases/Pfam/current_release/Pfam-A.hmm.gz",
       "install": "curl -O https://ftp.ebi.ac.uk/pub/databases/Pfam/current_release/Pfam-A.hmm.gz && gunzip Pfam-A.hmm.gz && hmmpress Pfam-A.hmm",
-      "env": "OPERON_PFAM_HMM",
+      "env": "OPERONSI_PFAM_HMM",
       "roots": [
-        "~/.local/share/operon/resources/pfam"
+        "~/.local/share/operonsi/resources/pfam"
       ],
       "files": [
         "Pfam-A.hmm"
@@ -761,9 +761,9 @@
       "kind": "weights",
       "url": "https://huggingface.co/boltz-community/boltz-1",
       "install": "python scripts/provision_resources.py --root <dir> --only boltz",
-      "env": "OPERON_BOLTZ_CACHE",
+      "env": "OPERONSI_BOLTZ_CACHE",
       "roots": [
-        "~/.local/share/operon/resources/boltz"
+        "~/.local/share/operonsi/resources/boltz"
       ],
       "files": [
         "ccd.pkl",
@@ -818,9 +818,9 @@
       "kind": "database",
       "url": "https://ftp.ebi.ac.uk/pub/databases/Rfam/",
       "install": "download Rfam.cm.gz, gunzip it, then run 'cmpress Rfam.cm' in the same directory",
-      "env": "OPERON_RFAM_DB",
+      "env": "OPERONSI_RFAM_DB",
       "roots": [
-        "~/.local/share/operon/resources/rfam"
+        "~/.local/share/operonsi/resources/rfam"
       ],
       "files": [
         "Rfam.cm",
@@ -878,9 +878,9 @@
       "kind": "database",
       "url": "https://ftp.ncbi.nlm.nih.gov/pathogen/Antimicrobial_resistance/AMRFinderPlus/database/latest/",
       "install": "amrfinder_update -d /path/to/amrfinder_db (installed with the amrfinder binary)",
-      "env": "OPERON_AMRFINDER_DB",
+      "env": "OPERONSI_AMRFINDER_DB",
       "roots": [
-        "~/.local/share/operon/resources/amrfinder"
+        "~/.local/share/operonsi/resources/amrfinder"
       ],
       "files": [
         "AMRProt.fa",
@@ -964,9 +964,9 @@
       "kind": "database",
       "url": "https://dl.secondarymetabolites.org/releases/",
       "install": "download-antismash-databases --database-dir /path/to/antismash_db (the conda package ships no databases)",
-      "env": "OPERON_ANTISMASH_DB",
+      "env": "OPERONSI_ANTISMASH_DB",
       "roots": [
-        "~/.local/share/operon/resources/antismash"
+        "~/.local/share/operonsi/resources/antismash"
       ],
       "files": [
         "mite/1.3/metadata.json",
@@ -1043,9 +1043,9 @@
       "kind": "code+weights",
       "url": "https://github.com/aqlaboratory/openfold",
       "install": "git clone https://github.com/aqlaboratory/openfold.git openfold_code && download the finetuning checkpoint into params/",
-      "env": "OPERON_OPENFOLD_PATH",
+      "env": "OPERONSI_OPENFOLD_PATH",
       "roots": [
-        "~/.local/share/operon/resources/openfold"
+        "~/.local/share/operonsi/resources/openfold"
       ],
       "files": [
         "openfold",
@@ -1097,9 +1097,9 @@
       "kind": "weights",
       "url": "https://opig.stats.ox.ac.uk/data/downloads/AntiFold/models/model.pt",
       "install": "download model.pt into trained_models/; the antifold environment supplies the code",
-      "env": "OPERON_ANTIFOLD_WEIGHTS",
+      "env": "OPERONSI_ANTIFOLD_WEIGHTS",
       "roots": [
-        "~/.local/share/operon/resources/antifold"
+        "~/.local/share/operonsi/resources/antifold"
       ],
       "files": [
         "trained_models/model.pt"
@@ -1134,7 +1134,7 @@
       "install": "download components.cif (530,201,466 bytes, observed 2026-12-21) into the resource root; mkdssp reads it through LIBCIFPP_DATA_DIR",
       "env": "LIBCIFPP_DATA_DIR",
       "roots": [
-        "~/.local/share/operon/resources/ccd"
+        "~/.local/share/operonsi/resources/ccd"
       ],
       "files": [
         "components.cif"
@@ -1165,7 +1165,7 @@
           "note": ""
         }
       ],
-      "notes": "mkdssp 4.x reads residue chemistry from components.cif, but the bioconda dssp package only ships the mmCIF dictionaries. Download the uncompressed components.cif (530,201,466 bytes, sha256 5de4eac252d7c75ee031de4ebb116dcb8ead033187314e8e25f6604e0ae18311, verified 2026-12-21) into ~/.local/share/operon/resources/ccd; structure_dssp_segments points LIBCIFPP_DATA_DIR at that directory."
+      "notes": "mkdssp 4.x reads residue chemistry from components.cif, but the bioconda dssp package only ships the mmCIF dictionaries. Download the uncompressed components.cif (530,201,466 bytes, sha256 5de4eac252d7c75ee031de4ebb116dcb8ead033187314e8e25f6604e0ae18311, verified 2026-12-21) into ~/.local/share/operonsi/resources/ccd; structure_dssp_segments points LIBCIFPP_DATA_DIR at that directory."
     },
     {
       "id": "colabfold_msa",
@@ -1173,9 +1173,9 @@
       "kind": "database",
       "url": "https://opendata.mmseqs.org/colabfold/",
       "install": "download uniref30_2302.tar.gz (95.8 GiB) and colabfold_envdb_202108.tar.gz (109.9 GiB), extract both below the resource root and build the MMseqs2 databases and indexes in place (tsv2db for the sequence and header tables, then createindex); MMseqs2 searches them locally",
-      "env": "OPERON_COLABFOLD_MSA",
+      "env": "OPERONSI_COLABFOLD_MSA",
       "roots": [
-        "~/.local/share/operon/resources/colabfold_msa"
+        "~/.local/share/operonsi/resources/colabfold_msa"
       ],
       "files": [
         "uniref30_2302/uniref30_2302_db",
@@ -1303,7 +1303,7 @@
           ]
         }
       ],
-      "notes": "Boltz, ColabFold and AlphaFold-style operators build MSAs locally with MMseqs2 against these databases, so no structure run needs the ColabFold API. Measurements on 2026-11-22: opendata.mmseqs.org served uniref30 at 2.9 MB/s and the environmental database at 9.4 MB/s from the compute host, while wwwuser.gwdg.de/~compbiol/colabfold/ dropped to 38 KB/s. The colabfold environment installs the mmseqs binary; set OPERON_COLABFOLD_MSA to point at a copy outside the resource root. The archive is not part of any environment's dependency gate: an environment stays ready without it, and only the operators that build MSAs locally need it (they report a clear error when it is absent)."
+      "notes": "Boltz, ColabFold and AlphaFold-style operators build MSAs locally with MMseqs2 against these databases, so no structure run needs the ColabFold API. Measurements on 2026-11-22: opendata.mmseqs.org served uniref30 at 2.9 MB/s and the environmental database at 9.4 MB/s from the compute host, while wwwuser.gwdg.de/~compbiol/colabfold/ dropped to 38 KB/s. The colabfold environment installs the mmseqs binary; set OPERONSI_COLABFOLD_MSA to point at a copy outside the resource root. The archive is not part of any environment's dependency gate: an environment stays ready without it, and only the operators that build MSAs locally need it (they report a clear error when it is absent)."
     },
     {
       "id": "vina",
@@ -1314,9 +1314,9 @@
       "kind": "tool",
       "url": "https://github.com/ccsb-scripps/AutoDock-Vina/releases/download/v1.2.5/vina_1.2.5_linux_x86_64",
       "install": "download the static linux binary into the resource root and keep it executable",
-      "env": "OPERON_VINA",
+      "env": "OPERONSI_VINA",
       "roots": [
-        "~/.local/share/operon/resources/vina"
+        "~/.local/share/operonsi/resources/vina"
       ],
       "files": [
         "vina_1.2.5_linux_x86_64"
@@ -1364,9 +1364,9 @@
       "kind": "code",
       "url": "https://github.com/google-deepmind/alphafold/archive/refs/tags/v2.3.1.tar.gz",
       "install": "download and extract the pinned AlphaFold v2.3.1 source archive (v2.3.1.tar.gz), then follow its documented installation steps; the archive is source only and does not include a Python environment or model parameters",
-      "env": "OPERON_ALPHAFOLD2_HOME",
+      "env": "OPERONSI_ALPHAFOLD2_HOME",
       "roots": [
-        "~/.local/share/operon/resources/alphafold2_code"
+        "~/.local/share/operonsi/resources/alphafold2_code"
       ],
       "files": [
         "v2.3.1.tar.gz"

@@ -5,12 +5,14 @@ import json
 
 import pytest
 
-from operon.accounts import Accounts
-from operon.analysis import Workspace
-from operon.analysis_queue import LocalQueue
+from operonsi.accounts import Accounts
+from operonsi.analysis import Workspace, _group_graph
+from operonsi.analysis_queue import LocalQueue
+from operonsi.capsules import exchange
 from test_analysis_checkpoints import _parent
 from test_analysis_queue import failure, snapshot
-from test_studio_analysis_live import _studio_cli, live_studio, studio_chrome
+from runtime_assets import install
+from test_studio_analysis_live import live_studio, studio_chrome
 from test_studio_canvas_capsule_live import SETUP
 from test_studio_canvas_exchange_live import FILES
 
@@ -23,18 +25,15 @@ def _existing_runs(request):
         actor, = accounts.list(only=name)
         return Workspace(root / "data", actor)
 
-    cli = _studio_cli(root, "alice")
-    try:
-        result = cli("analysis", "group", "--csv-stdin", "--group", "team", "--value", "cost",
-                     stdin="team,cost\nEast,3\nEast,5\nWest,7\n")
-        assert cli("analysis", "jobs", "--expanded") == {"jobs": []}
-    finally:
-        cli("logout")
+    install(accounts.data_root)
     alice, bob = workspace("alice"), workspace("bob")
-    capsule = result["capsule_id"]
+    revision = alice.save(json.dumps(_group_graph("team", "cost")))["revision"]
+    inputs = {"csv": "team,cost\nEast,3\nEast,5\nWest,7\n"}
+    capsule = alice.build(revision, json.dumps(inputs))["capsule_id"]
+    result = alice.run(capsule)
     patch = request.getfixturevalue("monkeypatch")
     failed = _parent(alice, capsule, patch)
-    plan = alice.export_capsule(capsule)["files"]["plan.json"]["content"]
+    plan = exchange.decode(alice.export_capsule(capsule)["files"][exchange.NAME]["content"])
     bob.import_capsule(plan, capsule)
     source = _parent(bob, capsule, patch)
     reference = bob.run(capsule, resume_from=source)
@@ -68,12 +67,13 @@ HISTORY = r"""
   function keptDraft() {
     check(!dialog.open && c('graph-id').value === 'store_sales' && !c('revision').textContent.trim() &&
       visible(c('save')) && c('build').disabled && c('submit').disabled, 'draft remains unsaved');
-    q('.workflow-node[data-node="input.csv1"]').click();
-    check(inspector('[data-input-text]').value === csv, 'draft input retained');
+    q('.workflow-node[data-node="input.source1"]').click();
+    check(fileField().value === draftPath && fileField().title.startsWith('SHA-256 '), 'draft input retained');
     q('.workflow-node[data-node="n1"]').click();
     check(inspector('[data-param="group"]').value === '门店' && inspector('[data-param="value"]').value === '金额' &&
-      inspector('[data-connection="csv"]').value === 'input.csv1', 'draft parameters and edge retained');
+      !inspector('[data-connection="csv"]') && fileField('csv').value === draftPath, 'draft parameters and edge retained');
   }
+  const draftPath = fileField('csv').value;
   await observe({lease:'ready', capsule, succeeded, failed, foreign:reference.run_id, parent:reference.resume_from});
   await openRun(succeeded, 'succeeded');
   keptDraft();
@@ -90,8 +90,8 @@ HISTORY = r"""
     !receipt.querySelector(':scope > details'), 'direct result preserved after queue refresh');
   keptDraft();
   press('compare-record');
-  await wait('pick external record', () => view('compare') && canPick());
-  selectFile(record, 'record.json');
+  await wait('pick external record', () => view('compare') && visible(c('transfer-file')));
+  await selectImport(c('transfer-file'), await exchangeFixture(record, '.json'));
   press('read-file');
   await wait('verified comparison', () => view('comparison') && c('comparison').dataset.match === 'true');
   const flags = Array.from(c('comparison').querySelectorAll('[data-match]'), row => row.dataset.match);

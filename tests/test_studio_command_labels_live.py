@@ -18,12 +18,11 @@ CATALOG = r"""
   const labels = {};
   for (const actor of ['alice', 'owner']) {
     if (actor === 'owner') {
-      doc.querySelector('a[href="#/analysis"]').click();
-      await wait('analysis', () => !el('page-analysis').hidden);
+      await workspacePage('canvas');
       await logout();
       await login('Owner');
     }
-    doc.querySelector('a[href="#/commands"]').click();
+    doc.defaultView.location.hash = '#/commands';
     await wait('commands', () => !el('page-commands').hidden && list().length);
     labels[actor] = {};
     for (const language of ['zh', 'en']) {
@@ -59,7 +58,7 @@ def test_studio_command_labels_and_history(live_studio, record_property):
     historical = {"graph.list": "analysis.list", "graph.show": "analysis.show", "capsule.list": "analysis.list",
                   "run.status": "analysis.status", "run.journal": "analysis.result"}
     hidden = {"analysis.delegate", "analysis.collect", "analysis.cancel-remote", "analysis.request-assets",
-              "analysis.asset-requests", "analysis.save-asset-request"}
+              "analysis.request-plan", "analysis.asset-requests", "analysis.save-asset-request"}
     for actor, pair in report["labels"].items():
         assert pair["zh"]["ids"] == pair["en"]["ids"]
         assert set(pair["zh"]["titles"]) == set(pair["en"]["titles"])

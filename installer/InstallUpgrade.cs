@@ -2,7 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
 
-namespace Operon.Setup;
+namespace OperonSI.Setup;
 
 internal sealed record UpgradeTarget(string Directory, string Profile, string Workspace);
 
@@ -32,8 +32,8 @@ internal sealed class InstallUpgrade : IDisposable
                 if (id is null) continue;
                 if (!Guid.TryParseExact(id, "N", out _)) throw new InvalidDataException("安装标识无效，原文件已保留。");
                 if (!identities.Add(id!)) continue;
-                session.leases.Add(new InstallLease("Local\\OperonMaintenance-" + id));
-                var signal = new EventWaitHandle(false, EventResetMode.ManualReset, "Local\\OperonMaintenance-" + id + "-active");
+                session.leases.Add(new InstallLease("Local\\OperonSIMaintenance-" + id));
+                var signal = new EventWaitHandle(false, EventResetMode.ManualReset, "Local\\OperonSIMaintenance-" + id + "-active");
                 session.maintenanceEvents.Add(signal);
                 signal.Set();
             }
@@ -70,7 +70,7 @@ internal sealed class InstallUpgrade : IDisposable
     // 6.0 trees carry the stage marker; 5.x trees carry the locator.
     private static string? VersionMarker(string directory)
     {
-        foreach (var name in new[] { "operon-install.json", ".operon-install.json" })
+        foreach (var name in new[] { "operonsi-install.json", ".operonsi-install.json" })
         {
             var path = Path.Combine(directory, name);
             if (File.Exists(path)) return path;
@@ -84,7 +84,7 @@ internal sealed class InstallUpgrade : IDisposable
 
     internal static string PoolDirectory() => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-        ".operon", "admission", Environment.MachineName, "managed-pool");
+        ".operonsi", "admission", Environment.MachineName, "managed-pool");
 
     // A shared pool is the only component that outlives the desktop host. Its
     // state must be empty before any old version is removed.
@@ -104,7 +104,7 @@ internal sealed class InstallUpgrade : IDisposable
             using var process = Process.GetProcessById(pid);
             alive = Math.Abs(new DateTimeOffset(process.StartTime).ToUnixTimeSeconds() - created) < 2
                 || process.ProcessName.Contains("python", StringComparison.OrdinalIgnoreCase)
-                || process.ProcessName.Contains("operon", StringComparison.OrdinalIgnoreCase);
+                || process.ProcessName.Contains("operonsi", StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or Win32Exception) { }
         if (!alive) return new(pool, pid, false, "");
@@ -186,7 +186,7 @@ internal sealed class InstallUpgrade : IDisposable
         return result;
     }
 
-    private static bool IsHost(OwnedProcess process) => new[] { "Operon Studio.exe", "Operon Studio.exe" }
+    private static bool IsHost(OwnedProcess process) => new[] { "OperonSI Studio.exe", "OperonSI Studio.exe" }
         .Contains(Path.GetFileName(process.Executable), StringComparer.OrdinalIgnoreCase);
 
     internal static void CheckRecordedTasks(string workspace)
@@ -212,7 +212,7 @@ internal sealed class InstallUpgrade : IDisposable
                 var job = document.RootElement;
                 if (!job.TryGetProperty("status", out var status) || status.GetString() is not
                     ("complete" or "failed" or "cancelled"))
-                    throw new InvalidOperationException($"旧版本仍有未结束的任务（{Path.GetFileName(child)}）。请在 Operon 中等待完成或停止任务，再点击重新安装。原安装尚未切换。");
+                    throw new InvalidOperationException($"旧版本仍有未结束的任务（{Path.GetFileName(child)}）。请在 OperonSI 中等待完成或停止任务，再点击重新安装。原安装尚未切换。");
             }
         }
         var remote = Path.Combine(data, "remote", "profiles.json");
@@ -250,7 +250,7 @@ internal sealed class InstallUpgrade : IDisposable
         foreach (var home in targets.Select(t => Directory.GetParent(t.Profile)?.Parent?.Parent?.FullName).Distinct())
         {
             if (home is null) continue;
-            var pool = Path.Combine(home, ".operon", "admission", Environment.MachineName, "managed-pool");
+            var pool = Path.Combine(home, ".operonsi", "admission", Environment.MachineName, "managed-pool");
             var instance = Path.Combine(pool, "instance.json");
             if (!File.Exists(instance)) continue;
             InstallFiles.NoLinks(instance);
@@ -278,14 +278,14 @@ internal sealed class InstallUpgrade : IDisposable
         // through the existing read-only bootstrap before requesting WM_CLOSE.
         var portFile = Path.Combine(target.Profile, "port.txt");
         if (!File.Exists(portFile) || !int.TryParse(File.ReadAllText(portFile), out var port) || port is < 1 or > 65535)
-            throw new InvalidOperationException("旧版 Operon 尚未就绪，无法确认任务状态。请关闭旧窗口后点击重新安装。");
+            throw new InvalidOperationException("旧版 OperonSI 尚未就绪，无法确认任务状态。请关闭旧窗口后点击重新安装。");
         using var http = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(8) };
         using var document = JsonDocument.Parse(await http.GetStringAsync($"http://127.0.0.1:{port}/api/bootstrap", token));
         var value = document.RootElement;
         if (!value.GetProperty("desktop").GetBoolean() || !string.Equals(
                 Path.GetFullPath(value.GetProperty("storage").GetProperty("profile_dir").GetString()!),
                 Path.GetFullPath(target.Profile), StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("旧窗口与安装档案不匹配。请手动关闭旧版 Operon 后重试。");
+            throw new InvalidOperationException("旧窗口与安装档案不匹配。请手动关闭旧版 OperonSI 后重试。");
         foreach (var job in value.GetProperty("history").EnumerateArray())
             if (job.GetProperty("status").GetString() is not ("complete" or "failed" or "cancelled"))
                 throw new InvalidOperationException("旧版本仍有运行、上传或排队中的任务。请等待完成或在任务管理中停止，再点击重新安装。");
@@ -315,7 +315,7 @@ internal sealed class InstallUpgrade : IDisposable
                 {
                     using var process = Process.GetProcessById(host.Id);
                     if (process.StartTime != host.Started) continue;
-                    report($"正在保存草稿并关闭旧版 Operon（PID {host.Id}）…");
+                    report($"正在保存草稿并关闭旧版 OperonSI（PID {host.Id}）…");
                     if (!process.CloseMainWindow())
                         throw new IOException($"旧版窗口暂时无法关闭（PID {host.Id}）。请关闭旧窗口后点击重新安装。");
                 }
@@ -332,7 +332,7 @@ internal sealed class InstallUpgrade : IDisposable
                 if (!leased && !processes.Any(IsHost))
                 {
                     foreach (var profile in targets.Select(t => t.Profile).Distinct(StringComparer.OrdinalIgnoreCase))
-                        session.leases.Add(new InstallLease("Local\\OperonStudio-" + InstallLease.Identity(profile)));
+                        session.leases.Add(new InstallLease("Local\\OperonSIStudio-" + InstallLease.Identity(profile)));
                     leased = true; // Prevent the old shortcuts from reopening during the switch.
                 }
                 if (leased && stopAgents is not null && processes.Any(p => !IsHost(p)))

@@ -57,7 +57,7 @@ def implied_timescales(matrix: np.ndarray, lag_frames: int, frame_time_ps: float
 
 
 class StructureMdMarkovStatesStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_md_markov_states.StructureMdMarkovStatesStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

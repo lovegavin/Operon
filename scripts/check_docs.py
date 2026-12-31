@@ -10,21 +10,24 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PROTOCOL = {
-    "README.md": "603ce222804c89933079e7a01036305348741108e4158ab79451526555c1046a",
-    "operator.md": "57d827f0fd6c7a8522d3193711c566d3d4822eeed85a8306ccd1f459614d609a",
-    "form-info.md": "3f9a356d47e2e1fa7029a7a9cdc06df3fc03783d9d2f820c52fa82be836652d3",
-    "operator-library.md": "88f2041a8a629b7f02d7bfbd4251069e0474451fea86df2ad49d8e26fa6cb6ac",
-    "graph.md": "933f5a93adbcfec888f844516e3f7cd533e2f6f710b952dfba0cbd6e8d5d04c0",
-    "capsule.md": "bf21b15216cebbbaf485a72296c3e7cc3986602b0b8f1fce34db307fdced2a10",
-    "asset-library.md": "727bc4cde6652a34c723d4db015d7953e5c1457f15c172628d942a5509ad1344",
-    "asset-plan.md": "f0a0f6d094294ec8b609043fbd89306e2820c7bbe303bdbd14dd8564379962c5",
-    "capsule-run.md": "673e7e4160c7037b159ec19267aff64d514cf29c1b8517e74c20cdd10e6095ae",
+    "security.md": "65a94d98122e50517c1ecd036a558b1b8df666b9b694f052f47796bb90b72761",
+    "README.md": "0693e9ddbb21b92244d2f0ecb9bd0fd737d80c338a6a78624660ef77fcda03cb",
+    "identity.md": "3994ebb15c4829efd61b90d7c3242379bd6f8040aa5845c62d19a403bf6e17d3",
+    "remote-connection.md": "737fc0954fe22e71ce0e39a2a3d55bcf21cc8918be047425f82a14e59ad43096",
+    "operator.md": "3c04d8234d13f2fee9129c0e213d12c7d408f6dd62348109f1bdeb58797c21e8",
+    "form-info.md": "a5e955e74d112ce1e6e84e565669949cd27b2dcc13cc934aad9e44c028e285b3",
+    "operator-library.md": "d103fd96040978e4ccdebe1bb86d950e2614e2f80b8f6e7dbf6ad12147aaf5f4",
+    "graph.md": "2ebc1b6f7e8c7242080068d94c6e4db1d62d51d03726bc44ce62d6a2c313f21f",
+    "capsule.md": "ac088c3224aed4f4a46c62df3237e16a6cebd0528cd9d32d1298661450ee1eb5",
+    "asset-library.md": "7b8f82882c4919d1fcc0a22e4ad13875104b8c2772e5f17260ff0a9bbcac2919",
+    "asset-plan.md": "4f0b19d2934ca6623a5b801cfba5f41fb091ef3d75ae6928f4d84aaabfb8e8c4",
+    "capsule-run.md": "2173211a3d112c2366d702dd16589d08e67bc28e99448beabda8259981f4f68f",
 }
 DOC_SUFFIXES = {".md", ".mdx", ".rst", ".adoc"}
 ALLOWED_NONPROTOCOL = {"AGENTS.md", "README.md", "THIRD_PARTY_NOTICES/PGENLIB-WINDOWS.md"}
 
 
-INFO_MODULE = ROOT / "operon/_form_info.py"
+INFO_MODULE = ROOT / "operonsi/_form_info.py"
 
 
 def _form_info_rows(text):
@@ -125,7 +128,7 @@ def violations(*, sync_form_info=False, base=None):
                 rel = path.relative_to(ROOT).as_posix()
                 if not rel.startswith("docs/protocol/"):
                     problems.append(f"documentation outside docs/protocol: {rel}")
-    for subtree in ("assets", "tasks", "operon", "operon_sdk", "operon_library_builder", "library", "examples", "tests", "scripts", "src", "slots"):
+    for subtree in ("assets", "tasks", "operonsi", "operonsi_sdk", "operonsi_library_builder", "library", "examples", "tests", "scripts", "src", "slots"):
         folder = ROOT / subtree
         if folder.exists():
             for path in folder.rglob("*"):

@@ -13,7 +13,7 @@ from src.task.step.steps._pwm_utils import BASES, best_base, information_content
 class PwmInformationStep(Step):
     """Per-position information content and consensus of a PWM."""
 
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'pwm_information.parameters.json'
     definition = {
         'protocol_revision': '1.0',

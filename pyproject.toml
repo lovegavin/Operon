@@ -3,14 +3,14 @@ requires = ["setuptools>=77.0.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "operon-studio"
-version = "1.0.2"
-description = "Operon: typed bioinformatics workflows, desktop canvas and agent interfaces"
+name = "operonsi-studio"
+version = "1.1.1"
+description = "OperonSI: typed bioinformatics workflows, desktop canvas and agent interfaces"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES/**/*"]
 requires-python = ">=3.11"
-dependencies = ["numpy>=1.26", "PyYAML>=6.0", "psutil>=5.9", "pydantic>=2.7", "jsonschema>=4.23,<5", "cryptography>=42", "packaging>=24", "fastapi>=0.115", "uvicorn>=0.30", "httpx>=0.27", "paramiko>=3.5,<5", "mcp>=1.20,<2"]
+dependencies = ["numpy>=1.26", "PyYAML>=6.0", "psutil>=5.9", "pywin32>=306; sys_platform == 'win32'", "pydantic>=2.7", "jsonschema>=4.23,<5", "cryptography>=42", "packaging>=24", "fastapi>=0.115", "uvicorn>=0.30", "httpx>=0.27", "paramiko>=3.5,<5", "mcp>=1.20,<2", "tzdata>=2024.1; sys_platform == 'win32'"]
 
 [project.optional-dependencies]
 analysis = ["pandas>=2.0", "scipy>=1.11", "statsmodels>=0.14", "matplotlib>=3.8"]
@@ -21,21 +21,21 @@ dev = ["pytest>=8", "build>=1.2", "setuptools>=77.0.0", "scikit-image==0.25.2",
        "crepes==0.9.1", "hmmlearn==0.3.3", "ruptures==1.1.10; python_version < '3.14'", "statsmodels>=0.14"]
 
 [project.scripts]
-operon = "operon.entry:main"
+operonsi = "operonsi.entry:main"
 
 [tool.setuptools.packages.find]
-include = ["operon*", "src*"]
+include = ["operonsi*", "src*"]
 
 [tool.setuptools.package-data]
-"operon" = ["builtin.json", "bundled_history.json", "capabilities/index.json", "viewers.json", "contracts/schemas/*.json", "module_manifests/*/*/module.json", "module_manifests/*/*/ui.json"]
+"operonsi" = ["builtin.json", "bundled_history.json", "capabilities/index.json", "viewers.json", "contracts/schemas/*.json", "module_manifests/*/*/module.json", "module_manifests/*/*/ui.json"]
 "src.web.v0" = ["studio/index.html", "studio/app.js", "studio/style.css"]
-"operon_sdk" = ["schemas/*.json"]
-"operon.cluster" = ["migrations/*.sql"]
+"operonsi_sdk" = ["schemas/*.json"]
+"operonsi.cluster" = ["migrations/*.sql"]
 
-[tool.operon-version-guard]
+[tool.operonsi-version-guard]
 # Directories scanned by scripts/check_version_consistency.py --strict for
 # stale pre-1.0 product-version literals. The guard reads this table.
-roots = ["operon", "operon_sdk", "src", "scripts/windows_setup", "library/tables", "scripts"]
+roots = ["operonsi", "operonsi_sdk", "src", "scripts/windows_setup", "library/tables", "scripts"]
 # Historical evidence drivers and the guard's own pattern text keep old
 # literals verbatim; no directory-wide or pattern-level exemption is allowed.
 exempt = [

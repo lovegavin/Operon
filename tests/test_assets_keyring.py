@@ -6,8 +6,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from operon.assets.errors import AssetError
-from operon.assets.manifest import (
+from operonsi.assets.errors import AssetError
+from operonsi.assets.manifest import (
     Keyring,
     generate_keypair,
     keyring_document,

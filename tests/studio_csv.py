@@ -11,14 +11,11 @@ def csv_canvas(library, count, method, params, field, table, *, counts=False, in
     script = DRIVER + r"""
   const select = key => q('#canvas-sources [data-source="' + key + '"]').click();
   const tables = OBSERVATIONS;
-  for (const [i, [, text]] of tables.entries()) {
-    if (i) addInput();
-    edit(raw(), text);
-  }
   select('reader');
-  for (let i = 1; i <= tables.length; i++) {
-    op('operon-seed.read_table').click();
-    edit(port('text'), 'input.csv' + i, 'change');
+  for (const [i, [, text]] of tables.entries()) {
+    op('operonsi-seed.read_table').click();
+    enterText('text', text);
+    check(port('text').value === 'input.source' + (i+1), 'reader binds its own file');
     edit(param('format'), 'csv_header');
     edit(param('info_columns'), INFO_COLUMNS);
     if (MEASUREMENTS !== null) edit(param('columns'), MEASUREMENTS);
@@ -42,7 +39,7 @@ def csv_canvas(library, count, method, params, field, table, *, counts=False, in
   const hints = {};
   for (const lang of ['zh', 'en']) {
     if (q('#lang').value !== lang) {
-      await workspacePage('profile');
+      await workspacePage('preferences');
       edit(q('#lang'), lang, 'change');
       await workspacePage('canvas');
       await wait('translated parameter hint', () => enabled(param(FIELD)));
@@ -59,7 +56,7 @@ def csv_canvas(library, count, method, params, field, table, *, counts=False, in
   edit(c('search'), '');
   await wait('writer category', () => enabled(q('#canvas-sources [data-source="writer"]')));
   select('writer');
-  op('operon-seed.to_csv').click();
+  op('operonsi-seed.to_csv').click();
   edit(port('form'), 'n' + (tables.length + 1) + '.form', 'change');
   edit(output('csv'), 'statistics');
   const saved = await saveGraph();

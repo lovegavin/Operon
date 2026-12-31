@@ -26,12 +26,12 @@ def descriptions(version):
         if snapshot["version"] != version or snapshot["files"] != input_digests():
             raise ValueError("Table source distribution does not match the reviewed files")
         return snapshot["descriptions"]
-    root = Path(os.environ.get("OPERON_TABLE_BUILD_ROOT", Path(__file__).resolve().parents[2]))
-    if not (root / "operon/capsules/documentation.py").is_file():
-        raise ValueError("Build from the Operon checkout or set OPERON_TABLE_BUILD_ROOT to its root")
+    root = Path(os.environ.get("OPERONSI_TABLE_BUILD_ROOT", Path(__file__).resolve().parents[2]))
+    if not (root / "operonsi/capsules/documentation.py").is_file():
+        raise ValueError("Build from the OperonSI checkout or set OPERONSI_TABLE_BUILD_ROOT to its root")
     sys.path.insert(0, str(root))
-    from operon.assets.official import check_plan
-    from operon.table_wheel import reviewed_descriptions
+    from operonsi.assets.official import check_plan
+    from operonsi.table_wheel import reviewed_descriptions
 
     files = operator_files()
     for name, raw in files.items():

@@ -7,11 +7,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from operon import environments
+from operonsi import environments
 
 
 def _descriptor(name="structure_interface_core", environment="fake"):
-    registry = json.loads((Path(__file__).resolve().parents[1] / "library/seed/operon/builtin_packages.json").read_text(encoding="utf-8"))
+    registry = json.loads((Path(__file__).resolve().parents[1] / "library/seed/operonsi/builtin_packages.json").read_text(encoding="utf-8"))
     descriptor = next(e for p in registry["packages"] for e in p["descriptors"] if e["id"] == name)
     return {**descriptor, "resources": {**descriptor["resources"], "environment": environment}}
 
@@ -127,7 +127,7 @@ def test_bridge_uses_portable_interpreter_and_process_environment(monkeypatch, t
     executable.parent.mkdir()
     executable.touch()
     executable.chmod(0o755)
-    monkeypatch.setenv('OPERON_ENVIRONMENTS_ROOT', str(tmp_path))
+    monkeypatch.setenv('OPERONSI_ENVIRONMENTS_ROOT', str(tmp_path))
     monkeypatch.setenv('SystemRoot', 'windows-system-location')
     monkeypatch.setenv('PYTHONHOME', 'unrelated-python')
     monkeypatch.setenv('PYTHONPATH', 'unrelated-modules')
@@ -143,7 +143,7 @@ def test_bridge_uses_portable_interpreter_and_process_environment(monkeypatch, t
 
 def test_openmm81_manifest_uses_bundled_pdbfixer():
     manifest = json.loads(
-        (Path(__file__).resolve().parents[1] / "library/seed/operon/environments.json").read_text(encoding="utf-8")
+        (Path(__file__).resolve().parents[1] / "library/seed/operonsi/environments.json").read_text(encoding="utf-8")
     )
     entry = manifest["environments"]["openmm81"]
     assert entry["imports"] == ["openmm", "numpy"]
@@ -181,7 +181,7 @@ from types import SimpleNamespace
 
 
 def test_bridge_publishes_the_plugin_lock_for_worker(monkeypatch, tmp_path):
-    from operon import environments
+    from operonsi import environments
 
     seen = {}
 
@@ -193,20 +193,20 @@ def test_bridge_publishes_the_plugin_lock_for_worker(monkeypatch, tmp_path):
         return SimpleNamespace(returncode=0, stdout='', stderr='')
 
     monkeypatch.setattr(environments.subprocess, 'run', fake_run)
-    import operon.bytecode
-    monkeypatch.setattr(operon.bytecode, 'executable_path', lambda value: value)
+    import operonsi.bytecode
+    monkeypatch.setattr(operonsi.bytecode, 'executable_path', lambda value: value)
     monkeypatch.setattr(environments, 'worker_environment', lambda python, paths=(), tools=None: {})
 
     lock = {'protocol_version': 1, 'packages': [], 'descriptors': [{'id': 'PdbReader'}]}
     environments._run_step(tmp_path, {'entry_point': 'x:Y'}, [], {}, Path('python'),
                            timeout=30, lock=lock)
 
-    assert seen['command'][1:] == ['-m', 'operon.env_worker', str(tmp_path)]
+    assert seen['command'][1:] == ['-m', 'operonsi.env_worker', str(tmp_path)]
     assert seen['readers'] == lock
 
 
 def test_bridge_omits_the_lock_when_the_caller_has_none(monkeypatch, tmp_path):
-    from operon import environments
+    from operonsi import environments
 
     seen = {}
 
@@ -217,8 +217,8 @@ def test_bridge_omits_the_lock_when_the_caller_has_none(monkeypatch, tmp_path):
         return SimpleNamespace(returncode=0, stdout='', stderr='')
 
     monkeypatch.setattr(environments.subprocess, 'run', fake_run)
-    import operon.bytecode
-    monkeypatch.setattr(operon.bytecode, 'executable_path', lambda value: value)
+    import operonsi.bytecode
+    monkeypatch.setattr(operonsi.bytecode, 'executable_path', lambda value: value)
     monkeypatch.setattr(environments, 'worker_environment', lambda python, paths=(), tools=None: {})
 
     environments._run_step(tmp_path, {'entry_point': 'x:Y'}, [], {}, Path('python'), timeout=30)
@@ -250,7 +250,7 @@ def test_run_step_hands_the_parent_output_root_and_exports_to_the_bridge(tmp_pat
 
 def test_bridge_context_restores_the_export_registry(tmp_path, monkeypatch):
     """Inside the bridge, native_results resolves a producer report written by the parent."""
-    from operon.env_worker import Context
+    from operonsi.env_worker import Context
 
     from src.task import step as step_module
     from src.task.step.steps.export_results import native_results
@@ -282,7 +282,7 @@ def test_bridge_context_restores_the_export_registry(tmp_path, monkeypatch):
 
 
 def test_bridge_context_without_parent_keeps_the_old_behaviour(tmp_path):
-    from operon.env_worker import Context
+    from operonsi.env_worker import Context
 
     bridge = tmp_path / "bridge"
     bridge.mkdir()
@@ -292,7 +292,7 @@ def test_bridge_context_without_parent_keeps_the_old_behaviour(tmp_path):
 
 
 def test_proxy_step_forwards_the_lock_to_run_step(monkeypatch):
-    from operon import environments
+    from operonsi import environments
 
     seen = {}
 
@@ -322,7 +322,7 @@ def test_proxy_step_forwards_the_lock_to_run_step(monkeypatch):
     assert seen['console'] is sys.stdout
 
 def test_revive_uses_the_label_encoder_the_library_ships():
-    from operon.env_worker import _revive
+    from operonsi.env_worker import _revive
 
     try:
         from src.reader.readers._encoder import LabelEncoder
@@ -337,24 +337,24 @@ def test_revive_uses_the_label_encoder_the_library_ships():
 
 
 def test_worker_environment_publishes_resolved_tools(monkeypatch, tmp_path):
-    from operon import environments
+    from operonsi import environments
 
-    monkeypatch.delenv('OPERON_PACKED_TOOLS', raising=False)
+    monkeypatch.delenv('OPERONSI_PACKED_TOOLS', raising=False)
     monkeypatch.setattr(environments, 'code_root', lambda: tmp_path)
     env = environments.worker_environment(Path('python'), (), {'mkdssp': '/opt/dssp/bin/mkdssp', 'gone': None})
-    assert json.loads(env['OPERON_PACKED_TOOLS']) == {'mkdssp': '/opt/dssp/bin/mkdssp'}
+    assert json.loads(env['OPERONSI_PACKED_TOOLS']) == {'mkdssp': '/opt/dssp/bin/mkdssp'}
     env = environments.worker_environment(Path('python'), (), None)
-    assert 'OPERON_PACKED_TOOLS' not in env
+    assert 'OPERONSI_PACKED_TOOLS' not in env
 
 
 def test_worker_environment_publishes_the_environments_root(monkeypatch, tmp_path):
-    from operon import environments
+    from operonsi import environments
 
-    monkeypatch.delenv('OPERON_ENVIRONMENTS_ROOT', raising=False)
+    monkeypatch.delenv('OPERONSI_ENVIRONMENTS_ROOT', raising=False)
     monkeypatch.setattr(environments, 'root', lambda: tmp_path / 'environments')
     env = environments.worker_environment(Path('python'))
-    assert env['OPERON_ENVIRONMENTS_ROOT'] == str(tmp_path / 'environments')
+    assert env['OPERONSI_ENVIRONMENTS_ROOT'] == str(tmp_path / 'environments')
 
-    monkeypatch.setenv('OPERON_ENVIRONMENTS_ROOT', '/explicit/root')
+    monkeypatch.setenv('OPERONSI_ENVIRONMENTS_ROOT', '/explicit/root')
     env = environments.worker_environment(Path('python'))
-    assert env['OPERON_ENVIRONMENTS_ROOT'] == '/explicit/root'
+    assert env['OPERONSI_ENVIRONMENTS_ROOT'] == '/explicit/root'

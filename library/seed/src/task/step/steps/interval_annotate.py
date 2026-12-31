@@ -65,7 +65,7 @@ def annotate_intervals(regions, feature_regions, class_names, priority):
 class IntervalAnnotateStep(Step):
     """Assign each interval to the highest-priority overlapping feature class."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "interval_annotate.parameters.json"
 
     definition = {

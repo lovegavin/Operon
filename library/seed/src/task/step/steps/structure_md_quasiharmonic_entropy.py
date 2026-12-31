@@ -29,7 +29,7 @@ def entropy_from_covariance(matrix: np.ndarray) -> tuple[float, np.ndarray, np.n
 
 
 class StructureMdQuasiharmonicEntropyStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_md_quasiharmonic_entropy.StructureMdQuasiharmonicEntropyStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

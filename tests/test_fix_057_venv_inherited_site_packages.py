@@ -6,7 +6,7 @@ the parent directory therefore reported every inherited package as missing, so a
 finished environment stayed "incomplete" forever.
 """
 
-from operon import environment_install
+from operonsi import environment_install
 
 
 def _venv(tmp_path, home, inherited="true"):

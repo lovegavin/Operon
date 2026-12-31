@@ -12,7 +12,7 @@ from ._ext_common import make_form
 
 
 class ResetTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'reset_test.ResetTestStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

@@ -1,12 +1,12 @@
 {
-  "schema": "operon.example/1",
+  "schema": "operonsi.example/1",
   "id": "go-enrichment",
   "title": "go_enrichment",
   "description": "",
   "tags": [],
   "version": 1,
   "source": "route:go_enrichment",
-  "graph_format": "operon.graph/1",
+  "graph_format": "operonsi.graph/1",
   "graph_sha256": "6930fabcfd489e48e6d872d7afb3261e49d28656c9e5654a1ff78ca330923862",
   "plan_id": "9bc11a7955cd133de7fa70b908e1dd0f4037ac9634f872a17c8a8f7bf0308b4f",
   "plan_scope": "example",
@@ -19,7 +19,7 @@
   "requires": [
     {
       "kind": "library",
-      "name": "operon-core",
+      "name": "operonsi-core",
       "version": "1.0.0"
     },
     {

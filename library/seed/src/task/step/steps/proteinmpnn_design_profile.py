@@ -60,7 +60,7 @@ def profile_matrix(rows: list[dict]) -> np.ndarray:
 
 
 class ProteinmpnnDesignProfileStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = (
         "proteinmpnn_design_profile.ProteinmpnnDesignProfileStep.parameters.json"
     )
@@ -147,7 +147,7 @@ class ProteinmpnnDesignProfileStep(Step):
                 "proteinmpnn_design_profile: position_dim and amino_acid_dim must differ"
             )
         out_name = params["output"]
-        with tempfile.TemporaryDirectory(prefix="operon-mpnn-profile-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="operonsi-mpnn-profile-") as tmp:
             out_dir = Path(tmp)
             run_designer(
                 repo,

@@ -6,10 +6,10 @@ import json
 
 import pytest
 
-from operon import analysis
-from operon.accounts import Accounts
-from operon.capsules import exchange, frozen, interpreter
-from operon.graphs.bindings import reference_key
+from operonsi import analysis
+from operonsi.accounts import Accounts
+from operonsi.capsules import exchange, frozen, interpreter
+from operonsi.graphs.bindings import reference_key
 from historical_capsule import historical_plan
 from test_studio_analysis_live import live_studio, studio_chrome
 from test_studio_canvas_exchange_live import FILES
@@ -113,4 +113,4 @@ def test_studio_preserves_form_graphs_and_their_original_evidence(live_studio, t
                           ports=[s['port_sha256'] for s in record['steps']]))
     assert proof[0]['result'] == proof[1]['result'] and proof[0]['ports'] == proof[1]['ports']
     assert proof[0]['capsule'] != proof[1]['capsule'] and proof[0]['revision'] != proof[1]['revision']
-    record_property('studio_form_releases', json.dumps(dict(**_studio_source(live_studio[3]), plans=proof)))
+    record_property('studio_form_releases', json.dumps(dict(**_studio_source(live_studio[3], tmp_path), plans=proof)))

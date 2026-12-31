@@ -112,7 +112,7 @@ def _read_intervals(form, region_dim, field_dim, chrom_field,
 
 class PeakNearestGeneStep(Step):
     """Assign every BED interval to its nearest annotated gene."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'peak_nearest_gene.parameters.json'
     definition = {
         'protocol_revision': '1.0',

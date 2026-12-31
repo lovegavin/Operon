@@ -4,6 +4,7 @@ from __future__ import annotations
 import numpy as np
 
 from src.core import Form, StepError
+from src.core.forms.metadata import project_metadata
 from src.task.context import Context
 from src.task.step.base import Step
 
@@ -20,7 +21,7 @@ _STATISTICS = [
 
 
 class AdditiveSplineRegressionStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Fit an additive OLS model with one cubic B-spline per predictor.
 
     The basis uses :func:`patsy.bs`; for a given ``df`` it has the same
@@ -71,16 +72,18 @@ class AdditiveSplineRegressionStep(Step):
         response_label = ctx.step_params["response_label"]
         predictors = list(ctx.step_params["predictors"])
         raw_df = ctx.step_params.get("df", 4)
-        confidence = float(ctx.step_params.get("confidence", 0.95))
+        confidence = ctx.step_params.get("confidence", 0.95)
         out_name = ctx.step_params.get("output", self.name)
 
+        if not 2 <= len(predictors) <= 8:
+            raise StepError(f"{self.name}: need 2 to 8 predictors")
         if len(predictors) != len(set(predictors)):
             raise StepError(f"{self.name}: predictors must be unique")
         if response_label in predictors:
             raise StepError(
                 f"{self.name}: response must not also be a predictor"
             )
-        if not 0.0 < confidence < 1.0:
+        if not isinstance(confidence, (int, float)) or not 0.0 < confidence < 1.0:
             raise StepError(f"{self.name}: confidence must be in (0, 1)")
 
         if isinstance(raw_df, dict):
@@ -89,12 +92,11 @@ class AdditiveSplineRegressionStep(Step):
                 raise StepError(
                     f"{self.name}: df keys not predictors: {unknown}"
                 )
-            df_map = {name: int(raw_df.get(name, 4)) for name in predictors}
+            df_map = {name: raw_df.get(name, 4) for name in predictors}
         else:
-            value = int(raw_df)
-            df_map = {name: value for name in predictors}
+            df_map = dict.fromkeys(predictors, raw_df)
         for name, df in df_map.items():
-            if not 4 <= df <= 10:
+            if type(df) is not int or not 4 <= df <= 10:
                 raise StepError(
                     f"{self.name}: df for {name!r} must be in 4..10"
                 )
@@ -114,6 +116,8 @@ class AdditiveSplineRegressionStep(Step):
         if n < 8:
             raise StepError(f"{self.name}: need at least 8 complete rows")
 
+        if np.ptp(y) == 0:
+            raise StepError(f"{self.name}: a constant response has undefined R-squared")
         blocks = []
         term_info = []
         basis_names = []
@@ -178,7 +182,11 @@ class AdditiveSplineRegressionStep(Step):
         if not all(np.isfinite(value).all() for value in values):
             raise StepError(f"{self.name}: fitted values are not finite")
 
-        ctx[out_name] = Form(
+        info, axes = project_metadata(
+            inputs[0], {sample_dim: np.flatnonzero(keep)}, keep_dims=[sample_dim],
+            rename={sample_dim: "sample"}, derived=True,
+        )
+        output = Form(
             data=np.column_stack(values).astype(np.float64),
             dims=["sample", "statistic"],
             labels={
@@ -187,7 +195,9 @@ class AdditiveSplineRegressionStep(Step):
                     name: index for index, name in enumerate(_STATISTICS)
                 },
             },
+            axis_info=axes,
             info={
+                **info,
                 "missing_code": np.nan,
                 "method": "additive_cubic_bspline",
                 "degree": 3,
@@ -201,6 +211,8 @@ class AdditiveSplineRegressionStep(Step):
                 "n_basis": int(design.shape[1]),
             },
         )
+        output.validate()
+        ctx[out_name] = output
         self._export = {
             "samples": samples,
             "y": y.tolist(),

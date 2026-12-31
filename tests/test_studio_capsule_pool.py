@@ -31,30 +31,41 @@ def test_capsule_markup_is_local_only_and_keeps_searchable_picker():
     assert 'id="capsule-graph-search"' in HTML
     assert 'id="capsule-rows"' in HTML
     assert 'id="capsule-remote-pool"' not in HTML
-    assert 'id="run-target"' in HTML
+    assert 'id="run-target"' not in HTML
+    panel = HTML.split('id="page-capsules"', 1)[1].split("</section>", 1)[0]
+    assert 'class="flow"' not in panel
+    assert 'showHistoryWarning($("#capsule-graph-context")' in APP
+    for phrase in ("只列出当前账户保存的修订", "选择可见的图", "在本根构建胶囊", "从本工作空间已保存的图构建胶囊",
+                   "将核对哪些已登录的计算位置", "Build a capsule from a saved graph", "Choose a capsule to check"):
+        assert phrase not in APP + panel
 
 
 def test_capsule_picker_reads_only_local_graphs_and_filters():
     body = _function_prefix("renderCapsuleGraphPicker")
-    for token in ('state.graphs', 'data-capsule-graph-choice', 'aria-pressed', 'input.value', '本根'):
+    for token in ('state.graphs', 'data-capsule-graph-choice', 'aria-pressed', 'input.value', 'row.revision', '从已保存的图修订打包'):
         assert token in body, token
     assert 'remote.' not in body
     assert 'runQuery("analysis.list")' in _function_prefix('loadCapsules')
-    assert 'runQuery("analysis.show", {revision})' in _function_prefix('chooseCapsuleGraph')
+    assert 'runQuery("analysis.show", {revision, graph_inputs:true})' in _function_prefix('chooseCapsuleGraph')
     assert 'data-capsule-graph-choice="${esc(row.revision)}"' in body
-    assert 'freezeStudioGraph(revision, raw)' in _function_prefix('buildCapsule')
-    assert 'Search visible graphs on this root' in HTML
-    assert '搜索本根可见图' in APP
+    assert '$("#capsule-local-inputs").checked, capsulePage.inputDigest)' in _function_prefix('buildCapsule')
+    assert 'Build from a saved revision' in HTML
+    files = _function_prefix("showCapsuleFiles")
+    assert 'personalFiles($("#capsule-graph-files"), "graph", openPersonalGraph)' in files
+    assert 'personalFiles($("#capsule-files"), "capsule"' in files
+    assert 'showCapsuleFiles()' in _function_prefix("loadCapsulesPage")
+    assert '"~/graphs" : "~/capsules"' in _function_prefix("personalFiles")
+    assert 'analysis.submit' not in _function_prefix('openPersonalCapsule')
 
 
 def test_admin_and_ordinary_accounts_both_use_personal_analysis_history():
     body = _function_prefix("renderCapsulePool")
     assert 'targetRootCanAdmin' not in body and 'remote.' not in body
-    assert '只列出当前账户' in body and 'Only this account' in body
+    assert '仅显示你自己的胶囊和运行记录' in body and 'Only your capsules and runs' in body
     assert 'graphs.get(revision)' in body and 'runs.length' in body
 
 
-def test_remote_management_is_removed_but_execution_selector_remains():
+def test_review_stays_on_current_service_without_delegated_execution():
     for token in (
         'remote.install', 'remote.build-capsule', 'remote.remove-capsule',
         'remote.deploy-plan', 'remote.deploy-assets', 'remote.uninstall-slot',
@@ -62,32 +73,40 @@ def test_remote_management_is_removed_but_execution_selector_remains():
     ):
         assert token not in APP, token
     run_body = _function_prefix("runCapsule")
-    assert 'run-target' in run_body and 'selectedRunTarget()?.local' in run_body
-    assert 'runCapsuleInFlight' in run_body and 'openCapsuleAnalysis(id, true)' in run_body
-    assert 'remote.run' not in run_body and 'run.run' not in run_body
-    assert 'row.local === true' in _function_prefix('canRunAt')
+    assert 'run-target' not in run_body and 'selectedRunTarget' not in APP
+    assert 'runCapsuleInFlight' in run_body and 'openCapsuleReview(id)' in run_body
+    assert 'hasCommand("analysis.submit")' in run_body
+    assert 'runQuery("analysis.submit"' not in run_body
+    review = _function_prefix("openCapsuleReview")
+    assert 'await enterCanvas()' in review and 'if (!visible()) return' in review
+    assert 'canvasRuns.open(() => visible() && current(), id, capsule.revision' in review
+    entry = _function_prefix("enterCanvas")
+    assert 'epoch === state.sessionEpoch' in entry and 'visit === state.routeEpoch' in entry
     assert 'capsule-build-target' not in APP
-    # The remote connection page survives; management targets do not.
-    assert 'remote.list' in APP and 'remote.add' in APP
+    assert not re.search(r'(?:runQuery|executeCommand)\("remote\.', APP)
     assert 'remote-capsule-rows' not in APP
-    assert '/api/asset-files' not in APP
-    assert 'data-asset-resource-browse' not in APP
+    browse = _function_prefix("chooseServerInput")
+    assert 'api("/api/files?"' in browse and 'params.set("personal","true")' in browse
+    assert 'target:' not in browse and 'remote.' not in browse
 
 
-def test_asset_plan_can_manage_and_upload_are_local_and_permission_aware():
-    open_body = _function_prefix("openAssetPlanEditor")
-    assert 'plan.can_manage' in open_body
-    assert 'assetPlanRowCanManage' in open_body
-    assert 'targetRootCanAdmin("local")' in open_body
-    upload_body = _function_prefix("uploadAssetPlanFromFile")
-    assert '/api/asset-plans/save' in upload_body
-    assert 'assetSavedTarget' not in upload_body
-    assert 'asset-upload-target' not in upload_body
-    deploy_body = _function_prefix("submitAssetDeploy")
-    assert 'targetRootCanAdmin("local")' in deploy_body
-    assert 'remote.deploy-plan' not in deploy_body
-    assert 'remote.deploy-plan' not in APP
-    assert 'targetRootCanAdmin("local")' in _function_prefix("runSavedAssetPlan")
+def test_asset_plans_are_generated_by_admin_from_installed_identities_and_rechecked():
+    managed = APP.split("const managedAssets = (() => {", 1)[1].split("})();", 1)[0]
+    for expected in (
+        'canManageAccounts() && hasCommand("asset.inventory")',
+        'runQuery("analysis.discover")',
+        'runQuery("asset.generate", {library:row.name, version:row.version, operators:selectedAssetOperators()})',
+        'plan_id:item.plan_id, content_sha256:item.content_sha256',
+        'runQuery("asset.deploy", {...fields(plan), confirm:action === "confirm"})',
+        'result.content_sha256 !== plan.content_sha256 || result.plan_id !== plan.plan_id',
+        'result.dry_run !== (action === "preview")',
+    ):
+        assert expected in managed
+    for retired in ('openAssetPlanEditor(', 'uploadAssetPlanFromFile(', '/api/asset-plans/save',
+                    'remote.deploy-plan', 'runQuery("asset.resolve"', 'runQuery("asset.add"'):
+        assert retired not in APP
+    for element in ("asset-upload-submit", "asset-resolve-capsule", "asset-plan-save"):
+        assert f'id="{element}"' not in HTML
 
 
 def test_remote_task_copy_no_longer_claims_all_accounts_or_fake_sharing():

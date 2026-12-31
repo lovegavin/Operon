@@ -23,7 +23,7 @@ patch(
 )
 
 patch(
-    "operon/dependencies.py",
+    "operonsi/dependencies.py",
     "        self.manager.state()\n        with self.manager.lock:\n",
     "        self.manager.state()\n"
     "        lock = self.manager.lock\n"
@@ -33,8 +33,8 @@ patch(
 )
 
 patch(
-    "operon/dependencies.py",
-    "                if repair:\n                    from operon.install_targets import repair_entries\n",
+    "operonsi/dependencies.py",
+    "                if repair:\n                    from operonsi.install_targets import repair_entries\n",
     "                if repair and failed:\n"
     "                    # Never hold the runtime transaction lock while an\n"
     "                    # isolated environment is prepared: that path takes its\n"
@@ -42,11 +42,11 @@ patch(
     "                    lock.__exit__(None, None, None)\n"
     "                    released = True\n"
     "                if repair:\n"
-    "                    from operon.install_targets import repair_entries\n",
+    "                    from operonsi.install_targets import repair_entries\n",
 )
 
 patch(
-    "operon/dependencies.py",
+    "operonsi/dependencies.py",
     "            finally:\n"
     "                process_context.cancel = previous_cancel\n"
     "                with self.lock:\n"
@@ -63,7 +63,7 @@ patch(
 )
 
 patch(
-    "operon/control_api.py",
+    "operonsi/control_api.py",
     "    def jobs(request: Request, limit: int = 0):\n"
     "        authorize(request)\n"
     "        jobs_list = application.jobs.list()\n"

@@ -15,9 +15,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.bytecode import io_path
-from operon.contracts.base import ContractError
-from operon.environment_store import windows_paths as paths
+from operonsi.bytecode import io_path
+from operonsi.contracts.base import ContractError
+from operonsi.environment_store import windows_paths as paths
 
 
 GENERATION = hashlib.sha256(b'immutable environment fixture').hexdigest()

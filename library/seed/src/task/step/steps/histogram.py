@@ -30,7 +30,7 @@ class HistogramStep(Step):
         ylabel      : optional y-axis label (default: "Count")
         log_y       : use log scale on the y axis (default False)
     """
-    provider = 'operon-plots'
+    provider = 'operonsi-plots'
     parameters_file = 'histogram.parameters.json'
     definition = {
         'protocol_revision': '1.0',

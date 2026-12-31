@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 
-namespace Operon.Desktop;
+namespace OperonSI.Desktop;
 
 internal static class WebViewBootstrap
 {

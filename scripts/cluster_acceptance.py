@@ -28,7 +28,7 @@ GROUPS = {
         'tests/test_cluster_terminal_recovery.py', 'tests/test_slurm_executor.py']},
     'local': {'evidence_kind': 'real_local_host_store_and_synthetic_worker', 'tests': ['tests/test_cluster_host.py']},
     'postgres': {'evidence_kind': 'real_postgresql17_with_explicit_fault_injection',
-                 'tests': ['tests/test_cluster_repository.py'], 'requires_environment': 'OPERON_TEST_POSTGRES_DSN'},
+                 'tests': ['tests/test_cluster_repository.py'], 'requires_environment': 'OPERONSI_TEST_POSTGRES_DSN'},
 }
 
 
@@ -38,13 +38,13 @@ def snapshot():
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         head = None
-    paths = list((ROOT / 'operon/cluster').rglob('*.py')) + list((ROOT / 'operon/cluster/migrations').glob('*.sql'))
+    paths = list((ROOT / 'operonsi/cluster').rglob('*.py')) + list((ROOT / 'operonsi/cluster/migrations').glob('*.sql'))
     paths += list((ROOT / 'tests').glob('test_cluster_*.py'))
-    paths += list((ROOT / 'operon/contracts').glob('*.py')) + list((ROOT / 'operon/execution').rglob('*.py'))
+    paths += list((ROOT / 'operonsi/contracts').glob('*.py')) + list((ROOT / 'operonsi/execution').rglob('*.py'))
     paths += [ROOT / path for path in ('tests/test_slurm_executor.py', 'pyproject.toml',
         'scripts/cluster_acceptance.py',
-        'operon/engine/state.py', 'operon/engine/coordinator.py', 'operon/engine/control.py',
-        'operon/pool_service.py', 'operon/managed_pool.py', 'operon/remote/server.py', 'operon/remote/handshake.py')]
+        'operonsi/engine/state.py', 'operonsi/engine/coordinator.py', 'operonsi/engine/control.py',
+        'operonsi/pool_service.py', 'operonsi/managed_pool.py', 'operonsi/remote/server.py', 'operonsi/remote/handshake.py')]
     sources = {path.relative_to(ROOT).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
                for path in sorted(paths) if path.is_file()}
     versions = {}
@@ -79,7 +79,7 @@ def main(argv=None):
     if (output / 'evidence.json').exists():
         parser.error('Evidence already exists; choose a new output directory to preserve prior results')
     output.mkdir(parents=True, exist_ok=True)
-    report = {'format': 'operon.cluster-acceptance-evidence', 'schema_version': 1,
+    report = {'format': 'operonsi.cluster-acceptance-evidence', 'schema_version': 1,
         'created_at': datetime.now(timezone.utc).isoformat(), 'source': snapshot(), 'groups': [],
         'gates': {'K08': 'not_accepted', 'K09': 'not_accepted', 'K10': 'not_accepted', 'K12': 'not_accepted'},
         'limitations': ['Module/mocked results are not real PostgreSQL, SSH or Slurm evidence.',

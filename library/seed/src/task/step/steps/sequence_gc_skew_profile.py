@@ -37,7 +37,7 @@ def skew_windows(sequence: str, window: int, step: int) -> list[tuple[int, int, 
 
 
 class SequenceGcSkewProfileStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "sequence_gc_skew_profile.SequenceGcSkewProfileStep.parameters.json"
 
     definition: dict[str, Any] = {

@@ -11,23 +11,23 @@ import uuid
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import JSONResponse, FileResponse, StreamingResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
-from operon.bytecode import io_path
+from operonsi.bytecode import io_path
 import yaml
 
 from src.core import ManifestError
-from operon import __version__, build_info
+from operonsi import __version__, build_info
 from .operator_catalog import catalog_from_descriptors
 from src.task.memory.config import AUTO_BUDGET_FRACTION
 from .graph import GraphError, compile_graph, import_manifest, project_path, relative_manifest
 from .models import Graph, ManifestImport, SaveWorkflow, RegisterRoutes, Workspace, LibraryAction
 from .routes import prepare_interface
 from .parameters import freeze_graph, export_bundle, import_bundle
-from operon.libraries.binding import BindingError, backfill_graph, ensure_bindings_present
+from operonsi.libraries.binding import BindingError, backfill_graph, ensure_bindings_present
 from .contracts import analyze_graph
 from .service import JobService, Settings, read_json, safe_json
 from .assets import AssetImports, accepted_extensions
 from .access import AccessPolicy, admit
-from operon.accounts import AccountsError
+from operonsi.accounts import AccountsError
 from .ui_auth import (EXEMPT_AGENT_PATHS, EXEMPT_PATHS, EXEMPT_PREFIXES, UiAuth, accounts_for,
                       bind_internal_token, login_error, token_from_request, unauthorized)
 
@@ -37,14 +37,14 @@ def create_app(settings=None, *, auth_required=None, accounts=None):
     if settings is None:
         from .profile import make_settings
         settings = make_settings(root)
-    from operon.application import Application, child_job_ids
+    from operonsi.application import Application, child_job_ids
     application = Application(settings)
     service = application.service
     imports = AssetImports(service)
     token = secrets.token_urlsafe(32)
     if auth_required is None:
         # In-process fixtures (Settings.testing) predate account sessions; the
-        # real desktop and ``operon serve`` paths always require a session.
+        # real desktop and ``operonsi serve`` paths always require a session.
         auth_required = not settings.testing
     auth_required = bool(auth_required)
     if accounts is None and auth_required:
@@ -59,9 +59,9 @@ def create_app(settings=None, *, auth_required=None, accounts=None):
     async def lifespan(app):
         bridge.publish(getattr(app.state, "instance_url", None) or settings.instance_url)
         if not settings.testing:
-            from operon.runtime import remember_runtime
+            from operonsi.runtime import remember_runtime
             remember_runtime()
-        from operon import processes as managed
+        from operonsi import processes as managed
         tree_root, tree_fp = managed.resolve_tree_identity()
         if tree_root is not None and tree_fp:
             managed.sweep(tree_fp, root=tree_root)
@@ -70,12 +70,12 @@ def create_app(settings=None, *, auth_required=None, accounts=None):
         application.shutdown()
         if tree_root is not None and tree_fp:
             managed.terminate_tree(tree_fp, root=tree_root, reason="app_shutdown")
-    app = FastAPI(title="Operon Studio", version=__version__, lifespan=lifespan)
+    app = FastAPI(title="OperonSI Studio", version=__version__, lifespan=lifespan)
     app.state.service, app.state.token = service, token
     app.state.accounts, app.state.ui_auth = accounts, ui_auth
     app.state.auth_required = auth_required
     app.state.application = application
-    from operon.bridge import Bridge
+    from operonsi.bridge import Bridge
     bridge = Bridge(app, service, token)
     app.state.bridge = bridge
     from .plugin_api import mount_plugins
@@ -108,7 +108,7 @@ def create_app(settings=None, *, auth_required=None, accounts=None):
     mount_capsules(app, application, bridge)
     from .remote_capsule_api import mount_remote_capsules
     mount_remote_capsules(app, application, bridge)
-    from operon.remote.runtime import ledger_path
+    from operonsi.remote.runtime import ledger_path
     app.state.remote_job_history = ledger_path(settings)
     from .nodes_api import mount_nodes
     mount_nodes(app, service)
@@ -116,7 +116,7 @@ def create_app(settings=None, *, auth_required=None, accounts=None):
     app.state.executions = service.executions = executions
     from .execution_api import mount_execution, ACTIVE_STATUSES
     execution_events, execution_console = mount_execution(app, service, executions)
-    from operon.control_api import mount_control
+    from operonsi.control_api import mount_control
     mount_control(app, application, bridge)
 
     def graph_catalog(graph):
@@ -238,8 +238,8 @@ def create_app(settings=None, *, auth_required=None, accounts=None):
         import platform
         from .preferences import load as load_preferences
         catalog = service.catalog
-        agent_args = ["-m", "operon", "--workspace", str(service.root), "--data-dir", str(service.directory), "mcp", "--allow-run"]
-        from operon.installation import installed_root, stable_root
+        agent_args = ["-m", "operonsi", "--workspace", str(service.root), "--data-dir", str(service.directory), "mcp", "--allow-run"]
+        from operonsi.installation import installed_root, stable_root
         layout = installed_root(Path(service.settings.code_root or service.root))
         stable = stable_root(Path(service.settings.code_root or service.root)) if layout else None
         current = None
@@ -288,7 +288,7 @@ def create_app(settings=None, *, auth_required=None, accounts=None):
 
     @app.post('/api/workflows/export-yaml')
     def export_public_yaml(graph: Graph):
-        from operon.workflow_archive import export_archive
+        from operonsi.workflow_archive import export_archive
         staging = service.directory / 'staging'
         staging.mkdir(exist_ok=True)
         return Response(export_archive(prepare(graph), staging), media_type='application/zip')
@@ -297,7 +297,7 @@ def create_app(settings=None, *, auth_required=None, accounts=None):
     async def import_workflow(request: Request):
         try:
             data = await request.body()
-            from operon.workflow_archive import is_workflow_archive, import_archive
+            from operonsi.workflow_archive import is_workflow_archive, import_archive
             if is_workflow_archive(data):
                 staging = service.directory / 'staging'
                 staging.mkdir(exist_ok=True)
@@ -319,7 +319,7 @@ def create_app(settings=None, *, auth_required=None, accounts=None):
         registered = {}
         failed = []
         migrations = []
-        from operon.pins import strip_pins
+        from operonsi.pins import strip_pins
         for name, content in members:
             try:
                 graph, _backfilled, _unresolved = backfill_graph(import_bundle(content))
@@ -344,7 +344,7 @@ def create_app(settings=None, *, auth_required=None, accounts=None):
 
     @app.post("/api/workflows/save")
     def save_workflow(payload: SaveWorkflow):
-        from operon.documents import CommandError
+        from operonsi.documents import CommandError
         filled, backfilled, unresolved = backfill_graph(payload.graph)
         try:
             ensure_bindings_present(filled)
@@ -403,7 +403,7 @@ def create_app(settings=None, *, auth_required=None, accounts=None):
         if not isinstance(catalog, dict):
             return
         try:
-            from operon.registry import environment_owners
+            from operonsi.registry import environment_owners
             owners = environment_owners(None)
         except Exception:  # noqa: BLE001 - a broken manifest must not break the list
             return
@@ -484,8 +484,8 @@ def create_app(settings=None, *, auth_required=None, accounts=None):
         try:
             import_root = settings.code_root or settings.root
             raw = yaml.safe_load(payload.text)
-            if isinstance(raw, dict) and raw.get('format') in ('operon.workflow', 'operon.workflow'):
-                from operon.workflow_spec import parse, compile_spec, WorkflowError
+            if isinstance(raw, dict) and raw.get('format') in ('operonsi.workflow', 'operonsi.workflow'):
+                from operonsi.workflow_spec import parse, compile_spec, WorkflowError
                 try:
                     directory = project_path(settings.root, '.', payload.base_dir)
                 except GraphError as error:

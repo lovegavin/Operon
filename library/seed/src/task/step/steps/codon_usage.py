@@ -11,7 +11,7 @@ from ._sequence_common import CODON_TABLE, decode_sequences
 
 
 class CodonUsageStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'codon_usage.CodonUsageStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

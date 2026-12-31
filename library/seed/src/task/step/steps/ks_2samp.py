@@ -7,11 +7,11 @@ from scipy import stats
 from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
-from ._matrix_common import grouped
+from ._matrix_common import alternative, observed_feature, observed_groups
 
 
 class Ks2SampStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'ks_2samp.Ks2SampStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -60,12 +60,12 @@ class Ks2SampStep(Step):
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         group_dim = ctx.step_params.get("group_dim", "sample")
-        columns, features, groups = grouped(
+        columns, features, groups = observed_groups(
             data, meta, sample_dim, feature_dim, group_dim, ctx.step_params["group_label"]
         )
         rows = []
         for i in range(len(features)):
-            values = [col[:, i] for col in columns]
+            values = observed_feature(columns, i)
             rows.append(self._test(values, groups, ctx.step_params))
         block = np.asarray(rows, dtype=np.float32)
         ctx[ctx.step_params.get("output", self.name)] = Form(
@@ -88,7 +88,7 @@ class Ks2SampStep(Step):
             raise StepError("ks_2samp needs exactly two groups")
         res = stats.ks_2samp(
             values[0], values[1],
-            alternative=params.get("alternative", "two-sided"),
+            alternative=alternative(params),
             method=params.get("method", "auto"),
         )
         return [float(res.statistic), float(res.pvalue)]

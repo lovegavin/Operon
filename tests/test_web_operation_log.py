@@ -2,8 +2,8 @@
 
 import pytest
 
-from operon import command_tasks, operation_log
-from operon.receipts import ReceiptStore
+from operonsi import command_tasks, operation_log
+from operonsi.receipts import ReceiptStore
 from test_web_tasks import _client_and_accounts, _headers
 
 

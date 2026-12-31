@@ -11,7 +11,7 @@ from ._stats20_common import table
 
 
 class CcaStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Constrained correspondence analysis of a count table."""
     parameters_file = 'cca.CcaStep.parameters.json'
     definition = {

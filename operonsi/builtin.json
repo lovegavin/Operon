@@ -1,0 +1,3657 @@
+{
+  "schema": "builtin/1",
+  "module": "root",
+  "version": "1.0.0",
+  "commands": [
+    {
+      "name": "analysis.discover",
+      "kind": "query",
+      "description": "For a graph, use bindings=true to list approved operators with evidence and matching example_graphs. Filter to one exact binding for a connection_template and localized operator_description. Use the default view for complete declarations and descriptions. Search installed operators or inspect an exact implementation, ports, parameters and requirements. Bind library_id, library_version and operator_id together. Use operator_descriptions for localized labels. Do not select ambiguous_operators or missing_validation for new capsules. missing_validation identifies older releases without evidence. One match with evidence includes operator_validation. unsupported_operators cannot run on this root. Ask the host administrator to repair missing or conflicting definitions. Existing capsules do not need the installed operator library. Never substitute sample data for user data.",
+      "args": [
+        {
+          "name": "query",
+          "flag": "--query",
+          "type": "string",
+          "required": false,
+          "description": "Search terms in English or Chinese. All terms must match."
+        },
+        {
+          "name": "library_id",
+          "flag": "--library-id",
+          "type": "string",
+          "required": false,
+          "description": "Exact library ID."
+        },
+        {
+          "name": "library_version",
+          "flag": "--library-version",
+          "type": "string",
+          "required": false,
+          "description": "Exact library release."
+        },
+        {
+          "name": "operator_id",
+          "flag": "--operator-id",
+          "type": "string",
+          "required": false,
+          "description": "Exact operator ID within the library, such as table.group."
+        },
+        {
+          "name": "bindings",
+          "flag": "--bindings",
+          "type": "boolean",
+          "required": false,
+          "description": "Compact graph view. Use each operator triple verbatim. In connection_template replace every <placeholder> with a real ID, declared port, output name or typed value. Add optional parameters only when needed. Input ports go in node.inputs and parameter values in node.params. Connect form_outputs between nodes and name file_outputs in graph.outputs. Required assets are declarations only. Check availability separately."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.assets",
+      "kind": "query",
+      "description": "Inspect required files and verify their local availability without installing or running. Use a capsule ID to inspect that frozen plan, or omit it to inspect the installed table library.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": false,
+          "description": "An exact capsule ID in this account."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.verify-assets",
+      "kind": "query",
+      "description": "Read-only check of installed files on this root. 先用 asset.list。用户指定编号，或完整清单按用户条件筛选后恰好一份时，立即核验该计划，即使还列有其他版本。未指定编号且 plans_incomplete 为 true 或筛选后仍有多份时，须等待用户选择。 Copy one whole verification_refs object from asset.list as the arguments, preserving all 64 characters of both values. For each artifact report id and the exact entries[].state value as its original status. Omit kind and version unless requested. A version can look like a SHA-256 even for missing files. Only state=verified confirms the installed file. Report file bytes and sha256 only from that verified row. No downloads, deployment, workspace reads or execution.",
+      "args": [
+        {
+          "name": "plan_id",
+          "flag": "--plan-id",
+          "type": "string",
+          "required": true,
+          "description": "Copy plan_id verbatim from the selected verification_refs item (64 characters). Never send a file path."
+        },
+        {
+          "name": "content_sha256",
+          "flag": "--content-sha256",
+          "type": "string",
+          "required": true,
+          "description": "Copy content_sha256 verbatim from that same verification_refs item. Check all 64 characters. It can differ from plan_id after edits. Review changes before checking again."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.stage-file",
+      "kind": "invoke",
+      "description": "Administrator only. With explicit permission, save a verified 68-byte M49 reference in your workspace on this root. Only the published reference is accepted. Reuses an identical source and never overwrites a file. Linking or deploying needs a separate decision.",
+      "args": [
+        {
+          "name": "path",
+          "flag": "--path",
+          "type": "string",
+          "required": true,
+          "description": "Relative .csv path in your workspace from the approved selection, e.g. m49-regions.csv. Never pass the client file path."
+        },
+        {
+          "name": "sha256",
+          "flag": "--sha256",
+          "type": "string",
+          "required": true,
+          "description": "Expected SHA-256 of the M49 file from analysis.assets or the selected asset plan."
+        },
+        {
+          "name": "csv",
+          "flag": "--csv",
+          "type": "string",
+          "required": true,
+          "description": "Exact UTF-8 contents of the separately downloaded M49 CSV, including line endings. Do not send other data."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.link",
+      "kind": "invoke",
+      "description": "Administrator only. Verify and hardlink selected files from your workspace into the shared local asset library for a capsule or the installed table library. Changes to a linked file affect the shared copy. No execution or network access.",
+      "args": [
+        {
+          "name": "sources",
+          "flag": "--sources",
+          "type": "string",
+          "required": true,
+          "description": "JSON object mapping each required SHA-256 from analysis.assets to a file relative to your workspace, using / as separator."
+        },
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": false,
+          "description": "An exact capsule ID in this account. Omit for the installed table library."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.import-csv",
+      "kind": "invoke",
+      "description": "Save a persistent CSV copy for this account on the current root only. Use when the user requests storage. Repeating identical bytes returns the same path, bytes and SHA-256. A different existing file is never replaced. No SSH transfer or analysis.",
+      "args": [
+        {
+          "name": "path",
+          "flag": "--path",
+          "type": "string",
+          "required": true,
+          "description": "Relative CSV path in this account, using / between names. Example: monthly/sales.csv."
+        },
+        {
+          "name": "csv",
+          "flag": "--csv",
+          "type": "string",
+          "required": true,
+          "description": "Actual nonempty UTF-8 CSV text up to 1 MiB. Preserve headers and line endings."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.files",
+      "kind": "query",
+      "description": "List folders and input files in the current account on the serving root. Defaults to CSV.",
+      "args": [
+        {
+          "name": "path",
+          "flag": "--path",
+          "type": "string",
+          "required": false,
+          "description": "Relative folder using / between names. Omit to list the top directory."
+        },
+        {
+          "name": "graph_inputs",
+          "flag": "--graph-inputs",
+          "type": "boolean",
+          "required": false,
+          "description": "Include all graph inputs. Use path=. for the personal workspace or an authorized absolute directory."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.inspect",
+      "kind": "query",
+      "description": "Check an input and return only its path, bytes and SHA-256 in the current account on the serving root. Defaults to CSV.",
+      "args": [
+        {
+          "name": "path",
+          "flag": "--path",
+          "type": "string",
+          "required": true,
+          "description": "Relative input file path."
+        },
+        {
+          "name": "graph_inputs",
+          "flag": "--graph-inputs",
+          "type": "boolean",
+          "required": false,
+          "description": "Include graph input files beyond CSV in your input directory."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.build-files",
+      "kind": "invoke",
+      "description": "Build a capsule from verified input files on the serving root. With local_inputs every input must be a file. When embedding, a selection may combine inspected files with inline text.",
+      "args": [
+        {
+          "name": "revision",
+          "flag": "--revision",
+          "type": "string",
+          "required": true,
+          "description": "Exact revision from analysis.save or analysis.list."
+        },
+        {
+          "name": "files",
+          "flag": "--files",
+          "type": "object",
+          "required": true,
+          "description": "Pass {} to use the saved graph selection in either mode. Explicit maps use {path, bytes, sha256} or, in mixed embedded builds, {text}."
+        },
+        {
+          "name": "local_inputs",
+          "flag": "--local-inputs",
+          "type": "boolean",
+          "required": false,
+          "description": "Omit all raw inputs. Only the original root and account may execute this capsule from the bound local files."
+        },
+        {
+          "name": "binding_sha256",
+          "flag": "--binding-sha256",
+          "type": "string",
+          "required": false,
+          "description": "For files={}, require the exact local binding digest returned by analysis.show or analysis.save."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.draft",
+      "kind": "invoke",
+      "description": "Create a new graph for human review on the same Studio canvas. Use analysis.show and analysis.save to continue editing that graph. Discover installed operators first. Ask about ambiguous inputs or intended final outputs. Use a new graph_id. Returns the normalized graph and exact revision for analysis.show and analysis.check. On revision_conflict, review the current revision; never overwrite it. No input data, capsule or run is created. Hand the revision to the user before execution.",
+      "args": [
+        {
+          "name": "graph",
+          "flag": "--graph",
+          "type": "string",
+          "required": true,
+          "description": "JSON string with graph_id, inputs (logical ID to {type}), nodes and outputs. Use analysis.discover with bindings=true. Each node needs id, operator (exact library_id, library_version, operator_id), params and inputs. Put only parameter values in params, or {}. Connect every inputs key to input.ID for text or nodeID.port for a Form. Copy port names exactly, including case. A text input connects directly to input.ID. Use only form_sources between nodes. To export a Form, connect a suitable writer. Only file_outputs can appear in outputs as name to writerID.port. Use {} to leave files unnamed. Keep log_outputs, assets, raw contents and results out of the graph."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.export-graph",
+      "kind": "query",
+      "description": "Export a validated graph as portable .opgraph JSON. The document contains logical input names and no local input file names or paths.",
+      "args": [
+        {
+          "name": "graph",
+          "flag": "--graph",
+          "type": "string",
+          "required": true,
+          "description": "JSON object for one graph revision, as returned by analysis.show."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.import-graph",
+      "kind": "query",
+      "description": "Validate and open a portable .opgraph JSON document. Every input is left unbound for explicit local file selection.",
+      "args": [
+        {
+          "name": "document",
+          "flag": "--document",
+          "type": "string",
+          "required": true,
+          "description": "The exact UTF-8 JSON text of the .opgraph file, up to 65536 bytes."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.save",
+      "kind": "invoke",
+      "description": "Validate and save all nodes and connections together, without raw data. Returns a revision and normalized graph. Use create_only=true for a new graph or base_revision for an edit. On revision_conflict, inspect the current revision and keep the user's draft.",
+      "args": [
+        {
+          "name": "graph",
+          "flag": "--graph",
+          "type": "string",
+          "required": true,
+          "description": "JSON string with graph_id, inputs (logical ID to {type}, optional legacy file alias), nodes and outputs. Use analysis.discover with bindings=true. Each node needs id, operator (exact library_id, library_version, operator_id), params and inputs. Put only parameter values in params, or {}. Connect every inputs key to input.ID for text or nodeID.port for a Form. Copy port names exactly, including case. A text input connects directly to input.ID. Use only form_sources between nodes. To export a Form, connect a suitable writer. Only file_outputs can appear in outputs as name to writerID.port. Use {} to leave files unnamed. Keep log_outputs, assets, raw contents and results out of the graph."
+        },
+        {
+          "name": "base_revision",
+          "flag": "--base-revision",
+          "type": "string",
+          "required": false,
+          "description": "Revision you edited. A conflicting newer save prevents this write. Omitting both save conditions permits an unconditional save."
+        },
+        {
+          "name": "base_binding",
+          "flag": "--base-binding",
+          "type": "string",
+          "required": false,
+          "description": "Input binding digest read with the base revision. Required to change previously saved selections."
+        },
+        {
+          "name": "create_only",
+          "flag": "--create-only",
+          "type": "boolean",
+          "required": false,
+          "description": "If true, reject an existing graph ID in this account, even for identical content. Do not combine with base_revision."
+        },
+        {
+          "name": "files",
+          "flag": "--files",
+          "type": "object",
+          "required": false,
+          "description": "Save inspected {path, bytes, sha256} by input ID privately with this revision. Omit raw data. Pass {} to clear bindings."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.show",
+      "kind": "query",
+      "description": "Read a saved graph. Supply base_revision to compare a saved baseline with the selected revision by logical ID, operator binding, parameter, connection and output. A missing before or after value indicates an addition or removal. Reads no raw data and starts no runs.",
+      "args": [
+        {
+          "name": "revision",
+          "flag": "--revision",
+          "type": "string",
+          "required": true,
+          "description": "Exact revision from analysis.draft, analysis.save or analysis.list."
+        },
+        {
+          "name": "base_revision",
+          "flag": "--base-revision",
+          "type": "string",
+          "required": false,
+          "description": "Optional saved revision to use as the baseline. Changes show previous and selected values."
+        },
+        {
+          "name": "graph_inputs",
+          "flag": "--graph-inputs",
+          "type": "boolean",
+          "required": false,
+          "description": "Return accessible, verified input bindings separately from this graph, without raw contents."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.check",
+      "kind": "query",
+      "description": "Check a saved graph against the installed implementations, source files and asset declarations. This reads no raw inputs, publishes no capsule and prepares no environments.",
+      "args": [
+        {
+          "name": "revision",
+          "flag": "--revision",
+          "type": "string",
+          "required": true,
+          "description": "Exact revision from analysis.draft, analysis.save or analysis.list."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.build",
+      "kind": "invoke",
+      "description": "Freeze a saved revision, actual input contents and referenced operators locally. Returns capsule_id. Building does not authorize execution. Check analysis.preview for unsupported_operators before running.",
+      "args": [
+        {
+          "name": "revision",
+          "flag": "--revision",
+          "type": "string",
+          "required": true,
+          "description": "Exact revision from analysis.draft, analysis.save or analysis.list."
+        },
+        {
+          "name": "inputs",
+          "flag": "--inputs",
+          "type": "string",
+          "required": true,
+          "description": "JSON object as a string mapping input IDs to non-blank UTF-8 file contents without NUL characters (not paths), e.g. {\"csv\":\"group,value\\nA,1\\n\"}."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.preview",
+      "kind": "query",
+      "description": "Verify a frozen capsule locally. Returns input IDs, UTF-8 sizes, operator identities and the canonical plan size. Raw input contents and operator code stay private. If unsupported_operators is present, this root cannot run or submit the capsule. No peer contact, approval, transfer or run.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id from analysis.build or analysis.list."
+        },
+        {
+          "name": "expanded",
+          "flag": "--expanded",
+          "type": "boolean",
+          "required": false,
+          "description": "Include the frozen graph, operator declarations, source filenames, asset plan and verified file digests. MCP also requires analysis.show."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.export-capsule",
+      "kind": "query",
+      "description": "Export a frozen capsule with operator source and either private raw inputs or local references as built. Only with explicit permission to disclose them. Returns one .opcapsule file with base64-encoded content. A successful reference run travels separately as record.json. Returns content, byte size and SHA-256 per file. No transfer or rerun.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id in this account."
+        },
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": false,
+          "description": "Include this successful run's reference record and outputs. MCP also requires analysis.result. Omit to export only the capsule."
+        },
+        {
+          "name": "format",
+          "flag": "--format",
+          "type": "string",
+          "required": false,
+          "description": "The only supported format is operonsi (default). The separate record.json remains UTF-8."
+        },
+        {
+          "name": "compression_level",
+          "flag": "--compression-level",
+          "type": "integer",
+          "required": false,
+          "description": "Export .opcapsule with 0 for storage or 1 through 9 for DEFLATE. Default 6."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.inspect-capsule",
+      "kind": "query",
+      "description": "Verify a supplied .opcapsule file and inspect its graph, input metadata, operator declarations, asset plan and file digests. Does not store the plan, execute operators or contact a peer.",
+      "args": [
+        {
+          "name": "plan",
+          "flag": "--plan",
+          "type": "string",
+          "required": true,
+          "description": "Supply data:application/vnd.operonsi.capsule;base64, followed by the base64 content of one .opcapsule file."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.import-capsule",
+      "kind": "invoke",
+      "description": "Store the verified plan in this account after the user confirms the inspected capsule_id. Does not import run records, edit a graph, obtain assets or run anything.",
+      "args": [
+        {
+          "name": "plan",
+          "flag": "--plan",
+          "type": "string",
+          "required": true,
+          "description": "Use the same inspected .opcapsule data URI, together with the confirmed capsule_id."
+        },
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id confirmed from analysis.inspect-capsule."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.trace",
+      "kind": "query",
+      "description": "Compare two successful runs in this account, including different capsules. Shows frozen graph edits, changed input IDs, differing ports, first changed steps with no altered upstream port and changed results. Retained Forms can be aligned by spot or by axis labels. Digests alone cannot recover values. Makes no changes. MCP also requires analysis.show, analysis.preview and analysis.result.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Selected capsule_id."
+        },
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Selected successful run_id."
+        },
+        {
+          "name": "base_capsule",
+          "flag": "--base-capsule",
+          "type": "string",
+          "required": true,
+          "description": "Baseline capsule_id in the same workspace."
+        },
+        {
+          "name": "base_run",
+          "flag": "--base-run",
+          "type": "string",
+          "required": true,
+          "description": "Baseline successful run_id."
+        },
+        {
+          "name": "sample_key",
+          "flag": "--sample-key",
+          "type": "string",
+          "required": false,
+          "description": "Align non-spatial Forms by distinct nonempty text IDs in this sample annotation. Missing or duplicate IDs prevent comparison. Omit to use sample labels, which may be row numbers. Spatial spot IDs always take precedence."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.compare",
+      "kind": "query",
+      "description": "Compare a successful run of this capsule with a supplied reference record, step by step and for the final result. port_differences identifies changed output ports, including intermediate data and calculation summaries. Check reused_steps on both sides before claiming independent replay. For older runs the comparison can include unnamed writer files from saved steps. stored_result_sha256 or reference_stored_result_sha256 preserves the original digest when the compared map differs. Does not rerun or save the reference. MCP also requires analysis.result.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id in this account."
+        },
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Successful run_id from this account to compare."
+        },
+        {
+          "name": "reference",
+          "flag": "--reference",
+          "type": "string",
+          "required": true,
+          "description": "Complete record.json text from analysis.export-capsule, not a path (up to 32 MiB UTF-8)."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.review",
+      "kind": "query",
+      "description": "Only for a user-selected remote destination: verify the frozen plan locally, then contact the pinned peer to check sign-in and compute access. Requires both analysis.review and remote.check scopes. No plan, inputs or plan identifiers sent to the peer. Confirmation requires a verified HTTPS receiver and an active session. The pending_runs field identifies local requests for this capsule and compute account awaiting collection. Check their status before creating another run. Ask for approval before delegating. Never substitute a local run. Use analysis.preview for offline review.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id from analysis.build or analysis.list."
+        },
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": true,
+          "description": "Saved remote name selected from root.targets, not a URL."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": true,
+          "description": "Exact root_id of the selected remote in root.targets."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": true,
+          "description": "Exact remote account from that same root.targets entry."
+        },
+        {
+          "name": "resume_from",
+          "flag": "--resume-from",
+          "type": "string",
+          "required": false,
+          "description": "Explicitly resume from a prior failed run ID of this capsule on the same execution account. Omit to start from the beginning. A new run requires a fresh request ID."
+        },
+        {
+          "name": "retain_forms",
+          "flag": "--retain-forms",
+          "type": "boolean",
+          "required": false,
+          "description": "Keep every step output including intermediate Forms for this run only. Off by default. Choose before running. A complete audit cannot restore discarded outputs from a prior checkpoint. Keep this choice unchanged when retrying."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.delegate",
+      "kind": "invoke",
+      "description": "Only after the user explicitly approves the reviewed destination, all frozen inputs and operator source. Send this single plan over HTTPS to the verified compute root. Requires explicit analysis.delegate and remote.check scopes. Supply exactly one of request_id or run. After a lost reply, use the same request_id or recover the pending run from analysis.review. Never substitute local execution.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id from analysis.build or analysis.list."
+        },
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": true,
+          "description": "Saved remote name selected from root.targets, not a URL."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": true,
+          "description": "Exact root_id of the selected remote in root.targets."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": true,
+          "description": "Exact remote account from that same root.targets entry."
+        },
+        {
+          "name": "confirmation",
+          "flag": "--confirmation",
+          "type": "string",
+          "required": true,
+          "description": "Exact confirmation returned by analysis.review for this capsule and compute account."
+        },
+        {
+          "name": "request_id",
+          "flag": "--request-id",
+          "type": "string",
+          "required": false,
+          "description": "Stable request ID for retries. Use a new ID only for an explicitly requested rerun."
+        },
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": false,
+          "description": "Retry a pending run_id returned by analysis.review for the same capsule, root and account. Omit request_id."
+        },
+        {
+          "name": "resume_from",
+          "flag": "--resume-from",
+          "type": "string",
+          "required": false,
+          "description": "Explicitly resume from a prior failed run ID of this capsule on the same execution account. Omit to start from the beginning. A new run requires a fresh request ID."
+        },
+        {
+          "name": "retain_forms",
+          "flag": "--retain-forms",
+          "type": "boolean",
+          "required": false,
+          "description": "Keep every step output including intermediate Forms for this run only. Off by default. Choose before running. A complete audit cannot restore discarded outputs from a prior checkpoint. Keep this choice unchanged when retrying."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.collect",
+      "kind": "invoke",
+      "description": "Check one previously delegated run. If finished, verify and store its step records and outcome in this local capsule. Use analysis.result for successful outputs. Requires explicit analysis.collect and remote.check scopes.",
+      "args": [
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Exact run_id from analysis.delegate."
+        },
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": true,
+          "description": "Saved remote name selected from root.targets, not a URL."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": true,
+          "description": "Exact root_id of the selected remote in root.targets."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": true,
+          "description": "Exact remote account from that same root.targets entry."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.request-assets",
+      "kind": "invoke",
+      "description": "After collecting an asset_not_found failure, explicitly ask the same compute root to show its frozen asset plan to its administrators. Does not upload files, deploy assets or retry the run. Requires analysis.request-assets and remote.check.",
+      "args": [
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Exact run_id of the collected failure."
+        },
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": true,
+          "description": "Signed-in name of that compute root."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": true,
+          "description": "Exact root_id of the selected compute root."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": true,
+          "description": "Account that accepted this run on that root."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.request-plan",
+      "kind": "invoke",
+      "description": "On explicit request only, ask this root's owners and administrators to deploy the public assets of your saved library or capsule plan. Use the exact verification_refs pair from asset.list. No personal paths, deployment, or rerun.",
+      "args": [
+        {
+          "name": "plan_id",
+          "flag": "--plan-id",
+          "type": "string",
+          "required": true,
+          "description": "Copy plan_id verbatim from the selected verification_refs item (64 characters). Never send a file path."
+        },
+        {
+          "name": "content_sha256",
+          "flag": "--content-sha256",
+          "type": "string",
+          "required": true,
+          "description": "Copy content_sha256 verbatim from that same verification_refs item. Check all 64 characters. It can differ from plan_id after edits. Review changes before checking again."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.asset-requests",
+      "kind": "query",
+      "description": "List requests received on this root, including historical requests, or read one original asset plan by request_id. Report incomplete if any records could not be verified. Requires explicit administrator access.",
+      "args": [
+        {
+          "name": "asset_request",
+          "flag": "--asset-request",
+          "type": "string",
+          "required": false,
+          "description": "Exact request_id from analysis.asset-requests on this root."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.save-asset-request",
+      "kind": "invoke",
+      "description": "Save a local deployment copy of the selected asset request for this administrator. Repeat to reopen the same copy with any local path edits. No deployment or retry.",
+      "args": [
+        {
+          "name": "asset_request",
+          "flag": "--asset-request",
+          "type": "string",
+          "required": true,
+          "description": "Exact request_id from analysis.asset-requests on this root."
+        },
+        {
+          "name": "asset_plan_sha256",
+          "flag": "--asset-plan-sha256",
+          "type": "string",
+          "required": true,
+          "description": "Exact asset_plan_sha256 of the reviewed request."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.cancel-remote",
+      "kind": "invoke",
+      "description": "Ask the selected root to cancel one previously delegated run. Check the outcome with analysis.collect. Requires explicit analysis.cancel-remote and remote.check scopes.",
+      "args": [
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Exact run_id from analysis.delegate."
+        },
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": true,
+          "description": "Saved remote name selected from root.targets, not a URL."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": true,
+          "description": "Exact root_id of the selected remote in root.targets."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": true,
+          "description": "Exact remote account from that same root.targets entry."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.run",
+      "kind": "invoke",
+      "description": "Run one frozen analysis locally. Without a request_id each call appends a run. Use analysis.result to retrieve an existing run. Returns run_id, a JSON computation log and result containing only writer files. Unnamed files use node.port. Without a writer, result is {}. file_sha256 covers the UTF-8 file bytes. Choose retain_forms before execution to audit all intermediate Forms.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id from analysis.build or analysis.list."
+        },
+        {
+          "name": "request_id",
+          "flag": "--request-id",
+          "type": "string",
+          "required": false,
+          "description": "Optional unique ID per account. Retry the identical request with the same ID after a lost reply. Use a fresh ID to rerun. 1-64 ASCII letters, digits, _ or -, starting with a letter or digit."
+        },
+        {
+          "name": "resume_from",
+          "flag": "--resume-from",
+          "type": "string",
+          "required": false,
+          "description": "Explicitly resume from a prior failed run ID of this capsule on the same execution account. Omit to start from the beginning. A new run requires a fresh request ID."
+        },
+        {
+          "name": "retain_forms",
+          "flag": "--retain-forms",
+          "type": "boolean",
+          "required": false,
+          "description": "Keep every step output including intermediate Forms for this run only. Off by default. Choose before running. A complete audit cannot restore discarded outputs from a prior checkpoint. Keep this choice unchanged when retrying."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.submit",
+      "kind": "invoke",
+      "description": "Queue one frozen capsule in this workspace. The local host serve process runs it in the background, even after sign-out. No transfer to another root. Use analysis.status to check progress. For immediate execution use analysis.run.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id from analysis.build or analysis.list."
+        },
+        {
+          "name": "request_id",
+          "flag": "--request-id",
+          "type": "string",
+          "required": true,
+          "description": "Unique ID for this submission. Retry with the same ID only for this capsule. Use a new ID to rerun. 1-64 ASCII letters, digits, _ or -, starting with a letter or digit."
+        },
+        {
+          "name": "resume_from",
+          "flag": "--resume-from",
+          "type": "string",
+          "required": false,
+          "description": "Explicitly resume from a prior failed run ID of this capsule on the same execution account. Omit to start from the beginning. A new run requires a fresh request ID."
+        },
+        {
+          "name": "retain_forms",
+          "flag": "--retain-forms",
+          "type": "boolean",
+          "required": false,
+          "description": "Keep every step output including intermediate Forms for this run only. Off by default. Choose before running. A complete audit cannot restore discarded outputs from a prior checkpoint. Keep this choice unchanged when retrying."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.jobs",
+      "kind": "query",
+      "description": "List your local background submissions, including completed ones. Returns capsule_id, run_id and state. Does not start work, contact peers or return outputs.",
+      "args": [
+        {
+          "name": "expanded",
+          "flag": "--expanded",
+          "type": "boolean",
+          "required": false,
+          "description": "Include graph names and progress. Unless local_only is true, also include saved outgoing jobs with last known progress; uncollected jobs are unconfirmed. The combined MCP view requires analysis.status, analysis.show, analysis.result, root.targets and analysis.collect with remote.check."
+        },
+        {
+          "name": "local_only",
+          "flag": "--local-only",
+          "type": "boolean",
+          "required": false,
+          "description": "With expanded=true, read only your local queue. No outgoing jobs, peer profiles or remote counts. MCP accepts explicit analysis.jobs, analysis.status, analysis.show and analysis.result access without remote scopes."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.status",
+      "kind": "query",
+      "description": "Check one of your local background submissions. Possible states are queued, started, cancel_requested, cancelled, succeeded and failed. Read completed outputs and errors with analysis.result.",
+      "args": [
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Exact run_id from analysis.submit or analysis.jobs, belonging to this account."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.cancel",
+      "kind": "invoke",
+      "description": "Cancel one of your local background submissions before execution or at the next step boundary. Check analysis.status for the final state. An already published result is unchanged.",
+      "args": [
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Exact run_id from analysis.submit or analysis.jobs, belonging to this account."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.result",
+      "kind": "query",
+      "description": "Read the JSON computation log without rerunning. Check steps[].outputs for non-Form outputs and summaries, and steps[].port_sha256 for each completed port. Ordinary successes discard intermediate Forms. Only writer files appear in result, with UTF-8 byte digests in file_sha256. Both maps can be empty. When authorized, use analysis.show with this record's revision to check parameters and connections. 查看 table.group 的结果时，按对应步骤的 count、sum、mean 报告运行值。图和报告可能舍入，零宽柱的均值也可能非零。需要精确值时，只用已获授权且确认属于该步的输入原文另行复核，否则注明精度未核实。",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id from analysis.build or analysis.list."
+        },
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Exact run_id from analysis.run or analysis.list."
+        },
+        {
+          "name": "include_failed",
+          "flag": "--include-failed",
+          "type": "boolean",
+          "required": false,
+          "description": "If true, wrap the verified run in a record field, including failed or cancelled runs. Failures have status failed and no final result. Inspect error, steps and any interrupted_step. Only a verified checkpoint offers explicit resumption."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.export",
+      "kind": "query",
+      "description": "Export a verified successful run. Select a writer by output name for result.csv, result.svg or result.txt. Use format=json for the writer file map, empty without writers. Omit both for chart.svg and report.txt from one grouping. Use analysis.result for the grouping log. Returns UTF-8 content, byte length and SHA-256 per file. No writes or reruns.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id from analysis.build or analysis.list."
+        },
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Exact run_id from analysis.run or analysis.list."
+        },
+        {
+          "name": "format",
+          "flag": "--format",
+          "type": "string",
+          "required": false,
+          "description": "Use json for one file containing the writer file map. Omit when selecting one writer output."
+        },
+        {
+          "name": "output",
+          "flag": "--output",
+          "type": "string",
+          "required": false,
+          "description": "Exact file alias or node.port of an unnamed writer file. Omit format."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.list",
+      "kind": "query",
+      "description": "List your saved graphs, capsules and run history. Filter by capsule or by a historical pair of column names.",
+      "args": [
+        {
+          "name": "group",
+          "flag": "--group",
+          "type": "string",
+          "required": false,
+          "description": "Group header from the request, e.g. region in sales by region. Use with value when analysis.result is available."
+        },
+        {
+          "name": "value",
+          "flag": "--value",
+          "type": "string",
+          "required": false,
+          "description": "Measure from the request, e.g. sales in sales by region. Treat the user's words as search terms. Requires group and analysis.result access."
+        },
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": false,
+          "description": "Exact capsule_id for a read-only run history with verified checkpoints. Requires analysis.result access. Omit group and value."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "account.bootstrap",
+      "kind": "invoke",
+      "description": "Consume the one-time bootstrap token and create the first owner account.",
+      "args": [
+        {
+          "name": "user",
+          "flag": "--user",
+          "type": "string",
+          "required": false,
+          "description": "Username for the root owner. The CLI default is admin."
+        },
+        {
+          "name": "recovery_file",
+          "flag": "--recovery-file",
+          "type": "string",
+          "required": false,
+          "description": "Optional path to file holding the initial recovery secret."
+        }
+      ],
+      "file_flag": "--token-file",
+      "file_required": true,
+      "roles": [
+        "anonymous"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "account.create",
+      "kind": "invoke",
+      "description": "Account creation is unavailable through this command.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Account name."
+        },
+        {
+          "name": "role",
+          "flag": "--role",
+          "type": "string",
+          "required": true,
+          "enum": [
+            "admin",
+            "user"
+          ],
+          "description": "Role granted to the new account."
+        }
+      ],
+      "roles": [],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "account.delete",
+      "kind": "invoke",
+      "description": "Remove an ordinary account and revoke its credentials.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Account name."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "account.disable",
+      "kind": "invoke",
+      "description": "Disable an account and revoke its active sessions.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Account name."
+        }
+      ],
+      "roles": [],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "account.enable",
+      "kind": "invoke",
+      "description": "Re-enable a disabled account.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Account name."
+        }
+      ],
+      "roles": [],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "account.list",
+      "kind": "query",
+      "description": "List account status.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "account.storage",
+      "kind": "query",
+      "description": "Show personal storage use and limits. Only administrators and owners can list all accounts.",
+      "args": [
+        {
+          "name": "everyone",
+          "flag": "--everyone",
+          "type": "boolean",
+          "required": false,
+          "description": "Show account names and usage without opening their workspaces."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "account.set-storage",
+      "kind": "invoke",
+      "description": "Set storage capacity, transfer rates and monthly allowances for one account. Zero means unlimited.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Account name."
+        },
+        {
+          "name": "created_at",
+          "flag": "--created-at",
+          "type": "string",
+          "required": true,
+          "description": "Exact creation identity returned by account.storage."
+        },
+        {
+          "name": "storage_bytes",
+          "flag": "--storage-bytes",
+          "type": "integer",
+          "required": true,
+          "description": "Storage limit in bytes."
+        },
+        {
+          "name": "upload_bytes_per_second",
+          "flag": "--upload-bytes-per-second",
+          "type": "integer",
+          "required": true,
+          "description": "Upload rate in bytes per second."
+        },
+        {
+          "name": "download_bytes_per_second",
+          "flag": "--download-bytes-per-second",
+          "type": "integer",
+          "required": false,
+          "description": "Download rate in bytes per second."
+        },
+        {
+          "name": "monthly_upload_bytes",
+          "flag": "--monthly-upload-bytes",
+          "type": "integer",
+          "required": false,
+          "description": "Upload bytes per calendar month."
+        },
+        {
+          "name": "monthly_download_bytes",
+          "flag": "--monthly-download-bytes",
+          "type": "integer",
+          "required": false,
+          "description": "Download bytes per calendar month."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "account.password",
+      "kind": "invoke",
+      "description": "Change the caller's own password after a password step-up.",
+      "args": [
+        {
+          "name": "user",
+          "flag": "--user",
+          "type": "string",
+          "required": false,
+          "description": "Account whose password to change; defaults to the current account."
+        },
+        {
+          "name": "old",
+          "flag": "--old",
+          "type": "boolean",
+          "required": false,
+          "description": "Prompt for the current password."
+        },
+        {
+          "name": "new",
+          "flag": "--new",
+          "type": "boolean",
+          "required": false,
+          "description": "Prompt for the new password."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "account.recover",
+      "kind": "invoke",
+      "description": "Set, rotate or consume a per-account recovery secret.",
+      "args": [
+        {
+          "name": "username",
+          "type": "string",
+          "positional": true,
+          "required": true,
+          "description": "Account to recover or whose recovery secret is being set."
+        },
+        {
+          "name": "set",
+          "flag": "--set",
+          "type": "boolean",
+          "required": false,
+          "description": "Set or rotate the recovery secret instead of consuming it."
+        }
+      ],
+      "file_flag": "--secret-file",
+      "file_required": true,
+      "roles": [
+        "owner",
+        "admin",
+        "anonymous"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "account.reset",
+      "kind": "invoke",
+      "description": "Reset an ordinary account password.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Account name."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "account.unlock",
+      "kind": "invoke",
+      "description": "Clear the login lockout counter for an account.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Account name."
+        }
+      ],
+      "roles": [],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "asset.add",
+      "owner": "asset",
+      "kind": "invoke",
+      "description": "Add a media object to the asset store.",
+      "args": [
+        {
+          "name": "media_type",
+          "flag": "--media-type",
+          "type": "string",
+          "required": false,
+          "description": "Media type of the object."
+        }
+      ],
+      "file_flag": "--file",
+      "file_required": true,
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "asset.list",
+      "owner": "asset",
+      "kind": "query",
+      "description": "List visible saved plans and stored assets. Use an explicit plan ID when given. Otherwise match the requested library, library_version and exact set of operators in library_plans. Operators are library-local IDs within that release. 先筛选再计数。“上次”不能按顺序推断。未指定编号时，若 plans_incomplete 为 true 或筛选后仍有多份，只列出所有候选完整编号，等用户选择再核验。 If the list is complete and exactly one plan matches, call analysis.verify-assets now, even if other versions exist. Listing alone never checks files. Copy plan_id and content_sha256 unchanged from the same verification_refs item for that plan. Edits can change the digest without changing the ID.",
+      "args": [
+        {
+          "name": "plans",
+          "flag": "--plans",
+          "type": "boolean",
+          "required": false,
+          "description": "List asset plans instead of assets."
+        },
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "asset.remove",
+      "owner": "asset",
+      "kind": "invoke",
+      "description": "Remove an asset by digest.",
+      "args": [
+        {
+          "name": "sha256",
+          "type": "string",
+          "required": true,
+          "description": "Asset digest.",
+          "flag": "--sha256"
+        },
+        {
+          "name": "force",
+          "flag": "--force",
+          "type": "boolean",
+          "required": false,
+          "description": "Remove even when referenced."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "asset.resolve",
+      "owner": "asset",
+      "kind": "invoke",
+      "description": "Extract an asset plan from a frozen capsule or selected installed library operators.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": false,
+          "description": "Capsule id."
+        },
+        {
+          "name": "library",
+          "flag": "--library",
+          "type": "string",
+          "required": false,
+          "description": "Installed library name for a merged operator plan."
+        },
+        {
+          "name": "operators",
+          "flag": "--operators",
+          "type": "string",
+          "required": false,
+          "description": "Comma-separated operator ids to merge."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "type": "string",
+          "required": false,
+          "description": "Exact library version, required when selecting a library."
+        },
+        {
+          "name": "save",
+          "flag": "--save",
+          "type": "boolean",
+          "required": false,
+          "description": "Persist the resolved plan."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false,
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "asset.status",
+      "owner": "asset",
+      "kind": "query",
+      "description": "Show asset store status.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "auth.login",
+      "kind": "invoke",
+      "description": "Authenticate an account and create a local session.",
+      "args": [
+        {
+          "name": "user",
+          "flag": "--user",
+          "type": "string",
+          "required": true,
+          "description": "Account username to sign in."
+        }
+      ],
+      "roles": [
+        "anonymous"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "auth.logout",
+      "kind": "invoke",
+      "description": "End the current local session.",
+      "args": [],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "auth.profile",
+      "kind": "query",
+      "description": "Show the authenticated session profile.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "capsule.list",
+      "owner": "capsule",
+      "kind": "query",
+      "description": "List historical capsules, read only. Use analysis.list to find frozen plans and their runs.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "elevated.issue",
+      "kind": "invoke",
+      "description": "Issue a single-use elevated ticket after a password step-up.",
+      "args": [
+        {
+          "name": "purpose",
+          "flag": "--purpose",
+          "type": "string",
+          "required": false,
+          "description": "Optional purpose label for the elevated ticket."
+        },
+        {
+          "name": "password_stdin",
+          "flag": "--password-stdin",
+          "type": "boolean",
+          "required": false,
+          "description": "Read the confirming password from stdin."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "elevated.list",
+      "kind": "query",
+      "description": "List outstanding elevated tickets.",
+      "args": [],
+      "roles": [],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "elevated.revoke",
+      "kind": "invoke",
+      "description": "Revoke an elevated ticket.",
+      "args": [
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "required": true,
+          "description": "Ticket id to revoke."
+        }
+      ],
+      "roles": [],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "env.status",
+      "owner": "env",
+      "kind": "query",
+      "description": "Show the local platform and root storage status.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "graph.list",
+      "owner": "graph",
+      "kind": "query",
+      "description": "List historical graphs. Use analysis.list for current revisions.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "graph.show",
+      "owner": "graph",
+      "kind": "query",
+      "description": "Read a historical graph revision. Use analysis.show for a saved analysis revision.",
+      "args": [
+        {
+          "name": "graph_id",
+          "flag": "--graph-id",
+          "type": "string",
+          "required": true,
+          "description": "Graph id."
+        },
+        {
+          "name": "revision",
+          "flag": "--revision",
+          "type": "integer",
+          "required": false,
+          "description": "Revision (default: latest)."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "host.run",
+      "kind": "invoke",
+      "description": "Run the executor loop for this root; MCP requires once=true to process one round without blocking the server.",
+      "args": [
+        {
+          "name": "interval",
+          "flag": "--interval",
+          "type": "number",
+          "required": false,
+          "description": "Idle poll interval in seconds (default 30; relevant only to the long-running CLI loop)."
+        },
+        {
+          "name": "once",
+          "flag": "--once",
+          "type": "boolean",
+          "required": true,
+          "description": "Process one inbox round and return. Required for MCP calls so one request cannot hold the server open indefinitely."
+        }
+      ],
+      "roles": [],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "host.service",
+      "kind": "invoke",
+      "description": "Install, uninstall, start or stop the host service.",
+      "args": [
+        {
+          "name": "action",
+          "type": "string",
+          "required": true,
+          "enum": [
+            "install",
+            "uninstall",
+            "start",
+            "stop"
+          ],
+          "description": "Service lifecycle action."
+        }
+      ],
+      "roles": [],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "host.status",
+      "kind": "query",
+      "description": "Report host capabilities and service state.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "library-build.build",
+      "owner": "library-build",
+      "kind": "invoke",
+      "description": "Build a library product from source.",
+      "args": [
+        {
+          "name": "source",
+          "flag": "--source",
+          "type": "string",
+          "required": true,
+          "description": "Library source directory."
+        },
+        {
+          "name": "out",
+          "flag": "--out",
+          "type": "string",
+          "required": false,
+          "description": "Output directory."
+        }
+      ],
+      "roles": [],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "library-installer.install",
+      "owner": "library-installer",
+      "kind": "invoke",
+      "description": "Install a local wheel or the exact install link returned by library-installer.list with official enabled.",
+      "args": [
+        {
+          "name": "replace",
+          "flag": "--replace",
+          "type": "boolean",
+          "required": false,
+          "description": "Replace an existing installation."
+        }
+      ],
+      "file_flag": "--file",
+      "file_required": true,
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "library-installer.deploy-assets",
+      "owner": "library-installer",
+      "kind": "invoke",
+      "description": "Materialise an installed library's asset plan into the asset store.",
+      "args": [
+        {
+          "name": "library",
+          "flag": "--library",
+          "type": "string",
+          "required": false,
+          "description": "Installed library name; defaults to the only installed library."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "type": "string",
+          "required": false,
+          "description": "Installed library version; defaults to the newest installed."
+        },
+        {
+          "name": "plan",
+          "flag": "--plan",
+          "type": "string",
+          "required": false,
+          "description": "Deploy this asset plan file instead of a library's."
+        },
+        {
+          "name": "store",
+          "flag": "--store",
+          "type": "string",
+          "required": false,
+          "description": "Asset store directory; defaults to <data>/assets."
+        },
+        {
+          "name": "mode",
+          "flag": "--mode",
+          "type": "string",
+          "required": false,
+          "enum": [
+            "auto",
+            "link",
+            "copy"
+          ],
+          "description": "How local sources are attached (default auto)."
+        },
+        {
+          "name": "max-bytes",
+          "flag": "--max-bytes",
+          "type": "integer",
+          "required": false,
+          "description": "Skip entries larger than this many bytes."
+        },
+        {
+          "name": "budget-bytes",
+          "flag": "--budget-bytes",
+          "type": "integer",
+          "required": false,
+          "description": "Stop selecting entries after this many bytes; the rest are skipped."
+        },
+        {
+          "name": "force",
+          "flag": "--force",
+          "type": "boolean",
+          "required": false,
+          "description": "Re-materialise entries that already exist."
+        },
+        {
+          "name": "dry-run",
+          "flag": "--dry-run",
+          "type": "boolean",
+          "required": false,
+          "description": "Report what would be materialised without writing."
+        },
+        {
+          "name": "allow-unverified",
+          "flag": "--allow-unverified",
+          "type": "boolean",
+          "required": false,
+          "description": "Install sources without a declared sha256; the digest is recorded as unknown (opt-in, risk accepted)."
+        },
+        {
+          "name": "fetched-dir",
+          "flag": "--fetched-dir",
+          "type": "string",
+          "required": false,
+          "description": "Recheck and hardlink files without downloading. Use your workspace download directory with library for all operators or plan for a saved selection from an installed library. Keep local link sources in your workspace."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false,
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "library-installer.list",
+      "owner": "library-installer",
+      "kind": "query",
+      "description": "List installed libraries and the official release URL. Set official to include its file tree.",
+      "args": [
+        {
+          "name": "official",
+          "flag": "--official",
+          "type": "boolean",
+          "required": false,
+          "description": "Fetch the official operator library file tree."
+        },
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "library-installer.uninstall",
+      "owner": "library-installer",
+      "kind": "invoke",
+      "description": "Uninstall a library.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Library name.",
+          "positional": true
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "required": true,
+          "description": "Library version.",
+          "positional": true
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "mailbox.ls",
+      "kind": "query",
+      "description": "List mailbox plans and their states.",
+      "args": [
+        {
+          "name": "module",
+          "flag": "--module",
+          "type": "string",
+          "required": false,
+          "description": "Module whose mailbox to list; requires version and otherwise lists all modules."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "type": "string",
+          "required": false,
+          "description": "Module version to list together with module."
+        },
+        {
+          "name": "state",
+          "flag": "--state",
+          "type": "string",
+          "required": false,
+          "enum": [
+            "inbox",
+            "running",
+            "done"
+          ],
+          "description": "Mailbox state to list (default inbox)."
+        },
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "mailbox.put",
+      "kind": "invoke",
+      "description": "Submit a frozen plan to the root mailbox.",
+      "args": [
+        {
+          "name": "module",
+          "flag": "--module",
+          "type": "string",
+          "required": false,
+          "help": "Module that owns the command inside the plan; optional when the plan itself carries plan_type (for example graph.show)."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "type": "string",
+          "required": false,
+          "help": "Module version; the latest installed version when omitted."
+        },
+        {
+          "name": "kind",
+          "flag": "--kind",
+          "type": "string",
+          "required": false,
+          "help": "Plan kind. When omitted, inferred from the payload kind or plan_type and canonicalized (for example save on graph maps to graph); bare run plans remain run."
+        }
+      ],
+      "file_flag": "--file",
+      "file_required": true,
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "plan"
+    },
+    {
+      "name": "mcp-token.issue",
+      "kind": "invoke",
+      "description": "Issue a signed, scoped MCP access token.",
+      "args": [
+        {
+          "name": "account",
+          "flag": "--account",
+          "type": "string",
+          "required": true,
+          "description": "Account the token acts for."
+        },
+        {
+          "name": "scope",
+          "flag": "--scope",
+          "type": "string",
+          "required": true,
+          "description": "Scope for your own key. Use @draft, @results, @analysis or explicit command names."
+        },
+        {
+          "name": "expires",
+          "flag": "--expires",
+          "type": "string",
+          "required": true,
+          "description": "Token lifetime, for example 7d, or never for a permanent token."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "mcp-token.list",
+      "kind": "query",
+      "description": "List issued MCP tokens.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        },
+        {
+          "name": "all",
+          "flag": "--all",
+          "type": "boolean",
+          "description": "include revoked keys",
+          "required": false
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "mcp-token.revoke",
+      "kind": "invoke",
+      "description": "Revoke an MCP token.",
+      "args": [
+        {
+          "name": "key_id",
+          "type": "string",
+          "required": true,
+          "description": "Token key id to revoke."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "module.describe",
+      "kind": "query",
+      "description": "Describe a module and its commands as JSON.",
+      "args": [
+        {
+          "name": "module",
+          "type": "string",
+          "required": true,
+          "description": "Module name."
+        },
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "module.help",
+      "kind": "query",
+      "description": "Show help for one module.",
+      "args": [
+        {
+          "name": "module",
+          "type": "string",
+          "required": true,
+          "description": "Module name."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "module.list",
+      "kind": "query",
+      "description": "List installed core modules.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "module.pages",
+      "kind": "query",
+      "description": "List validated declarative module pages (ui/1).",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "operator.list",
+      "kind": "query",
+      "description": "List installed operator IDs with their library IDs and library versions.",
+      "args": [
+        {
+          "name": "library",
+          "flag": "--library",
+          "type": "string",
+          "required": false,
+          "description": "Installed library name."
+        },
+        {
+          "name": "library_version",
+          "flag": "--library-version",
+          "type": "string",
+          "required": false,
+          "description": "Exact installed library version. Requires library."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "operator.show",
+      "kind": "query",
+      "description": "Show one declaration, description, asset plan and scientific validation by library ID, library version and operator ID. Older releases may have no validation.",
+      "args": [
+        {
+          "name": "library",
+          "type": "string",
+          "required": true,
+          "description": "Installed library name.",
+          "flag": "--library"
+        },
+        {
+          "name": "operator_id",
+          "type": "string",
+          "required": true,
+          "description": "Operator ID within the selected release.",
+          "flag": "--operator-id"
+        },
+        {
+          "name": "library_version",
+          "flag": "--library-version",
+          "type": "string",
+          "required": true,
+          "description": "Exact installed library version. Requires library."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "receipt.ls",
+      "kind": "query",
+      "description": "List receipt rows.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "receipt.show",
+      "kind": "query",
+      "description": "Show a receipt from this root by receipt or plan ID.",
+      "args": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "Receipt id."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "receipt.wait",
+      "kind": "query",
+      "description": "Wait for the receipt produced by a plan.",
+      "args": [
+        {
+          "name": "plan_id",
+          "type": "string",
+          "required": true,
+          "description": "Plan id to wait for."
+        },
+        {
+          "name": "timeout",
+          "flag": "--timeout",
+          "type": "integer",
+          "required": true,
+          "description": "Maximum wait in seconds."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "remote.add",
+      "kind": "invoke",
+      "description": "Save a private HTTPS compute location for this account. Verify the address with remote.connect before signing in.",
+      "args": [
+        {
+          "name": "name",
+          "flag": "--name",
+          "type": "string",
+          "required": true,
+          "description": "Remote profile name."
+        },
+        {
+          "name": "channel",
+          "flag": "--channel",
+          "type": "string",
+          "required": false,
+          "enum": [
+            "https"
+          ],
+          "description": "HTTPS only."
+        },
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": true,
+          "description": "HTTPS service origin, with optional port."
+        },
+        {
+          "name": "ca",
+          "flag": "--ca",
+          "type": "string",
+          "required": false,
+          "description": "Optional Base64 DER public CA copied from the destination through a trusted Studio session. Trust applies only to this location."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "remote.check",
+      "kind": "query",
+      "description": "Verify the selected HTTPS service and account without sending a plan or inputs. Use analysis.review for the chosen HTTPS root and capsule before requesting approval. Never switch to a local run without permission.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "positional": true,
+          "description": "Remote profile name."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "remote.connect",
+      "kind": "invoke",
+      "description": "Verify the identity of your saved HTTPS compute location.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "positional": true,
+          "description": "Remote profile name."
+        },
+        {
+          "name": "confirm_ca_sha256",
+          "flag": "--confirm-ca-sha256",
+          "type": "string",
+          "required": false,
+          "description": "First connection only. Confirm the public CA SHA-256 independently verified in the destination Studio."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "remote.list",
+      "kind": "query",
+      "description": "List saved compute locations without contacting them. A saved sign-in does not prove current compute access.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "remote.login",
+      "kind": "invoke",
+      "description": "Sign in to a verified compute root. For HTTPS, use the username and both displayed target fields. This does not send a capsule.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "positional": true,
+          "description": "Remote profile name."
+        },
+        {
+          "name": "username",
+          "flag": "--username",
+          "type": "string",
+          "required": false,
+          "description": "Remote account to sign in. Required for HTTPS."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": false,
+          "description": "The verified root_id shown for this HTTPS location. Supply with expected_service_address."
+        },
+        {
+          "name": "expected_service_address",
+          "flag": "--expected-service-address",
+          "type": "string",
+          "required": false,
+          "description": "The exact service_address shown for this HTTPS location. Supply with expected_root_id."
+        },
+        {
+          "name": "password_stdin",
+          "flag": "--password-stdin",
+          "type": "boolean",
+          "required": false,
+          "description": "Read the remote password from stdin."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "remote.logout",
+      "kind": "invoke",
+      "description": "Sign out of one saved peer account. Use the exact root_id, account and expires_at from remote.show. Revoking an HTTPS session can stop running jobs before the next step. Completed results are retained. Sign in again with the same account to collect them. Other accounts are unchanged. If confirmation fails, retry. Only use local_only on explicit request to forget a sign-in without revoking it on the peer.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "positional": true,
+          "description": "Remote profile name."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": true,
+          "description": "Root identity from remote.show."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": true,
+          "description": "Your saved account on this peer."
+        },
+        {
+          "name": "expected_expires_at",
+          "flag": "--expected-expires-at",
+          "type": "string",
+          "required": true,
+          "description": "Exact expiry of the chosen sign-in from remote.show."
+        },
+        {
+          "name": "local_only",
+          "flag": "--local-only",
+          "type": "boolean",
+          "required": false,
+          "description": "Forget the sign-in here without contacting the peer. The remote session may remain active."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "remote.use",
+      "kind": "invoke",
+      "description": "Switch the active signed-in account for a remote root.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "positional": true,
+          "description": "Remote profile name."
+        },
+        {
+          "name": "account",
+          "flag": "--account",
+          "type": "string",
+          "required": true,
+          "description": "Signed-in peer account to use."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "remote.remove",
+      "kind": "invoke",
+      "description": "Remove a remote profile.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "positional": true,
+          "description": "Remote profile name."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "remote.show",
+      "kind": "query",
+      "description": "Show a saved compute location without connecting. Check the verified identity and sign-in state before use.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "positional": true,
+          "description": "Remote profile name."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "root.audit",
+      "kind": "query",
+      "description": "Read the audit log or verify the sequence of its entries.",
+      "args": [
+        {
+          "name": "limit",
+          "flag": "--limit",
+          "type": "integer",
+          "required": false,
+          "description": "Maximum audit rows to return."
+        },
+        {
+          "name": "verify",
+          "flag": "--verify",
+          "type": "boolean",
+          "required": false,
+          "description": "Verify that audit entries are numbered consecutively."
+        }
+      ],
+      "roles": [],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "root.backup",
+      "kind": "invoke",
+      "description": "Write a verified backup of root state to a directory.",
+      "args": [
+        {
+          "name": "out",
+          "flag": "--out",
+          "type": "string",
+          "required": true,
+          "description": "Destination directory for the backup."
+        },
+        {
+          "name": "verify",
+          "flag": "--verify",
+          "type": "boolean",
+          "required": false,
+          "description": "Verify the backup after writing it."
+        }
+      ],
+      "roles": [],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "root.gc",
+      "kind": "invoke",
+      "description": "Garbage-collect expired artifacts and receipts.",
+      "args": [
+        {
+          "name": "retention",
+          "flag": "--retention",
+          "type": "integer",
+          "required": false,
+          "description": "Override the retention period for this collection."
+        }
+      ],
+      "roles": [],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "root.mode",
+      "kind": "invoke",
+      "description": "Switch the root between loopback and public mode.",
+      "args": [
+        {
+          "name": "mode",
+          "type": "string",
+          "required": true,
+          "enum": [
+            "loopback",
+            "public"
+          ],
+          "description": "Requested exposure mode."
+        },
+        {
+          "name": "confirm_external",
+          "flag": "--confirm-external",
+          "type": "boolean",
+          "required": false,
+          "description": "Confirm that public mode exposes the root externally."
+        }
+      ],
+      "roles": [],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "root.restore",
+      "kind": "invoke",
+      "description": "Restore root state from a backup directory.",
+      "args": [
+        {
+          "name": "from",
+          "flag": "--from",
+          "type": "string",
+          "required": true,
+          "description": "Backup directory to restore."
+        },
+        {
+          "name": "adopt_identity",
+          "flag": "--adopt-identity",
+          "type": "boolean",
+          "required": false,
+          "description": "Adopt the identity stored in the backup."
+        }
+      ],
+      "roles": [],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "root.shared-mount",
+      "kind": "invoke",
+      "description": "Declare, list or remove a shared asset mount.",
+      "args": [
+        {
+          "name": "action",
+          "type": "string",
+          "required": true,
+          "enum": [
+            "add",
+            "list",
+            "remove"
+          ],
+          "description": "Shared-mount action."
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "required": false,
+          "description": "Host path; required for add."
+        },
+        {
+          "name": "name",
+          "flag": "--name",
+          "type": "string",
+          "required": false,
+          "description": "Mount name; required for add and remove."
+        }
+      ],
+      "roles": [],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "root.status",
+      "kind": "query",
+      "description": "Report root build, mode, identity and health; public fields are readable anonymously.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user",
+        "anonymous"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "root.tls",
+      "kind": "invoke",
+      "description": "Rotate the root TLS certificate.",
+      "args": [
+        {
+          "name": "action",
+          "type": "string",
+          "required": true,
+          "enum": [
+            "rotate"
+          ],
+          "description": "TLS action to perform."
+        }
+      ],
+      "roles": [],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "root.uninstall",
+      "kind": "invoke",
+      "description": "Only the active owner can uninstall the root, optionally purging data.",
+      "args": [
+        {
+          "name": "keep_data",
+          "flag": "--keep-data",
+          "type": "boolean",
+          "required": false,
+          "description": "Keep root data after uninstall."
+        },
+        {
+          "name": "purge_data",
+          "flag": "--purge-data",
+          "type": "boolean",
+          "required": false,
+          "description": "Purge root data after uninstall."
+        },
+        {
+          "name": "yes",
+          "flag": "--yes",
+          "type": "boolean",
+          "required": false,
+          "description": "Skip the interactive confirmation."
+        }
+      ],
+      "roles": [
+        "owner"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "root.update",
+      "kind": "invoke",
+      "description": "Check, apply or roll back a root update.",
+      "args": [
+        {
+          "name": "check",
+          "flag": "--check",
+          "type": "boolean",
+          "required": false,
+          "description": "Check for an available update without applying it."
+        },
+        {
+          "name": "apply",
+          "flag": "--apply",
+          "type": "boolean",
+          "required": false,
+          "description": "Apply the update from --installer."
+        },
+        {
+          "name": "rollback",
+          "flag": "--rollback",
+          "type": "boolean",
+          "required": false,
+          "description": "Roll back an interrupted root update."
+        }
+      ],
+      "file_flag": "--installer",
+      "file_required": false,
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "run.journal",
+      "owner": "run",
+      "kind": "query",
+      "description": "Read historical run journal. For analysis runs use analysis.status or analysis.result.",
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none",
+      "args": [
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Run id."
+        }
+      ]
+    },
+    {
+      "name": "run.status",
+      "owner": "run",
+      "kind": "query",
+      "description": "Read historical run status. For analysis runs use analysis.status or analysis.result.",
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none",
+      "args": [
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Run id."
+        }
+      ]
+    },
+    {
+      "args": [
+        {
+          "description": "Emit JSON.",
+          "flag": "--json",
+          "name": "json",
+          "required": false,
+          "type": "boolean"
+        }
+      ],
+      "description": "Report product version, build and data schema.",
+      "kind": "query",
+      "mutates": false,
+      "name": "version.version",
+      "requires_receipt": false,
+      "roles": [
+        "owner",
+        "admin",
+        "user",
+        "anonymous"
+      ],
+      "ticket": "none"
+    },
+    {
+      "name": "host.serve",
+      "kind": "invoke",
+      "description": "Start Studio, HTTP API, HTTPS execution and MCP locally as an owner or administrator.",
+      "args": [
+        {
+          "name": "host",
+          "type": "string",
+          "required": false,
+          "flag": "--host",
+          "description": "Bind host (default 127.0.0.1)."
+        },
+        {
+          "name": "port",
+          "type": "integer",
+          "required": false,
+          "flag": "--port",
+          "description": "Bind port (default 8765)."
+        },
+        {
+          "name": "mcp-token",
+          "type": "string",
+          "required": false,
+          "flag": "--mcp-token",
+          "description": "Enable the MCP endpoint with this token."
+        },
+        {
+          "name": "releases",
+          "type": "string",
+          "required": false,
+          "flag": "--releases",
+          "description": "Directory served by /downloads."
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false,
+          "flag": "--open",
+          "description": "Open the Studio URL in a browser."
+        }
+      ],
+      "roles": [],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "library-installer.fetch-assets",
+      "owner": "library-installer",
+      "kind": "invoke",
+      "description": "Download every file an installed library's asset plan declares.",
+      "args": [
+        {
+          "name": "library",
+          "flag": "--library",
+          "type": "string",
+          "required": false,
+          "description": "Installed library name; defaults to the only installed library."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "type": "string",
+          "required": false,
+          "description": "Installed library version; defaults to the newest installed."
+        },
+        {
+          "name": "plan",
+          "flag": "--plan",
+          "type": "string",
+          "required": false,
+          "description": "Fetch this asset plan file instead of a library's."
+        },
+        {
+          "name": "dest",
+          "flag": "--dest",
+          "type": "string",
+          "required": false,
+          "description": "Destination directory. Installed libraries default to asset-files/<plan_id> in your workspace. Explicit plans use the same private directory."
+        },
+        {
+          "name": "concurrency",
+          "flag": "--concurrency",
+          "type": "integer",
+          "required": false,
+          "description": "Parallel downloads (default 8)."
+        },
+        {
+          "name": "resume",
+          "flag": "--no-resume",
+          "type": "boolean",
+          "required": false,
+          "description": "Do not reuse .part files or the fetch state file."
+        },
+        {
+          "name": "dry-run",
+          "flag": "--dry-run",
+          "type": "boolean",
+          "required": false,
+          "description": "List pending files without downloading."
+        },
+        {
+          "name": "only",
+          "flag": "--only",
+          "type": "string",
+          "required": false,
+          "description": "Only fetch these asset ids (repeatable).",
+          "repeatable": true
+        },
+        {
+          "name": "max-entries",
+          "flag": "--max-entries",
+          "type": "integer",
+          "required": false,
+          "description": "Only consider the first N plan entries."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false,
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "library-installer.verify-assets",
+      "owner": "library-installer",
+      "kind": "query",
+      "description": "Check fetched asset-plan files against declared sizes and digests without the network.",
+      "args": [
+        {
+          "name": "library",
+          "flag": "--library",
+          "type": "string",
+          "required": false,
+          "description": "Installed library name; defaults to the only installed library."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "type": "string",
+          "required": false,
+          "description": "Installed library version; defaults to the newest installed."
+        },
+        {
+          "name": "plan",
+          "flag": "--plan",
+          "type": "string",
+          "required": false,
+          "description": "Verify this asset plan file instead of a library's."
+        },
+        {
+          "name": "dest",
+          "flag": "--dest",
+          "type": "string",
+          "required": false,
+          "description": "Directory to check. Installed libraries default to asset-files/<plan_id> in your workspace. Explicit plans use the same private directory."
+        },
+        {
+          "name": "digest-limit",
+          "flag": "--digest-limit",
+          "type": "integer",
+          "required": false,
+          "description": "Hash at most N files whose plan declares a sha256."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false,
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "library-installer.fetch-status",
+      "owner": "library-installer",
+      "kind": "query",
+      "description": "Summarise a fetch loop's durable state: files done/partial/failed and bytes on disk, without the network.",
+      "args": [
+        {
+          "name": "library",
+          "flag": "--library",
+          "type": "string",
+          "required": false,
+          "description": "Installed library name; defaults to the only installed library."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "type": "string",
+          "required": false,
+          "description": "Installed library version; defaults to the newest installed."
+        },
+        {
+          "name": "plan",
+          "flag": "--plan",
+          "type": "string",
+          "required": false,
+          "description": "Read this asset plan file instead of a library's."
+        },
+        {
+          "name": "dest",
+          "flag": "--dest",
+          "type": "string",
+          "required": false,
+          "description": "Fetch destination. Installed libraries default to asset-files/<plan_id> in your workspace. Explicit plans use the same private directory."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false,
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "library-installer.search",
+      "owner": "library-installer",
+      "kind": "query",
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none",
+      "args": [
+        {
+          "name": "name",
+          "flag": "--name",
+          "type": "string",
+          "required": false,
+          "description": "Filter by id substring."
+        },
+        {
+          "name": "query",
+          "flag": "--query",
+          "type": "string",
+          "required": false,
+          "description": "Filter by id substring."
+        },
+        {
+          "name": "id",
+          "flag": "--id",
+          "type": "string",
+          "required": false,
+          "description": "Exact artifact id."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "type": "string",
+          "required": false,
+          "description": "Exact artifact version."
+        },
+        {
+          "name": "platform",
+          "flag": "--platform",
+          "type": "string",
+          "required": false,
+          "description": "windows, linux or any."
+        },
+        {
+          "name": "registries",
+          "flag": "--registries",
+          "type": "string",
+          "required": false,
+          "description": "Registries file path (default <data>/asset-registries.json)."
+        },
+        {
+          "name": "limit",
+          "flag": "--limit",
+          "type": "integer",
+          "required": false,
+          "description": "Maximum results."
+        }
+      ],
+      "file_flag": null,
+      "description": "Search configured asset registries"
+    },
+    {
+      "name": "operator.readers",
+      "kind": "query",
+      "description": "List readers from installed libraries.",
+      "args": [
+        {
+          "name": "library",
+          "flag": "--library",
+          "type": "string",
+          "required": false,
+          "description": "Installed library name."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "root.targets",
+      "kind": "query",
+      "description": "List this workspace and your own HTTPS compute locations without contacting them. Use analysis.review before delegating a capsule to the selected account.",
+      "args": [],
+      "roles": [
+        "owner",
+        "admin",
+        "user"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    }
+  ]
+}

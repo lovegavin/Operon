@@ -33,7 +33,7 @@ def _weight_rows(form, variant_dim, stat_dim, weight_label, operator):
 
 
 class PrsAfFilterStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "prs_af_filter.parameters.json"
     definition = {
         'protocol_revision': '1.0',

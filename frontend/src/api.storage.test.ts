@@ -17,12 +17,12 @@ describe('storage API authentication and scope', () => {
     const [url, options] = fetchMock.mock.calls[1];
     expect(url).toBe('/api/v1/storage/browse');
     expect(options.headers['X-Studio-Token']).toBe('studio-owner');
-    expect(options.headers['X-Operon-Storage-Session']).toBe('picker-session');
+    expect(options.headers['X-OperonSI-Storage-Session']).toBe('picker-session');
     expect(JSON.parse(options.body)).toEqual(payload);
     expect(options.signal).toBe(controller.signal);
     await api.closeStorageBrowse('picker-session');
     expect(fetchMock.mock.calls[2][0]).toBe('/api/v1/storage/browse/close');
-    expect(fetchMock.mock.calls[2][1].headers['X-Operon-Storage-Session']).toBe('picker-session');
+    expect(fetchMock.mock.calls[2][1].headers['X-OperonSI-Storage-Session']).toBe('picker-session');
     expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({});
   });
 

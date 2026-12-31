@@ -128,7 +128,7 @@ def antifold_command(
     """Build the official AntiFold command line."""
 
     if not python_executable:
-        from operon.environments import resolve
+        from operonsi.environments import resolve
         resolved = resolve('antifold')
         python_executable = str(resolved) if resolved else ''
     launcher = python_executable or environment_python("antifold") or sys.executable
@@ -184,7 +184,7 @@ def run_antifold(command: list[str], out_dir: Path, *, timeout: int = 1800) -> t
 
 
 class AntifoldDesignStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "antifold_design.AntifoldDesignStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

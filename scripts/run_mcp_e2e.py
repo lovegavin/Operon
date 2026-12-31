@@ -69,16 +69,16 @@ def main(argv=None) -> int:
         notes.append(json.dumps(entry, ensure_ascii=False))
         print(json.dumps(entry, ensure_ascii=False))
 
-    for leftover in (r"C:\OperonTrial\mcp-done.txt",):
+    for leftover in (r"C:\OperonSITrial\mcp-done.txt",):
         Path(leftover).unlink(missing_ok=True)
     console = subprocess.Popen(
-        ["cmd.exe", "/c", "start", "Operon MCP trial", "powershell.exe", "-NoExit", "-ExecutionPolicy", "Bypass",
+        ["cmd.exe", "/c", "start", "OperonSI MCP trial", "powershell.exe", "-NoExit", "-ExecutionPolicy", "Bypass",
          "-File", str(ROOT / "scripts" / "demo_mcp.ps1")],
         cwd=str(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     note("demo-console-started")
 
-    done = Path(r"C:\OperonTrial\mcp-done.txt")
+    done = Path(r"C:\OperonSITrial\mcp-done.txt")
     deadline = time.time() + 600
     while time.time() < deadline and not done.is_file():
         time.sleep(2)
@@ -86,7 +86,7 @@ def main(argv=None) -> int:
     note("demo-finished", ok=demo_ok)
     time.sleep(3)
 
-    generated = Path(r"C:\OperonTrial\mcp-evidence")
+    generated = Path(r"C:\OperonSITrial\mcp-evidence")
     if generated.is_dir():
         target = evidence / "transcript"
         if target.exists():
@@ -112,8 +112,8 @@ def main(argv=None) -> int:
         f"- finished_at: {now()}",
         f"- demo console: scripts/demo_mcp.ps1 (clean installs + MCP stdio walkthrough)",
         "- driver code archived under code/ (demo + client + recorder + installer)",
-        f"- Windows root: C:\\OperonTrial\\root-40-mcp",
-        f"- Linux root: ~/operon-40-mcp (ssh -p 2222 gavin@localhost)",
+        f"- Windows root: C:\\OperonSITrial\\root-40-mcp",
+        f"- Linux root: ~/operonsi-40-mcp (ssh -p 2222 gavin@localhost)",
         f"- recording: {summary.get('frames')} frames, {summary.get('duration_seconds')}s, gif sha256 {summary.get('gif_sha256')}",
         "",
         "## Steps",

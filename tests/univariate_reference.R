@@ -1,5 +1,5 @@
 # Direct R controls for the archived sources in tests/test_source_univariate_statistics.py.
-folder <- Sys.getenv("OPERON_R_SOURCE_DIR")
+folder <- Sys.getenv("OPERONSI_R_SOURCE_DIR")
 stopifnot(nzchar(folder))
 for (name in c("qgrubbs.R", "pgrubbs.R", "grubbs.test.R", "chisq.out.test.R")) {
     sys.source(file.path(folder, name), envir = .GlobalEnv)

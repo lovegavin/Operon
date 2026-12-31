@@ -81,7 +81,7 @@ def paga_connectivity(embedding, cluster_ids, n_neighbors: int = 15) -> np.ndarr
 class PagaConnectivityStep(Step):
     """Cluster connectivity graph for a cell embedding."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "paga_connectivity.parameters.json"
     definition = {
         'protocol_revision': '1.0',

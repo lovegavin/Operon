@@ -4,16 +4,17 @@ from __future__ import annotations
 import numpy as np
 
 from src.core import Form, StepError
+from src.core.forms.metadata import project_metadata
 
 
 def adjust(form, method, feature_dim, value_dim, output, ctx, name):
     if form.data.ndim != 2:
         raise StepError(f"{name} expects a 2D form")
-    if feature_dim not in form.dims or value_dim not in form.dims:
+    if feature_dim == value_dim or feature_dim not in form.dims or value_dim not in form.dims:
         raise StepError(f"{name}: expected {feature_dim!r} and {value_dim!r} in {form.dims}")
     axis = form.dims.index(value_dim)
     values = np.moveaxis(np.asarray(form.data, dtype=np.float64), axis, 1)
-    if values.shape[1] != 1:
+    if values.shape[1] != 1 or not len(values):
         raise StepError(f"{name} expects exactly one p-value column")
     p = values[:, 0]
     if not np.isfinite(p).all() or (p < 0).any() or (p > 1).any():
@@ -33,11 +34,13 @@ def adjust(form, method, feature_dim, value_dim, output, ctx, name):
         raise StepError(f"{name}: unsupported method {method!r}")
     q = np.empty(n, dtype=np.float64)
     q[order] = np.clip(q_sorted, 0.0, 1.0)
+    info, axis_info = project_metadata(form, keep_dims=[feature_dim], derived=True)
+    info.update(missing_code=np.nan, correction=method, n_tests=n)
     out = Form(
-        data=q.reshape(-1, 1).astype(np.float32),
+        data=q.reshape(-1, 1),
         dims=[feature_dim, "statistic"],
         labels={feature_dim: dict(form.labels[feature_dim]), "statistic": {"qvalue": 0}},
-        info={"missing_code": np.nan, "correction": method, "n_tests": n},
+        info=info, axis_info=axis_info,
     )
     ctx[ctx.step_params.get("output", output)] = out
     return {"n_tests": n, "method": method, "n_significant_0_05": int((q < 0.05).sum())}

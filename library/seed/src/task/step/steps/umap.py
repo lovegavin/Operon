@@ -13,7 +13,7 @@ from ._matrix_common import matrix, projection
 
 
 class UmapStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'umap.UmapStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

@@ -101,7 +101,7 @@ def developability_row(
 
 
 class AntibodyDevelopabilityStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Whole-sequence developability metrics for antibody domains."""
     parameters_file = (
         'antibody_developability.AntibodyDevelopabilityStep.parameters.json'

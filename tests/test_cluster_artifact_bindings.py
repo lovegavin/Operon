@@ -5,15 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from operon.bytecode import io_path
-from operon.cluster.artifact_bindings import CommittedArtifactResolver, ProducerArtifactRequest, MAX_METADATA_BYTES
-from operon.cluster.host import stopped_attempt_proof
-from operon.contracts.base import ContractError
-from operon.engine.artifacts import ArtifactCommitter
-from operon.engine.contracts import PoolSpec, ResourceRequest, UnauthorizedError
-from operon.engine.fs import atomic_json
-from operon.engine.state import StateStore
-from operon.execution.codecs import file_reference
+from operonsi.bytecode import io_path
+from operonsi.cluster.artifact_bindings import CommittedArtifactResolver, ProducerArtifactRequest, MAX_METADATA_BYTES
+from operonsi.cluster.host import stopped_attempt_proof
+from operonsi.contracts.base import ContractError
+from operonsi.engine.artifacts import ArtifactCommitter
+from operonsi.engine.contracts import PoolSpec, ResourceRequest, UnauthorizedError
+from operonsi.engine.fs import atomic_json
+from operonsi.engine.state import StateStore
+from operonsi.execution.codecs import file_reference
 
 
 def test_confined_publication_metadata_beyond_windows_max_path(producer):
@@ -40,7 +40,7 @@ def producer(tmp_path):
     _, claim = store.claim_cluster_request(controller_id='controller', epoch=7, principal='alice',
         request_key=envelope['request_key'], digest='source-payload', envelope=envelope)
     run_id = claim['host_run_id']
-    graph = {'format': 'operon.run-plan', 'plan_id': 'a' * 64, 'units': [{
+    graph = {'format': 'operonsi.run-plan', 'plan_id': 'a' * 64, 'units': [{
         'unit_id': 'producer', 'invocation': {'kind': 'command'}, 'payload': {'outputs': {
             'result': {'path': 'table.csv', 'representation': 'table'}}}}],
         'execution_policy': {'cluster_projection': {'source_plan_id': 'b' * 64,
@@ -195,7 +195,7 @@ def test_saved_receipt_is_reverified_and_epoch_refresh_keeps_reference(producer)
 
 
 def test_receipt_cannot_supply_rehashed_input_as_authority(producer):
-    from operon.contracts.base import sha256_hex
+    from operonsi.contracts.base import sha256_hex
     p = producer
     saved = p['resolver'].resolve(p['request'], principal='alice').model_dump(mode='json')
     saved['input']['path'] = 'caller-chosen.txt'
@@ -231,7 +231,7 @@ def test_metadata_read_still_detects_handle_change_after_open(producer, monkeypa
             fields['st_ctime_ns'] += 1
             return SimpleNamespace(**fields)
         return result
-    monkeypatch.setattr('operon.cluster.artifact_bindings.os.fstat', changed)
+    monkeypatch.setattr('operonsi.cluster.artifact_bindings.os.fstat', changed)
     with pytest.raises(ContractError, match='changed while reading'):
         p['resolver']._json(p['published'])
 
@@ -245,7 +245,7 @@ def test_metadata_open_still_rejects_different_file_identity(producer, monkeypat
         fields = {name: getattr(result, name) for name in dir(result) if name.startswith('st_')}
         fields['st_ino'] += 1
         return SimpleNamespace(**fields)
-    monkeypatch.setattr('operon.cluster.artifact_bindings.os.fstat', changed)
+    monkeypatch.setattr('operonsi.cluster.artifact_bindings.os.fstat', changed)
     with pytest.raises(ContractError, match='changed while opening'):
         p['resolver']._json(p['published'])
 

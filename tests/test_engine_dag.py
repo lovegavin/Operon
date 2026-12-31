@@ -7,12 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from operon.engine.contracts import PoolSpec
-from operon.engine.coordinator import Coordinator
-from operon.engine.dag import decide_branches, parallel_estimate, split_chains
-from operon.engine.executor import ExecutionResult, ProcessExecutor
-from operon.engine.state import StateStore
-from operon.engine.supervisor import LaunchSpec
+from operonsi.engine.contracts import PoolSpec
+from operonsi.engine.coordinator import Coordinator
+from operonsi.engine.dag import decide_branches, parallel_estimate, split_chains
+from operonsi.engine.executor import ExecutionResult, ProcessExecutor
+from operonsi.engine.state import StateStore
+from operonsi.engine.supervisor import LaunchSpec
 
 
 class InstantExecutor:

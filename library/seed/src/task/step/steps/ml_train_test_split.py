@@ -10,7 +10,7 @@ from src.task.step.steps._ml_utils import label_vector, stratified_split
 
 class MlTrainTestSplitStep(Step):
     """Split samples into train (0) and test (1) partitions."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'ml_train_test_split.parameters.json'
     definition = {
         'protocol_revision': '1.0',

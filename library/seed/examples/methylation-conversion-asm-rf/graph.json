@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Bisulfite conversion, allele-specific methylation and RF distance",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/methylation_conversion_asm_rf",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/methylation_conversion_asm_rf",
     "nodes": [
       {
         "id": "asm",
@@ -117,7 +117,7 @@
         "id": "bisulfite_conversion_rate_1",
         "kind": "operator",
         "operator": "bisulfite_conversion_rate",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Bisulfite conversion rate",
         "position": {
@@ -137,7 +137,7 @@
         "id": "allele_specific_methylation_2",
         "kind": "operator",
         "operator": "allele_specific_methylation",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Allele-specific methylation",
         "position": {
@@ -156,7 +156,7 @@
         "id": "tree_robinson_foulds_3",
         "kind": "operator",
         "operator": "tree_robinson_foulds",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Robinson-Foulds distance",
         "position": {
@@ -175,7 +175,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -200,7 +200,7 @@
         "id": "export_results_5",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -225,7 +225,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -305,7 +305,7 @@
     "params": {},
     "runtime": {},
     "manifest_extra": {
-      "format": "operon.task",
+      "format": "operonsi.task",
       "version": 1
     },
     "plugin_lock": {}

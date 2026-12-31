@@ -6,8 +6,8 @@ import zipfile
 
 import pytest
 
-from operon.contracts.base import ContractError
-from operon.environment_store import builders
+from operonsi.contracts.base import ContractError
+from operonsi.environment_store import builders
 
 
 def write_zip(path, entries):

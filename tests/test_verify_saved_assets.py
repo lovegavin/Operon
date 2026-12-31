@@ -10,13 +10,15 @@ import zipfile
 
 import pytest
 
-from operon import analysis, mcp_server, root_modules, root_state
-from operon.accounts import Accounts
-from operon.assets import blob_store, plan, saved
-from operon.assets.install import install_plan
-from operon.assets.materialize import tree_sha256
-from operon.assets.store import AssetStore
-from operon.libraries import deploy_assets
+from operonsi import analysis, mcp_server, root_modules, root_state
+from operonsi.accounts import Accounts
+from operonsi.assets import blob_store, plan, saved
+from operonsi.assets.install import install_plan
+from operonsi.assets.materialize import tree_sha256
+from operonsi.assets.store import AssetStore
+from operonsi.libraries import deploy_assets
+from runtime_assets import select_links, stage_runtime
+from scripts.build_operator_runtime import SHA256, SIZE
 from test_analysis_surfaces import Analyst, analysts
 from test_asset_publication import _entry, _plan
 
@@ -33,7 +35,8 @@ def library(analysts, tmp_path):
     account, = accounts.list(only="alice")
     access = saved.PlanAccess(accounts, account, saved.local_identity(tmp_path, data))
     ws = analysis.Workspace(data, account)
-    original = ws.asset_plan(access.creator(), names=["table.m49_region"], version="1.3.0")
+    official = ws.asset_plan(access.creator(), names=["table.m49_region"], version="1.4.2")
+    original = plan.finalize_plan(select_links(official))
     return alice, bob, accounts, access, original
 
 
@@ -56,35 +59,44 @@ def test_recheck_exact_bytes_across_surfaces_and_credentials(library, tmp_path, 
     data = accounts.data_root
     supplier = Analyst(tmp_path, accounts, alice.client, "Supplier", "admin")
     file = plan.publish_plan(data, doc)
+    admin, = accounts.list(only="Supplier")
+    own = saved.import_plan(data, doc, saved.PlanAccess(accounts, admin, access.root_id))
     original = inventory(file.parent)
     keys = ref(doc)
-    assert visible(tmp_path) == visible(tmp_path, "Supplier", "admin") == [keys]
+    assert keys != ref(own)
+    assert visible(tmp_path) == [keys] and visible(tmp_path, "Supplier", "admin") == [ref(own)]
     assert not visible(tmp_path, "bob")
+    runtime = {"id": "cpython_3_12_16_x86_64", "kind": "resource", "version": SHA256, "platform": "any"}
     row = {"id": "m49_regions", "kind": "resource", "version": DIGEST, "platform": "any"}
-    expected = {**keys, "entry_count": 1, "verified_count": 0, "entries": [{**row, "state": "missing"}]}
-    for read in (alice.cli, alice.http, supplier.http):
+    expected = {**keys, "entry_count": 2, "verified_count": 0,
+                "entries": [{**item, "state": "missing"} for item in (runtime, row)]}
+    for read in (alice.cli, alice.http):
         assert read(COMMAND, **keys) == expected
     assert alice.mcp("verify_assets", **keys) == expected
+    assert supplier.http(COMMAND, **ref(own)) == {**expected, **ref(own)}
     assert not (data / "assets").exists() and not (data / "workspaces").exists()
-    for read, verb in ((bob.cli, COMMAND), (bob.http, COMMAND), (bob.mcp, "verify_assets")):
-        read(verb, **keys, error="asset_plan_not_found")
+    for account in (bob, supplier):
+        for read, verb in ((account.cli, COMMAND), (account.http, COMMAND), (account.mcp, "verify_assets")):
+            read(verb, **keys, error="asset_plan_not_found")
 
-    path = doc["entries"][0]["sources"][0]["path"]
+    path = doc["entries"][1]["sources"][0]["path"]
     assert supplier.cli("stage-file", path=path, csv=RAW.decode(), sha256=DIGEST)["created"]
+    stage_runtime(Accounts.workspace_directory(data, "Supplier"))
     assert alice.http(COMMAND, **keys) == expected  # a workspace source is not installed
-    admin, = accounts.list(only="Supplier")
-    deploy_assets(data, plan=str(file), account=admin)
+    deploy_assets(data, plan=str(plan.plan_path(data, own["plan_id"])), account=admin)
     monkeypatch.setattr(analysis, "TABLES", tmp_path / "uninstalled")
     assert not supplier.http("assets")["files"]
     seen = inventory(data / "assets")
-    good = {**expected, "verified_count": 1, "entries": [
+    verified_runtime = {**runtime, "state": "verified", "artifact_type": "file", "bytes": SIZE, "sha256": SHA256}
+    good = {**expected, "verified_count": 2, "entries": [verified_runtime,
         {**row, "state": "verified", "artifact_type": "file", "bytes": len(RAW), "sha256": DIGEST}]}
-    for actor in (alice, supplier):
-        assert actor.cli(COMMAND, **keys) == actor.http(COMMAND, **keys) == actor.mcp("verify_assets", **keys) == good
+    for actor, pair in ((alice, keys), (supplier, ref(own))):
+        assert (actor.cli(COMMAND, **pair) == actor.http(COMMAND, **pair)
+                == actor.mcp("verify_assets", **pair) == {**good, **pair})
     assert inventory(data / "assets") == seen
     source = Accounts.workspace_directory(data, "Supplier") / path
     source.write_bytes(b"!" + RAW[1:])
-    damaged = {**expected, "entries": [{**row, "state": "changed"}]}
+    damaged = {**expected, "verified_count": 1, "entries": [verified_runtime, {**row, "state": "changed"}]}
     assert alice.http(COMMAND, **keys) == alice.mcp("verify_assets", **keys) == damaged
     assert source.read_bytes() != RAW
     source.write_bytes(RAW)
@@ -119,7 +131,7 @@ def test_client_gets_the_exact_current_pair_and_original_state(library, tmp_path
     data = accounts.data_root
     doc = saved.import_plan(data, source, access)
     selected = deepcopy(doc)
-    selected["entries"][0]["sources"][0]["path"] = "业务材料/大区.csv"
+    selected["entries"][1]["sources"][0]["path"] = "业务材料/大区.csv"
     edited = saved.save_plan(data, selected, access)
     pair, = visible(tmp_path)
     assert pair == ref(edited) and pair["content_sha256"] != pair["plan_id"]
@@ -141,9 +153,10 @@ def test_client_gets_the_exact_current_pair_and_original_state(library, tmp_path
     assert result["error"]["code"] == "asset_plan_changed" and "entries" not in result
     correct = mcp_server.dispatch_tool(tmp_path, key, "analysis.verify-assets", pair)
     assert correct == alice.cli(COMMAND, **pair)
-    item, = correct["entries"]
-    assert item["state"] == "missing" and item["kind"] == "resource"
-    assert "bytes" not in item and "sha256" not in item
+    assert [item["version"] for item in correct["entries"]] == [SHA256, DIGEST]
+    for item in correct["entries"]:
+        assert item["state"] == "missing" and item["kind"] == "resource"
+        assert "bytes" not in item and "sha256" not in item
 
 
 def test_edited_declaration_requires_current_content_and_current_owner(library, tmp_path):
@@ -152,7 +165,7 @@ def test_edited_declaration_requires_current_content_and_current_owner(library, 
     original = saved.import_plan(data, source, access)
     old = ref(original)
     changed = deepcopy(original)
-    changed["entries"][0]["sources"][0]["path"] = "业务材料/大区.csv"
+    changed["entries"][1]["sources"][0]["path"] = "业务材料/大区.csv"
     updated = saved.save_plan(data, changed, access)
     current = ref(updated)
     assert old["plan_id"] == current["plan_id"] and old["content_sha256"] != current["content_sha256"]
@@ -164,7 +177,7 @@ def test_edited_declaration_requires_current_content_and_current_owner(library, 
     assert not visible(tmp_path)
     replacement.http(COMMAND, **current, error="asset_plan_not_found")
     replacement.mcp("verify_assets", **current, error="asset_plan_not_found")
-    assert visible(tmp_path, "owner", "owner") == [current]
+    assert not visible(tmp_path, "owner", "owner")
 
 
 @pytest.mark.parametrize("event", ["edit", "delete", "logout", "revoke", "disable", "other-root"])
@@ -177,10 +190,12 @@ def test_changes_during_read_never_release_the_old_report(library, tmp_path, mon
     changed = []
 
     def change(*args, **kwargs):
+        if args[1]["sha256"] != DIGEST:
+            return previous(*args, **kwargs)
         changed.append(event)
         if event == "edit":
             updated = deepcopy(doc)
-            updated["entries"][0]["sources"][0]["path"] = "updated.csv"
+            updated["entries"][1]["sources"][0]["path"] = "updated.csv"
             saved.save_plan(data, updated, access)
         elif event == "delete":
             saved.delete_plan(data, doc["plan_id"], access)
@@ -329,7 +344,7 @@ def test_missing_digest_does_not_convert_index_agreement_to_verified(library, tm
 @pytest.mark.parametrize("case", ["bad-file", "changed-index", "removed-index", "unreadable-index",
                                   "other-platform", "moved-file", "reused-location"])
 def test_cannot_report_success_on_changed_or_ambiguous_installation(library, tmp_path, monkeypatch, case):
-    from operon.assets import integrity
+    from operonsi.assets import integrity
 
     alice, _, accounts, access, _ = library
     store = AssetStore(accounts.data_root / "assets")
@@ -399,18 +414,22 @@ def test_file_set_verifies_every_member_and_requires_all_digests(library, tmp_pa
 
 @pytest.mark.parametrize("change", ["content", "registration"])
 def test_blob_recheck_includes_the_registered_file_after_supply(library, monkeypatch, change):
-    alice, _, accounts, _, doc = library
+    alice, _, accounts, access, doc = library
     data = accounts.data_root
-    file = plan.publish_plan(data, doc)
+    plan.publish_plan(data, doc)
     actor, = accounts.list(only="owner")
-    path = data / "workspaces/owner/m49-regions.csv"
-    path.parent.mkdir(parents=True)
+    own = saved.import_plan(data, doc, saved.PlanAccess(accounts, actor, access.root_id))
+    file = plan.plan_path(data, own["plan_id"])
+    path = data / "workspaces/owner" / own["entries"][1]["sources"][0]["path"]
+    stage_runtime(path.parent)
     path.write_bytes(RAW)
     deploy_assets(data, plan=str(file), account=actor)
     verify = blob_store.supply
 
     def changed(*args, **kwargs):
         size = verify(*args, **kwargs)
+        if args[1]["sha256"] != DIGEST:
+            return size
         if change == "content":
             path.write_bytes(b"!" + RAW[1:])
         else:
@@ -419,6 +438,8 @@ def test_blob_recheck_includes_the_registered_file_after_supply(library, monkeyp
 
     monkeypatch.setattr(blob_store, "supply", changed)
     result = alice.cli(COMMAND, **ref(doc))
-    assert result["verified_count"] == 0
-    assert result["entries"][0]["state"] in {"unavailable", "changed"}
-    assert "bytes" not in result["entries"][0]
+    runtime, regions = result["entries"]
+    assert result["verified_count"] == int(change == "content")
+    assert runtime["state"] == ("verified" if change == "content" else "unavailable")
+    assert regions["state"] in {"unavailable", "changed"}
+    assert "bytes" not in regions and "sha256" not in regions

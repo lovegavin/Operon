@@ -12,7 +12,7 @@ from ._multivariate35_common import frame_matrix
 
 
 class CronbachAlphaStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Cronbach's alpha for a set of continuous items."""
     parameters_file = 'cronbach_alpha.CronbachAlphaStep.parameters.json'
     definition = {

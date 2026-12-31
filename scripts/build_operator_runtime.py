@@ -11,7 +11,7 @@ import zipfile
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from operon.operator_runtime_asset import FILENAME, SHA256, SIZE
+from operonsi.operator_runtime_asset import FILENAME, SHA256, SIZE
 
 
 # Upstream install_only distributions. No files from Studio, PATH or site-packages.

@@ -1,6 +1,7 @@
 """Independent readback of grouped and matrix writers under docs/protocol/operator.md."""
 
 from copy import deepcopy
+import csv
 from importlib.metadata import version
 import json
 import math
@@ -13,6 +14,7 @@ from xml.etree import ElementTree as ET
 import numpy as np
 import pytest
 
+from field_observations import BASE
 from src.core import StepError
 from test_seed_observation_statistics import _Context
 from test_source_file_measurements import _sha, _source
@@ -74,6 +76,38 @@ def _fixture(name, case):
             if name == "violin":
                 p["inner"] = "box"
     return forms, p, ids, data, meta
+
+
+def _iris(name):
+    spec = json.loads((BASE / "expected.json").read_bytes())["iris"]
+    raw = BASE / spec["file"]
+    assert _sha(raw) == spec["sha256"]
+    with raw.open(encoding="ascii", newline="") as stream:
+        rows = [row for row in csv.reader(stream) if row]
+    assert len(rows) == 150
+    indices = [*range(6), *range(50, 56)]
+    ids = [str(i+1) for i in indices]
+    names = spec["fields"][:3]
+    data = [[float(x) for x in rows[i][:3]] for i in indices]
+    categories = dict(zip(spec["groups"][:2], (10, 20), strict=True))
+    meta = {str(i+1): categories[rows[i][-1]] for i in indices}
+    forms = [_matrix(data, ids, "feature", names, True)]
+    _, p, *_ = _fixture(name, "ordered")
+    p["title"] = "Iris measurements (cm)"
+    if name in ("dotplot", "boxplot", "violin"):
+        forms.append(_matrix([[meta[k]] for k in ids[::-1]], ids[::-1], "meta", ["species"], False))
+        p.update(group_label="species")
+        if name == "dotplot":
+            p.update(features=[names[i] for i in (2, 0, 1)], ylabel="Species code", proportion_mode="threshold",
+                     threshold=2.5)
+        else:
+            p.update(value_label=names[0], ylabel="Sepal length (cm)", xlabel="Species code")
+    elif name == "barplot":
+        p.update(normalize=False, ylabel="Length (cm)", title="Iris stacked lengths")
+    source = dict(doi=spec["doi"], sha256=spec["sha256"], file=spec["file"], fields=names,
+                  positions_one_based=[i+1 for i in indices], group_codes=categories, units="cm",
+                  selection="First six records of each of two species, reversed key order for group table.")
+    return forms, p, ids, data, meta, source
 
 
 def _run(name, forms, params, folder):
@@ -139,18 +173,18 @@ def _measure(expected, observed, limit):
     return dict(expected=expected, observed=observed, tolerance=limit, deviation=error)
 
 
-def _bars(ax, p, ids, rows, probes):
+def _bars(ax, p, ids, rows, probes, features=FEATURES):
     xs = _ticks(ax, "x", ids)
     sy, oy = _axis(ax, "y")
     data = [[v if math.isfinite(v) else 0 for v in row] for row in rows]
     if p["normalize"]:
         data = [[v / (sum(row) or 1) for v in row] for row in data]
     if p["top_n"]:
-        best = max(range(len(FEATURES)), key=lambda i: sum(row[i] for row in data))
-        labels = [FEATURES[best], p["other_label"]]
+        best = max(range(len(features)), key=lambda i: sum(row[i] for row in data))
+        labels = [features[best], p["other_label"]]
         data = [[row[best], sum(row) - row[best]] for row in data]
     else:
-        labels = FEATURES
+        labels = features
     legend = ax.find(".//{*}g[@id='legend_1']")
     assert [t.text for t in legend.findall(".//{*}text")] == labels
     colors = [_rgb(path) for path in legend.findall(".//{*}path")]
@@ -170,7 +204,7 @@ def _bars(ax, p, ids, rows, probes):
         if amount:
             probes.append([xs[j], oy + sy * (start + amount / 2), colors[k]])
     stats = dict(samples=ids, feature_order=labels, normalize=p["normalize"], n_features_shown=len(labels),
-                 n_features_original=len(FEATURES), n_samples=len(ids), top_n=p["top_n"],
+                 n_features_original=len(features), n_samples=len(ids), top_n=p["top_n"],
                  per_sample={k: dict(zip(labels, row, strict=True)) for k, row in zip(ids, data, strict=True)})
     return stats, dict(center_pt_base_and_height=_measure(expected, observed, TOLERANCE))
 
@@ -180,15 +214,15 @@ def _standardize(row):
     return [(x - avg) / (scale or 1) for x in row]
 
 
-def _heat(ax, p, ids, rows, probes):
+def _heat(ax, p, ids, rows, probes, features=FEATURES):
     import base64
     from io import BytesIO
     from PIL import Image
 
-    by_feature = dict(zip(FEATURES, zip(*rows, strict=True), strict=True))
-    names = p.get("labels", FEATURES)
+    by_feature = dict(zip(features, zip(*rows, strict=True), strict=True))
+    names = p.get("labels", features)
     if p["select"] == "variance":
-        names = sorted(FEATURES, key=lambda k: pstdev(by_feature[k]), reverse=True)[:p["top_n"]]
+        names = sorted(features, key=lambda k: pstdev(by_feature[k]), reverse=True)[:p["top_n"]]
     data = [by_feature[k] for k in names]
     if p["standardize"] == "row":
         data = [_standardize(row) for row in data]
@@ -218,7 +252,7 @@ def _heat(ax, p, ids, rows, probes):
     return stats, dict(embedded_cell_rgb=_measure(rgb_expect, rgb_seen, COLOR_LIMIT))
 
 
-def _groups(ids, data, meta, p):
+def _groups(ids, data, meta, p, features=FEATURES):
     by_id = dict(zip(ids, data, strict=True))
     common = by_id.keys() & meta.keys()
     order = p.get("groups", ["10", "20"])
@@ -226,12 +260,12 @@ def _groups(ids, data, meta, p):
     for g in order:
         selected = [by_id[k] for k in ids if k in common and meta[k] == int(g)]
         subsets[g] = {f: [v for v in vals if math.isfinite(v)]
-                      for f, vals in zip(FEATURES, zip(*selected, strict=True), strict=True)}
+                      for f, vals in zip(features, zip(*selected, strict=True), strict=True)}
     return dict(groups=order, n_samples=len(common), n_groups=len(order)), subsets
 
 
-def _dots(ax, p, ids, rows, meta, probes):
-    stats, by_group = _groups(ids, rows, meta, p)
+def _dots(ax, p, ids, rows, meta, probes, features=FEATURES):
+    stats, by_group = _groups(ids, rows, meta, p, features)
     xs, ys = _ticks(ax, "x", p["features"]), _ticks(ax, "y", stats["groups"])
     fun = {"mean": mean, "median": median, "sum": sum}[p["statistic"]]
     threshold = p["proportion_mode"] == "threshold"
@@ -283,8 +317,8 @@ def _density(shape, values, x, dx, sy, oy):
     return _measure(expected, [list(pair) for pair in observed], 5e-5)
 
 
-def _boxes(ax, name, p, ids, rows, meta, probes):
-    stats, by_group = _groups(ids, rows, meta, p)
+def _boxes(ax, name, p, ids, rows, meta, probes, features=FEATURES):
+    stats, by_group = _groups(ids, rows, meta, p, features)
     xs = _ticks(ax, "x", stats["groups"])
     sy, oy = _axis(ax, "y")
     violin = name == "violin"
@@ -304,7 +338,7 @@ def _boxes(ax, name, p, ids, rows, meta, probes):
     stats["summary"] = {}
     checks = {}
     for i, (g, x) in enumerate(zip(stats["groups"], xs, strict=True)):
-        values = by_group[g]["height"]
+        values = by_group[g][p["value_label"]]
         q1, q2, q3 = quantiles(values, method="inclusive")
         stats["summary"][g] = dict(n=len(values), min=min(values), max=max(values), mean=mean(values),
                                    std=pstdev(values), q25=q1, median=q2, q75=q3)
@@ -345,15 +379,20 @@ def _record(record_property, proof, **kwargs):
 
 
 @pytest.mark.parametrize("name", NAMES)
-@pytest.mark.parametrize("case", CASES)
+@pytest.mark.parametrize("case", (*CASES, "iris"))
 def test_original_matrix_or_grouped_files(name, case, tmp_path, record_property):
     from PIL import Image
 
     folder = tmp_path
-    if root := os.getenv("OPERON_TEST_GROUP_PLOTS"):
+    if root := os.getenv("OPERONSI_TEST_GROUP_PLOTS"):
         folder = Path(root) / (name + "-" + case)
         folder.mkdir()
-    forms, params, ids, data, meta = _fixture(name, case)
+    if case == "iris":
+        forms, params, ids, data, meta, source = _iris(name)
+        features = source["fields"]
+    else:
+        forms, params, ids, data, meta = _fixture(name, case)
+        features, source = FEATURES, None
     proof, before, f, report, files = _run(name, forms, params, folder)
     svg = ET.parse(f.with_suffix(".svg"))
     assert svg.getroot().get("viewBox") == "0 0 360 288"
@@ -366,13 +405,13 @@ def test_original_matrix_or_grouped_files(name, case, tmp_path, record_property)
         assert params["xlabel"] in text and params["ylabel"] in text
     probes = []
     if name == "barplot":
-        stats, checks = _bars(ax, params, ids, data, probes)
+        stats, checks = _bars(ax, params, ids, data, probes, features)
     elif name == "heatmap":
-        stats, checks = _heat(ax, params, ids, data, probes)
+        stats, checks = _heat(ax, params, ids, data, probes, features)
     elif name == "dotplot":
-        stats, checks = _dots(ax, params, ids, data, meta, probes)
+        stats, checks = _dots(ax, params, ids, data, meta, probes, features)
     else:
-        stats, checks = _boxes(ax, name, params, ids, data, meta, probes)
+        stats, checks = _boxes(ax, name, params, ids, data, meta, probes, features)
     checks["summary"] = _measure(stats, {k: report[k] for k in stats}, SUMMARY_LIMIT)
     assert probes
     with Image.open(f.with_suffix(".png")) as png:
@@ -387,7 +426,8 @@ def test_original_matrix_or_grouped_files(name, case, tmp_path, record_property)
     _record(record_property, proof, case=case, conclusion="matched", inputs=before, parameters=params,
             checks=checks, probes_pt=probes, files=files, metric="max_abs_by_field",
             reference="Python statistics, SciPy gaussian_kde, SVG tick positions and paths, Pillow RGB",
-            limitations="Synthetic labeled arrays. Linear axes, no clustering or jitter. PDF page box only. "
+            provenance=source, lost=["unrounded values", "original annotation arrays"],
+            limitations="Linear axes, no clustering or jitter. PDF page box only. "
                         "Color and point coordinates are quantized. Aggregation can lose row identity.")
 
 
@@ -432,33 +472,16 @@ def test_rejected_plot_inputs_leave_no_files(name, tmp_path, record_property):
     _record(record_property, proof, case="invalid", conclusion="rejected", rejected=rejected)
 
 
-def test_original_remainder_with_existing_name_loses_one_value(tmp_path, record_property):
-    """Preserve a measured discrepancy in the original writer, separate from validated identities."""
-    folder = tmp_path
-    if root := os.getenv("OPERON_TEST_GROUP_PLOTS"):
-        folder = Path(root) / "barplot-collision"
-        folder.mkdir()
-    forms, params, ids, rows, _ = _fixture("barplot", "transposed")
+def test_remainder_rejects_collision_before_writing(tmp_path, record_property):
+    forms, params, _, _, _ = _fixture("barplot", "transposed")
     params["other_label"] = "height"
-    proof, before, f, report, files = _run("barplot", forms, params, folder)
-    ax = ET.parse(f.with_suffix(".svg")).find(".//{*}g[@id='axes_1']")
-    probes = []
-    _, geometry = _bars(ax, params, ids, rows, probes)
-    expected = {k: [row[1] / sum(row), (row[0] + row[2]) / sum(row)]
-                for k, row in zip(ids, rows, strict=True)}
-    assert report["feature_order"] == ["height", "height"]
-    assert set(report["per_sample"]) == set(ids)
-    seen = report["per_sample"]
-    errors = {}
-    for key, pair in expected.items():
-        assert set(seen[key]) == {"height"}
-        assert abs(seen[key]["height"] - pair[1]) <= SUMMARY_LIMIT
-        errors[key] = abs(seen[key]["height"] - pair[0])
-    assert max(errors.values()) > SUMMARY_LIMIT
-    _record(record_property, proof, case="collision", conclusion="differs", inputs=before, parameters=params,
-            checks=geometry, probes_pt=probes, files=files, expected=expected, observed=seen,
-            labels=report["feature_order"], lost_stack=0, absolute_error=errors,
-            deviation=max(errors.values()), tolerance=SUMMARY_LIMIT, metric="max_abs_retained_vs_lost",
-            reference="Direct fractions in stack order and independent SVG rectangle readback",
-            limitations="Only a top feature sharing its label with the combined remainder. "
-                        "Both stacks are drawn. The keyed summary retains only the remainder.")
+    step, proof = _source("barplot")
+    before = [_snapshot(f) for f in forms]
+    ctx = _Context(**deepcopy(params))
+    ctx.out_dir, ctx.memory = tmp_path, None
+    with pytest.raises(StepError, match="other_label conflicts") as exc:
+        step.run(ctx, forms)
+    assert not ctx and before == [_snapshot(f) for f in forms]
+    assert not any(f.is_file() for f in tmp_path.rglob("*"))
+    _record(record_property, proof, case="collision", conclusion="rejected", inputs=before,
+            parameters=params, rejected=str(exc.value), files={})

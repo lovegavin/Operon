@@ -54,7 +54,7 @@ def indval_matrix(data, codes, groups) -> np.ndarray:
 class IndicatorSpeciesStep(Step):
     """Per-taxon IndVal scores for every group in a metadata column."""
 
-    provider = 'operon-microbiome'
+    provider = 'operonsi-microbiome'
     parameters_file = 'indicator_species.IndicatorSpeciesStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

@@ -7,11 +7,11 @@ from scipy import stats
 from src.core import Form
 from src.task.context import Context
 from src.task.step.base import Step
-from ._matrix_common import grouped
+from ._matrix_common import alternative, observed_feature, observed_groups
 
 
 class MannWhitneyStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'mann_whitney.MannWhitneyStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -60,7 +60,7 @@ class MannWhitneyStep(Step):
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         group_dim = ctx.step_params.get("group_dim", "sample")
-        columns, features, groups = grouped(
+        columns, features, groups = observed_groups(
             data, meta, sample_dim, feature_dim, group_dim, ctx.step_params["group_label"]
         )
         if len(columns) != 2:
@@ -69,8 +69,8 @@ class MannWhitneyStep(Step):
         rows = []
         for i in range(len(features)):
             u, p = stats.mannwhitneyu(
-                columns[0][:, i], columns[1][:, i],
-                alternative=ctx.step_params.get("alternative", "two-sided"),
+                *observed_feature(columns, i),
+                alternative=alternative(ctx.step_params),
             )
             rows.append([float(u), float(p)])
         ctx[ctx.step_params.get("output", self.name)] = Form(

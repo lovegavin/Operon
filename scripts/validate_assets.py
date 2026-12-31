@@ -12,8 +12,8 @@ import tarfile
 import time
 import zipfile
 
-BASE = pathlib.Path("D:/OperonAssets")
-PLAN = pathlib.Path("C:/OperonTrial/root-gw54/data/libraries/operon-seed/0.0.0/operon_library/operon-seed/asset-plan.json")
+BASE = pathlib.Path("D:/OperonSIAssets")
+PLAN = pathlib.Path("C:/OperonSITrial/root-gw54/data/libraries/operonsi-seed/0.0.0/operonsi_library/operonsi-seed/asset-plan.json")
 REPORT = BASE / "validate-report.json"
 LOG = BASE / "validate-report.log"
 

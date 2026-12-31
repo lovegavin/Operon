@@ -7,9 +7,9 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
-from operon import history_files
-from operon.accounts import DEPLOY_ASSETS
-from operon.receipts import ReceiptError, ReceiptStore, owner_account
+from operonsi import history_files, url_operations
+from operonsi.accounts import DEPLOY_ASSETS
+from operonsi.receipts import ReceiptError, ReceiptStore, owner_account
 
 from src.web.v0.errors import ApiError
 
@@ -245,7 +245,7 @@ def attach_task(document: dict[str, Any], task: dict[str, Any] | None) -> dict[s
         operation_log = task_operation_log(task)
         if operation_log is not None:
             view["operation_log"] = operation_log
-    return view
+    return url_operations.public_metadata("receipt.show", view)
 
 
 def _deployment(document):
@@ -254,7 +254,7 @@ def _deployment(document):
 
 
 def _pending_receipt(pending, document):
-    from operon import deployment_recovery
+    from operonsi import deployment_recovery
 
     try:
         task = pending.get(document.get("task_id"))
@@ -264,7 +264,7 @@ def _pending_receipt(pending, document):
 
 
 def _confirmed_receipt(store, document, *, index=None):
-    from operon import command_tasks, deployment_recovery
+    from operonsi import command_tasks, deployment_recovery
 
     task = command_tasks.read(store.data_root, document.get("task_id"))
     return deployment_recovery.confirmed(store, document, task, index=index)

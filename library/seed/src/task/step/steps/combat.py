@@ -30,7 +30,7 @@ from ._ext_common import (
 
 
 class CombatStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'combat.CombatStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

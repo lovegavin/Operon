@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from operon import environment_install
+from operonsi import environment_install
 
 
 def test_slot_is_exclusive_within_a_process(tmp_path):
@@ -70,7 +70,7 @@ def test_cancelled_waiter_releases_the_slot(tmp_path, monkeypatch):
     environment_install._release_slot()
 
 def test_distinct_roots_do_not_share_the_in_process_slot(tmp_path):
-    from operon import environment_install
+    from operonsi import environment_install
 
     local = tmp_path / 'local'
     remote = tmp_path / 'remote'

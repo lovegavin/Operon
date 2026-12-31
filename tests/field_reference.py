@@ -4,13 +4,15 @@ import numpy as np
 import pandas as pd
 
 from field_observations import ID, MASS, PREDICTORS, observations, predictions, sequence
+from scripts.build_studio_libraries import BUILDERS
 from test_forecast_evidence import FIELDS, _split
 from test_official_form_formats import _node
 
 
 def declared(name, inputs, **params):
-    library = name.split(".")[0]
-    return dict(operator=dict(library_id="operon-" + library, library_version="1.0.0", operator_id=name),
+    library = "operonsi-" + name.split(".")[0]
+    release, = [b.LIBRARY["version"] for b in BUILDERS if b.LIBRARY["name"] == library]
+    return dict(operator=dict(library_id=library, library_version=release, operator_id=name),
                 inputs=inputs, params=params)
 
 

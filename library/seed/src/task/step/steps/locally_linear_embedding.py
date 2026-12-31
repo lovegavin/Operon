@@ -14,7 +14,7 @@ from ._matrix_common import matrix, projection
 
 
 class LocallyLinearEmbeddingStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'locally_linear_embedding.LocallyLinearEmbeddingStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

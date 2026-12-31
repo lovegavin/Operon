@@ -20,7 +20,7 @@ _SKIP = 0x4 | 0x100 | 0x200 | 0x800
 
 class BamGeneBiasStep(Step):
     """Compare alignment density in the first and last segment of each gene."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'bam_gene_bias.parameters.json'
     definition = {
         'protocol_revision': '1.0',

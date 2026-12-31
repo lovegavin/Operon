@@ -14,7 +14,7 @@ from .models import StrictModel, Graph
 from .storage import atomic_json
 from .service import read_json
 from .source_paths import remote_profile
-from operon.remote.client import SSHConnection, HostKeyRequired, RemoteError, check_method
+from operonsi.remote.client import SSHConnection, HostKeyRequired, RemoteError, check_method
 
 # A connect or install worker that never finishes would otherwise answer every
 # later attempt with 422; older attempts are treated as stale and replaced.
@@ -76,7 +76,7 @@ class ConnectionProfile(StrictModel):
     @model_validator(mode='after')
     def required_existing_paths(self):
         if self.environment == 'existing' and (not self.app_dir or not self.workspace or not self.python):
-            raise ValueError('Existing environments require Operon, Python and workspace paths')
+            raise ValueError('Existing environments require OperonSI, Python and workspace paths')
         return self
 
 
@@ -116,7 +116,7 @@ class RemoteManager:
         changed while preparing".
         """
         stamps = []
-        for name in ('operon/__init__.py', 'operon-install.json',
+        for name in ('operonsi/__init__.py', 'operonsi-install.json',
                      'library/registry.json', 'library/release.json'):
             try:
                 status = (Path(root)/name).stat()
@@ -128,10 +128,10 @@ class RemoteManager:
     def local_build(self):
         """Identity of the application and operator library this desktop ships."""
         try:
-            from operon.build_identity import build_identity
+            from operonsi.build_identity import build_identity
         except Exception:  # noqa: BLE001 - old checkouts and isolated tests
             return deepcopy(self._build or {})
-        # The desktop runtime imports `operon` from
+        # The desktop runtime imports `operonsi` from
         # runtime/python/Lib/site-packages, so settings.code_root can name that
         # tree while the installer hashes the version directory.  Provisioning
         # always uses `application_root()`; hashing the same tree here keeps the
@@ -140,15 +140,15 @@ class RemoteManager:
         root = (getattr(settings, 'code_root', None)
                 or getattr(self.service, 'root', None)
                 or getattr(self.service, 'directory', None))
-        if not (Path(root)/'operon'/'__init__.py').is_file():
-            # The desktop runtime imports `operon` from runtime/python/Lib/
+        if not (Path(root)/'operonsi'/'__init__.py').is_file():
+            # The desktop runtime imports `operonsi` from runtime/python/Lib/
             # site-packages while the installer hashes the version directory,
             # so fall back to the provisioning helper when the configured root
             # is not an application tree.  A source checkout keeps its own root.
             try:
-                from operon.remote.provision import application_root
+                from operonsi.remote.provision import application_root
                 candidate = application_root()
-                if candidate and (Path(candidate)/'operon'/'__init__.py').is_file():
+                if candidate and (Path(candidate)/'operonsi'/'__init__.py').is_file():
                     root = candidate
             except Exception:  # noqa: BLE001 - older deployments without the helper
                 pass
@@ -162,7 +162,7 @@ class RemoteManager:
         return deepcopy(self._build)
 
     def build(self, key):
-        from operon.build_identity import matches
+        from operonsi.build_identity import matches
         connection = self.connections.get(key)
         if not connection or not connection.connected:
             raise RemoteError('请先连接服务器。', code='remote_disconnected')
@@ -494,7 +494,7 @@ class RemoteManager:
         """Warm the node list right after connecting so scores are ready when asked."""
         def run():
             try:
-                from operon import nodes
+                from operonsi import nodes
                 nodes.inventory(self.service, refresh=True)
             except Exception:  # noqa: BLE001 - a warm-up must never fail the connect
                 pass
@@ -506,7 +506,7 @@ class RemoteManager:
             return deepcopy(self.progress.get(key, {'running': False, 'lines': [], 'error': ''}))
 
     def check_library(self, key):
-        from operon.remote.library import inventory, compare
+        from operonsi.remote.library import inventory, compare
         connection = self.connections.get(key)
         if not connection or not connection.connected:
             raise RemoteError('请先连接服务器。', code='remote_disconnected')
@@ -586,13 +586,13 @@ class RemoteManager:
                 raise RemoteError('请先连接服务器。', code='remote_disconnected')
             self.library_operations[key] = {'status': 'running', 'phase': 'checking', 'error': None}
             worker = threading.Thread(target=self._install_library, args=(key, connection, deepcopy(payload)),
-                                      name='operon-library-transfer', daemon=True)
+                                      name='operonsi-library-transfer', daemon=True)
             worker.start()
             return deepcopy(self.library_operations[key])
 
     def library_plan(self, key):
         """Return what a forced local-to-remote library sync would change."""
-        from operon.remote.library import inventory, compare, provider_identity  # noqa: F401
+        from operonsi.remote.library import inventory, compare, provider_identity  # noqa: F401
         connection = self.connections.get(key)
         if not connection or not connection.connected:
             raise RemoteError('请先连接服务器。', code='remote_disconnected')
@@ -625,7 +625,7 @@ class RemoteManager:
                 raise RemoteError('请先连接服务器。', code='remote_disconnected')
             self.library_operations[key] = {'status': 'running', 'phase': 'checking', 'error': None}
             worker = threading.Thread(target=self._sync_library, args=(key, connection),
-                                      name='operon-library-sync', daemon=True)
+                                      name='operonsi-library-sync', daemon=True)
             self._guard_library_operation(key, worker)
             worker.start()
             return deepcopy(self.library_operations[key])
@@ -649,7 +649,7 @@ class RemoteManager:
                 if state.get('status') == 'running':
                     state.update({'status': 'error', 'phase': state.get('phase'),
                                   'error': state.get('error') or '算子库同步线程意外结束（未写入完成状态）；请重试。'})
-        threading.Thread(target=watch, name='operon-library-guard', daemon=True).start()
+        threading.Thread(target=watch, name='operonsi-library-guard', daemon=True).start()
 
     def _sync_library(self, key, connection):
         def progress(value):
@@ -695,8 +695,8 @@ class RemoteManager:
 
     def _install_library(self, key, connection, payload):
         from tempfile import TemporaryDirectory
-        from operon.remote.library import inventory, export_provider
-        from operon.engine.transport import transport_admission
+        from operonsi.remote.library import inventory, export_provider
+        from operonsi.engine.transport import transport_admission
         from .transfers import TransferClient
         lease = 'transfer-' + uuid.uuid4().hex
         admission = None
@@ -943,7 +943,7 @@ class RemoteManager:
                 raise RemoteError(f'服务端算子与本地身份不一致：{detail}{more}。请先同步算子库再运行。',
                                   code='operator_identity_mismatch')
         graph = graph.model_copy(deep=True)
-        from operon.pins import graphs
+        from operonsi.pins import graphs
         for part in graphs(graph):
             self._stage_exchange_inputs(part)
             used = {node.operator for node in part.nodes if node.kind == 'operator'}
@@ -981,7 +981,7 @@ class RemoteManager:
         into the service directory and let the ordinary input transfer carry it:
         the declaration is then unnecessary and is dropped.
         """
-        from operon.planning.models import Source
+        from operonsi.planning.models import Source
         import hashlib as _hashlib
         import shutil as _shutil
 
@@ -1049,7 +1049,7 @@ class RemoteManager:
         return self.state['jobs'][key]
 
     def launch(self, graph):
-        from operon.documents import capsule_required
+        from operonsi.documents import capsule_required
         raise capsule_required()
 
     def job(self, key):
@@ -1060,7 +1060,7 @@ class RemoteManager:
     def fetch_output(self, profile, job_id, kind, **fields):
         """Resolve an authorized job output, then reuse the resumable transfer cache."""
         from .transfers import TransferClient
-        from operon.remote.transfers import basename
+        from operonsi.remote.transfers import basename
         self.profile(profile)
         result = self.call(profile, 'output_file', {'job_id': job_id, 'kind': kind, **fields})
         name = basename(result['name'])

@@ -1,5 +1,5 @@
 {
- "format": "operon.task",
+ "format": "operonsi.task",
  "version": 1,
  "name": "b77 iBAQ, CAI and PTM occupancy",
  "sources": {

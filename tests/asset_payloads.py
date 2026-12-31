@@ -4,7 +4,7 @@ import hashlib
 import io
 import zipfile
 
-from operon.assets.materialize import materialize
+from operonsi.assets.materialize import materialize
 
 
 def payload(entry):

@@ -11,7 +11,7 @@ from ._ext_common import labels_in_order, make_form, reorder
 
 
 class GowerDistanceStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'gower_distance.GowerDistanceStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

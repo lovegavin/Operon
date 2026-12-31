@@ -11,7 +11,7 @@ from ._ext_common import make_form
 
 
 class CumulativeIncidenceStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'cumulative_incidence.CumulativeIncidenceStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

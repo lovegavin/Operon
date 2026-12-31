@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from operon import environments
+from operonsi import environments
 
 
 def test_bridge_stdout_is_forwarded_to_the_console(tmp_path, monkeypatch):

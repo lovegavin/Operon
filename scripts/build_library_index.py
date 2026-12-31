@@ -8,7 +8,7 @@ current platform. Every digest and count is measured from a real bundle file,
 never transcribed from a build log.
 
 The bundle format itself is intentionally untouched: ``library.json`` inside a
-bundle keeps the exact key set that both ``operon_library_builder`` and every
+bundle keeps the exact key set that both ``operonsi_library_builder`` and every
 installed application already validate. Annotations therefore travel in the
 index, next to the library they describe.
 """
@@ -26,9 +26,9 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-INDEX_FORMAT = "operon-library-index/1"
-ANNOTATIONS_FORMAT = "operon-library-annotations/1"
-DEFAULT_REPOSITORY = "lovegavin/Operon"
+INDEX_FORMAT = "operonsi-library-index/1"
+ANNOTATIONS_FORMAT = "operonsi-library-annotations/1"
+DEFAULT_REPOSITORY = "lovegavin/OperonSI"
 ASSET_SUFFIX = ".operon-library.zip"
 PLATFORM_TOKENS = {
     "windows": "windows",

@@ -29,7 +29,7 @@ def resolve_profile(code_root, *, profile_dir=None, workspace=None, data_dir=Non
 
     # Setup-created installations own their profile. This marker contains only
     # a product name and random identity, never a developer path or migrated registry.
-    from operon.installation import home_root, isolated_root, profile_id, profile_namespace, workspace_root
+    from operonsi.installation import home_root, isolated_root, profile_id, profile_namespace, workspace_root
     installation = isolated_root(code_root)
     if installation is not None:
         base = home_root(installation) or home
@@ -51,8 +51,8 @@ def resolve_profile(code_root, *, profile_dir=None, workspace=None, data_dir=Non
             text = str(home / text[2:])
         return (base / text).resolve()
 
-    override = profile_dir or env.get("OPERON_STUDIO_HOME")
-    workspace_data = data_dir or env.get("OPERON_STUDIO_DATA")
+    override = profile_dir or env.get("OPERONSI_STUDIO_HOME")
+    workspace_data = data_dir or env.get("OPERONSI_STUDIO_DATA")
     if workspace is not None:
         if profile_dir is not None:
             raise ValueError("--workspace 与 --profile-dir 不能同时使用。")
@@ -62,21 +62,21 @@ def resolve_profile(code_root, *, profile_dir=None, workspace=None, data_dir=Non
             raise ValueError("--data-dir 必须位于 --workspace 内。")
         return StudioProfile(None, root, data)
     if workspace_data is not None:
-        raise ValueError("OPERON_STUDIO_DATA / --data-dir requires --workspace; use OPERON_STUDIO_HOME / --profile-dir for a shared profile.")
-    profile = expand(override or ".operon/studio", home)
+        raise ValueError("OPERONSI_STUDIO_DATA / --data-dir requires --workspace; use OPERONSI_STUDIO_HOME / --profile-dir for a shared profile.")
+    profile = expand(override or ".operonsi/studio", home)
     return StudioProfile(profile, profile / "workspace", profile / "workspace/.studio")
 
 
 
 def upload_limit_from_env():
     """Optional explicit limit shared by both launchers; unset/zero is unlimited."""
-    raw = os.environ.get("OPERON_STUDIO_MAX_UPLOAD_MB", "0")
+    raw = os.environ.get("OPERONSI_STUDIO_MAX_UPLOAD_MB", "0")
     try:
         value = int(raw)
     except ValueError as exc:
-        raise ValueError("OPERON_STUDIO_MAX_UPLOAD_MB must be a non-negative integer (MiB)") from exc
+        raise ValueError("OPERONSI_STUDIO_MAX_UPLOAD_MB must be a non-negative integer (MiB)") from exc
     if value < 0:
-        raise ValueError("OPERON_STUDIO_MAX_UPLOAD_MB must be a non-negative integer (MiB)")
+        raise ValueError("OPERONSI_STUDIO_MAX_UPLOAD_MB must be a non-negative integer (MiB)")
     return value * 1024**2 if value else None
 
 
@@ -108,7 +108,7 @@ def make_settings(code_root, frontend=None, *, desktop=False, profile_dir=None,
     profile = resolve_profile(code_root, profile_dir=profile_dir, workspace=workspace, data_dir=data_dir)
     profile.data_dir.mkdir(parents=True, exist_ok=True)
     os.environ["MPLCONFIGDIR"] = str(profile.data_dir / "matplotlib")
-    from operon.installation import library_root as _library_root
+    from operonsi.installation import library_root as _library_root
     return Settings(profile.workspace, profile.data_dir, resolve_frontend(code_root, frontend),
                     library_root=_library_root(code_root),
                     max_upload=upload_limit_from_env(),

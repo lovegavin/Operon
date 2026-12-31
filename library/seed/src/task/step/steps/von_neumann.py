@@ -13,7 +13,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class VonNeumannStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Von Neumann ratio test for serial randomness."""
     parameters_file = 'von_neumann.VonNeumannStep.parameters.json'
     definition = {
@@ -56,7 +56,9 @@ class VonNeumannStep(Step):
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         value_label = ctx.step_params["value_label"]
         alternative = ctx.step_params.get("alternative", "two.sided")
-        unbiased = bool(ctx.step_params.get("unbiased", True))
+        unbiased = ctx.step_params.get("unbiased", True)
+        if alternative not in ("two.sided", "less", "greater") or not isinstance(unbiased, bool):
+            raise StepError("von_neumann: invalid alternative or unbiased option")
         out_name = ctx.step_params.get("output", self.name)
         frame = table_frame(form, sample_dim, feature_dim, "von_neumann")
         values = numeric_column(frame, value_label, "von_neumann")
@@ -82,7 +84,7 @@ class VonNeumannStep(Step):
         out = scalar_form(
             [vn, z_unbiased, p_unbiased, float(n)],
             ["VN", "z", "p", "n"],
-            "von_neumann",
+            "von_neumann", dtype=np.float64,
         )
         out.info.update({"alternative": alternative, "unbiased": unbiased})
         ctx[out_name] = out

@@ -8,9 +8,9 @@ import sys
 
 import pytest
 
-from operon.accounts import Accounts
-from operon.assets import blob_store
-from operon.assets.plan import prepare_store_plan
+from operonsi.accounts import Accounts
+from operonsi.assets import blob_store
+from operonsi.assets.plan import prepare_store_plan
 from sales_library import RUNTIME, asset_bytes
 from scripts.build_operator_runtime import FILENAME
 from test_asset_install_cli import local_mirror
@@ -25,18 +25,18 @@ def cli(tmp_path):
     accounts = Accounts(root / "data", root / "secrets")
     password = "Supply-Test-12345"
     accounts.create("curator", "admin", password=password)
-    command = [sys.executable, "-B", "-m", "operon.entry", "--root", str(root)]
-    env = {k: v for k, v in os.environ.items() if not k.startswith("OPERON_")}
+    command = [sys.executable, "-B", "-m", "operonsi.entry", "--root", str(root)]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("OPERONSI_")}
     env["PYTHONIOENCODING"] = "utf-8"
     subprocess.run([*command, "login", "--user", "curator", "--password-stdin"], env=env,
                    input=password + "\n", encoding="utf-8", capture_output=True, timeout=20, check=True)
 
     def run(verb, *args, code=0, machine=False, approve=True):
         options = dict(env)
-        if "OPERON_ASSET_CA_BUNDLE" in os.environ:
-            options["OPERON_ASSET_CA_BUNDLE"] = os.environ["OPERON_ASSET_CA_BUNDLE"]
+        if "OPERONSI_ASSET_CA_BUNDLE" in os.environ:
+            options["OPERONSI_ASSET_CA_BUNDLE"] = os.environ["OPERONSI_ASSET_CA_BUNDLE"]
         if approve and verb == "deploy-assets" and "--help" not in args:
-            options["OPERON_TICKET"] = accounts.issue_elevated("curator", "library-installer.deploy-assets")["token"]
+            options["OPERONSI_TICKET"] = accounts.issue_elevated("curator", "library-installer.deploy-assets")["token"]
         flags = ["--json"] if machine else []
         result = subprocess.run([*command, *flags, "library-installer", verb, *map(str, args)],
                                 env=options, capture_output=True, encoding="utf-8", timeout=30)
@@ -231,8 +231,8 @@ def test_remote_library_deployment_stays_unavailable(tmp_path, local_mirror, rol
     before = snapshot()
     request = {"method": "library.deploy_assets", "params": {
         "remote_session": session, "library": NAME, "version": VERSION, "mode": "link", "fetched_dir": str(dest)}}
-    env = {k: v for k, v in os.environ.items() if not k.startswith("OPERON_")}
-    proc = subprocess.run([sys.executable, "-B", "-m", "operon.entry", "--root", str(root), "__remote-exec"],
+    env = {k: v for k, v in os.environ.items() if not k.startswith("OPERONSI_")}
+    proc = subprocess.run([sys.executable, "-B", "-m", "operonsi.entry", "--root", str(root), "__remote-exec"],
                           env=env, input=json.dumps(request).encode(), capture_output=True, timeout=20, check=True)
     answer = json.loads(proc.stdout)
     assert not answer["ok"] and answer["error"]["code"] == "remote_method_forbidden"

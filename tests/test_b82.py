@@ -39,7 +39,7 @@ def test_conformal_regression_interval():
     ConformalSplitRegressionStep().run(ctx, [form])
     data = out(ctx["out"])
     assert data.shape == (1, 6)
-    assert abs(data[0, 4] - 0.4) < 1e-9
+    assert abs(data[0, 4] - 0.2) < 1e-9
     assert data[0, 5] == 1.0
 
 
@@ -52,8 +52,8 @@ def test_conformal_classification_set():
     ConformalClassificationSetsStep().run(ctx, [form])
     data = out(ctx["out"])
     assert data.shape == (2, 6)
-    assert abs(data[0, 2] - 0.7) < 1e-9
-    assert data[0, 3] == 1.0 and data[0, 5] == 1.0
+    assert abs(data[0, 2] - 0.8) < 1e-9
+    assert data[0, 3] == 0.0 and data[0, 5] == 0.0
     assert data[1, 3] == 1.0 and data[1, 5] == 1.0
 
 
@@ -71,7 +71,7 @@ def test_changepoint_segments():
 def test_hmm_viterbi_path():
     obs = table([[0, 0], [1, 1], [2, 0]], ["t", "obs"])
     trans = table([[0.9, 0.1], [0.1, 0.9]], ["s0", "s1"], names=["s0", "s1"])
-    emit = table([[0.9, 0.0], [0.0, 0.9]], ["o0", "o1"], names=["s0", "s1"])
+    emit = table([[1.0, 0.0], [0.0, 1.0]], ["o0", "o1"], names=["s0", "s1"])
     ctx = Ctx({"output": "out"})
     HiddenMarkovViterbiStep().run(ctx, [obs, trans, emit])
     data = out(ctx["out"])

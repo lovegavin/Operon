@@ -93,8 +93,8 @@ def penguin_mass():
 def spray_counts():
     from test_public_case_matrix import DATA_COMMIT, FILES
 
-    if not (folder := os.environ.get("OPERON_PUBLIC_INPUTS")):
-        pytest.skip("Set OPERON_PUBLIC_INPUTS to the pinned Rdatasets CSV directory for InsectSprays")
+    if not (folder := os.environ.get("OPERONSI_PUBLIC_INPUTS")):
+        pytest.skip("Set OPERONSI_PUBLIC_INPUTS to the pinned Rdatasets CSV directory for InsectSprays")
     case = Case("spray_counts")
     raw = (Path(folder) / "InsectSprays.csv").read_bytes()
     rows, digest = FILES["InsectSprays"]

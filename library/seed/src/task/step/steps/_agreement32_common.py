@@ -22,6 +22,10 @@ def paired_columns(form, sample_dim: str, feature_dim: str, method_a: str, metho
 
 def icc_from_matrix(ratings: np.ndarray, model: str, kind: str, unit: str, confidence: float):
     """Port of irr::icc formulas for one-way/two-way ICC(A,1/C,1/A,k/C,k)."""
+    if (model not in ("oneway", "twoway") or kind not in ("consistency", "agreement")
+            or unit not in ("single", "average") or not isinstance(confidence, (int, float))
+            or not 0 < confidence < 1):
+        raise StepError("intraclass_correlation: invalid model, type, unit or confidence")
     ratings = np.asarray(ratings, dtype=np.float64)
     n, k = ratings.shape
     if n < 2 or k < 2:
@@ -31,11 +35,15 @@ def icc_from_matrix(ratings: np.ndarray, model: str, kind: str, unit: str, confi
     if np.any(np.var(ratings, axis=0, ddof=1) == 0):
         raise StepError("intraclass_correlation: every rater must vary")
 
-    total = np.var(ratings.ravel(), ddof=1) * (n * k - 1)
+    ratings = ratings - ratings.mean()
     msr = np.var(np.mean(ratings, axis=1), ddof=1) * k
     msw = np.mean(np.var(ratings, axis=1, ddof=1))
     msc = np.var(np.mean(ratings, axis=0), ddof=1) * n
-    mse = (total - msr * (n - 1) - msc * (k - 1)) / ((n - 1) * (k - 1))
+    residual = ratings - ratings.mean(axis=1, keepdims=True) - ratings.mean(axis=0, keepdims=True)
+    mse = (residual ** 2).sum() / ((n - 1) * (k - 1))
+    error = msw if model == "oneway" else mse
+    if not np.isfinite(error) or error <= np.finfo(float).eps**2 * np.max(np.abs(ratings))**2 or msr <= 0:
+        raise StepError("intraclass_correlation: degenerate mean squares")
     alpha = 1.0 - confidence
 
     if unit == "single":
@@ -116,6 +124,8 @@ def icc_from_matrix(ratings: np.ndarray, model: str, kind: str, unit: str, confi
             fu = stats_f_ppf(1 - alpha / 2, v, n - 1)
             lo = (n * (msr - fl * mse)) / (fl * (msc - mse) + n * msr)
             hi = (n * (fu * msr - mse)) / (msc - mse + n * fu * msr)
+    if not np.isfinite([value, f_value, df1, df2, p_value, lo, hi, msr, msc, mse]).all():
+        raise StepError("intraclass_correlation: nonfinite inference")
     return {
         "subjects": float(n), "raters": float(k), "icc": float(value),
         "f": float(f_value), "df1": float(df1), "df2": float(df2),

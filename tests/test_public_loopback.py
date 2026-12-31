@@ -11,8 +11,8 @@ from time import monotonic, sleep
 import httpx
 import pytest
 
-from operon import analysis
-from operon.capsules import exchange
+from operonsi import analysis
+from operonsi.capsules import exchange
 from test_analysis_exchange_flow import analysis_cli
 from test_codex_https_portable_transfer_live import _execute
 from test_codex_portable_peer_live import _login
@@ -122,12 +122,12 @@ def _verify_collected(web, source, target, account_binding, reference, original,
                 result_sha256=actual["result_sha256"], comparison_sha256=_hash(output / "comparison.json"))
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_LOOPBACK_OUT"), reason="Requires packaged roots and complete local cases")
+@pytest.mark.skipif(not os.getenv("OPERONSI_LOOPBACK_OUT"), reason="Requires packaged roots and complete local cases")
 def test_five_tasks_and_separate_client_reconnect(tmp_path, record_property):
-    folder = Path(os.environ["OPERON_LOOPBACK_OUT"])
+    folder = Path(os.environ["OPERONSI_LOOPBACK_OUT"])
     folder.mkdir()
-    root = Path(os.environ["OPERON_CASE_" + ("WINDOWS" if sys.platform == "win32" else "LINUX")])
-    build = int(os.environ["OPERON_TEST_CANVAS_BUILD"])
+    root = Path(os.environ["OPERONSI_CASE_" + ("WINDOWS" if sys.platform == "win32" else "LINUX")])
+    build = int(os.environ["OPERONSI_TEST_CANVAS_BUILD"])
     graphs = _graphs()
     schedule = [*TASKS, "spatial_domains"]
     jobs = []

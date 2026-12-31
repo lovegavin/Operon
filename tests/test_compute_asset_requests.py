@@ -9,19 +9,19 @@ from threading import Barrier
 from fastapi.testclient import TestClient
 import pytest
 
-from operon import analysis, analysis_delegation as delegation, root_remote
-from operon.accounts import Accounts
-from operon.analysis import AnalysisError, Workspace
-from operon.analysis_delegation import Inbox, Outbox
-from operon.assets import blob_store
-from operon.capsules import interpreter
-from operon.root_remote import RemoteAdapter, RemoteError
+from operonsi import analysis, analysis_delegation as delegation, root_remote
+from operonsi.accounts import Accounts, AccountsError
+from operonsi.analysis import AnalysisError, Workspace
+from operonsi.analysis_delegation import Inbox, Outbox
+from operonsi.assets import blob_store
+from operonsi.capsules import interpreter
+from operonsi.root_remote import RemoteError
 from src.web.v0 import create_app
 from test_analysis_delegation import check
 from test_analysis_named_outputs import _supply
 from test_compute_receive import _call, receiver
 from test_compute_send import refused, transport
-from test_compute_transfer_live import _limits, service
+from test_compute_transfer_live import _register_lab, unregistered_peer
 
 
 def _build(ws):
@@ -35,8 +35,6 @@ def pending(receiver):
     pin = other["target"]["root_id"]
     token = accounts.issue_remote_session("worker")["session_token"]
     peer = Inbox(accounts, pin, token)
-    accounts.set_compute_limits("worker", pin, actor="owner", binding=peer.target["binding"],
-                                limits=dict(max_plan_bytes=4194304, max_runs=8, max_running=1, step_budget=32))
     run = out.prepare(_build(out.workspace), peer.target)
     request, plan = out.submission(run, peer.target)
     assert peer.submit(request, plan)["state"] == "queued"
@@ -113,7 +111,6 @@ def test_concurrent_delivery_reopen_and_historical_admin_read(pending, record_pr
     out, peer, request, plan = pending
     peer.execute(request)
     accounts, pin, run = peer.accounts, peer.target["root_id"], request["run_id"]
-    before = peer.usage()
     result = _result(peer, request)
     capsule = result.parent.parent / "plan.json"
     original = plan["files"]["asset-plan.json"]
@@ -139,7 +136,7 @@ def test_concurrent_delivery_reopen_and_historical_admin_read(pending, record_pr
     assert not any(s.encode() in raw for s in (peer.session, "142,7", "def run", "region,value", original))
     assert not (accounts.data_root / "assets/store.json").exists()
     assert not (accounts.data_root / "analysis").exists()
-    assert peer.usage() == before and before["usage"]["recorded_steps"] == 0
+    assert peer.fetch(request)["envelope"]["record"]["steps"] == []
     expected = dict(account="worker", root_id=pin, capsule_id=request["capsule_id"], run_id=run,
                     frozen_asset_plan={"content": original, "sha256": digest})
     assert _read(peer, request, owner) == expected
@@ -155,12 +152,12 @@ def test_concurrent_delivery_reopen_and_historical_admin_read(pending, record_pr
             delegation.read_asset_request(accounts, root, binding, name, admin=owner)
     _material(peer, request)
     assert Inbox(accounts, pin, peer.session).request_assets(request) == receipt
-    accounts.set_compute_grant("worker", pin, granted=False, actor="owner")
-    check("permission_denied", peer.request_assets, request)
+    accounts.revoke_remote_session(peer.session)
+    with pytest.raises(AccountsError, match="revoked"):
+        peer.request_assets(request)
     assert _read(peer, request, owner) == expected
     accounts.delete("worker")
     accounts.create("worker")
-    accounts.set_compute_grant("worker", pin, granted=True, actor="owner")
     fresh = Inbox(accounts, pin, accounts.issue_remote_session("worker")["session_token"])
     assert fresh.target["binding"] != peer.target["binding"]
     check("target_changed", fresh.request_assets, request)
@@ -168,7 +165,7 @@ def test_concurrent_delivery_reopen_and_historical_admin_read(pending, record_pr
     assert marker.read_bytes() == raw and (result.read_bytes(), capsule.read_bytes()) == content
     record_property("asset_request", json.dumps(dict(
         attempts=len(attempts), marker_sha256=_sha(raw), plan_sha256=digest, run_sha256=_sha(content[0]),
-        capsule_sha256=_sha(content[1]), usage=before["usage"], run_id=run, capsule_id=request["capsule_id"])))
+        capsule_sha256=_sha(content[1]), run_id=run, capsule_id=request["capsule_id"])))
 
 
 def test_no_recovery_or_dispatch_and_strict_body(pending, monkeypatch):
@@ -182,7 +179,7 @@ def test_no_recovery_or_dispatch_and_strict_body(pending, monkeypatch):
     monkeypatch.setattr(Inbox, "dispatch", unexpected)
     monkeypatch.setattr(Inbox, "_terminal", unexpected)
     monkeypatch.setattr(Inbox, "status", unexpected)
-    with TestClient(create_app(root, accept_capsules=True), base_url="https://localhost") as client:
+    with TestClient(create_app(root), base_url="https://localhost") as client:
         # Check forbidden fields independently of the size of the frozen operator sources.
         small = {"capsule_id": plan["capsule_id"]}
         for extra in ({"plan": small}, {"files": {}}, {"address": "https://invalid"}, {"actor": "owner"}):
@@ -212,11 +209,12 @@ def test_midflight_revocation_blocks_first_publication(pending, monkeypatch):
     supply = blob_store.supply
 
     def revoke(*args):
-        peer.accounts.set_compute_grant("worker", peer.target["root_id"], granted=False, actor="owner")
+        peer.accounts.revoke_remote_session(peer.session)
         return supply(*args)
 
     monkeypatch.setattr(blob_store, "supply", revoke)
-    check("permission_denied", peer.request_assets, request)
+    with pytest.raises(AccountsError, match="revoked"):
+        peer.request_assets(request)
     assert not (_job(peer, request) / "asset-request.json").exists()
 
 
@@ -293,9 +291,9 @@ def test_transport_rejects_arbitrary_reply_or_plan(transport, monkeypatch):
     post = root_remote._https_post
     replies = []
 
-    def receive(address, endpoint, body, timeout, limit):
+    def receive(address, endpoint, body, timeout, limit, ca=None):
         if endpoint != root_remote._RUN_ENDPOINT:
-            return post(address, endpoint, body, timeout, limit)
+            return post(address, endpoint, body, timeout, limit, ca)
         sent = json.loads(body)
         assert sent.keys() == {"method", "remote_session", "request"}
         assert sent["method"] == "request_assets" and sent["request"] == request
@@ -311,16 +309,14 @@ def test_transport_rejects_arbitrary_reply_or_plan(transport, monkeypatch):
     assert adapter.compute("lab", "request_assets", request) == receipt
 
 
-def test_two_roots_real_tls_collect_request_and_manual_retry(service, tmp_path, monkeypatch, record_property):
-    accounts, pin, wire = service
+def test_two_roots_real_tls_collect_request_and_manual_retry(unregistered_peer, tmp_path, monkeypatch, record_property):
+    accounts, pin, wire, address = unregistered_peer
     local = Accounts(tmp_path / "data", tmp_path / "secrets")
     actor = local.create("alice", "owner")["account"]
     out = Outbox(Workspace(local.data_root, actor))
     capsule = _build(out.workspace)
-    adapter = RemoteAdapter(tmp_path, local.data_root, actor="alice")
+    adapter = _register_lab(tmp_path, actor["username"], address, pin)
     adapter.login("lab", "Worker-Test-12345", "worker")
-    accounts.set_compute_grant("worker", pin, granted=True, actor="chief")
-    _limits(accounts, pin, runs=2, steps=4)
     dest = dict(target="lab", expected_root_id=pin, expected_account="worker")
 
     def send(verb, **kwargs):

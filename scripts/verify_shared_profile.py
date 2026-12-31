@@ -24,10 +24,10 @@ def main():
     unrelated = test / "unrelated cwd 中文"
     unrelated.mkdir(parents=True)
     profile = test / "shared data 中文"
-    exe = ROOT / "dist/Operon Studio/Operon Studio.exe"
-    env = {key: value for key, value in os.environ.items() if key not in ("OPERON_STUDIO_HOME", "OPERON_STUDIO_DATA")}
+    exe = ROOT / "dist/OperonSI Studio/OperonSI Studio.exe"
+    env = {key: value for key, value in os.environ.items() if key not in ("OPERONSI_STUDIO_HOME", "OPERONSI_STUDIO_DATA")}
     env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
-    env["OPERON_RUNTIME_CONFIG"] = str(test / "runtime.json")
+    env["OPERONSI_RUNTIME_CONFIG"] = str(test / "runtime.json")
     startup = subprocess.STARTUPINFO()
     startup.dwFlags = subprocess.STARTF_USESHOWWINDOW
     startup.wShowWindow = 0
@@ -49,7 +49,7 @@ def main():
         return desktop
 
     defaults = paths()
-    env["OPERON_STUDIO_HOME"] = str(profile)
+    env["OPERONSI_STUDIO_HOME"] = str(profile)
     custom = paths()
     assert Path(custom["ProfileDir"]) == profile
     print("All three launchers resolved identical default and overridden profiles", flush=True)
@@ -76,8 +76,8 @@ def main():
             except queue.Empty:
                 assert backend.poll() is None
                 continue
-            if line.startswith("OPERON_READY "):
-                desktop_url = json.loads(line.removeprefix("OPERON_READY "))["url"]
+            if line.startswith("OPERONSI_READY "):
+                desktop_url = json.loads(line.removeprefix("OPERONSI_READY "))["url"]
                 break
         assert desktop_url
         with socket.socket() as port:

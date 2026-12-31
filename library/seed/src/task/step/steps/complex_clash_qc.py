@@ -30,7 +30,7 @@ def _columns(form, field_dim, labels, count):
 
 
 class ComplexClashQcStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'complex_clash_qc.ComplexClashQcStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

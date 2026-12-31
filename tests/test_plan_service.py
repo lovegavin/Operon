@@ -3,10 +3,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.documents import CommandError
-from operon.contracts.plan_operations import PlanExecutionBinding, PlanSubmitControl
-from operon.contracts.run_plan import RunPlan
-from operon.plan_service import PlanService
+from operonsi.documents import CommandError
+from operonsi.contracts.plan_operations import PlanExecutionBinding, PlanSubmitControl
+from operonsi.contracts.run_plan import RunPlan
+from operonsi.plan_service import PlanService
 
 
 def sample_plan():
@@ -115,7 +115,7 @@ def test_previously_submitted_plan_keeps_its_result_and_cancel_operations(tmp_pa
 
 @pytest.mark.parametrize("action", ["compile", "submit", "export"])
 def test_cli_rejects_historical_plan_writes_before_reading_any_file(action):
-    from operon import cli
+    from operonsi import cli
     with pytest.raises(SystemExit) as rejected:
         cli.parser().parse_args(["plan", action, "unknown.json"])
     assert rejected.value.code == 2
@@ -123,7 +123,7 @@ def test_cli_rejects_historical_plan_writes_before_reading_any_file(action):
 
 @pytest.mark.parametrize('action,run_scope', [('details', False), ('cancel', True)])
 def test_cli_plan_permissions_and_forwarding(tmp_path, monkeypatch, action, run_scope):
-    from operon import cli
+    from operonsi import cli
     created, calls = [], []
 
     class Client:

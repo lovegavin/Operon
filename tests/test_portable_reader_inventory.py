@@ -9,10 +9,10 @@ from zipfile import ZipFile
 import httpx
 import pytest
 
-from operon.capsules import interpreter
-from operon.libraries import LibraryError, read_library_wheel
-from operon.libraries.manifest import operator_declaration
-from operon.libraries.package import canonical_json_bytes
+from operonsi.capsules import interpreter
+from operonsi.libraries import LibraryError, read_library_wheel
+from operonsi.libraries.manifest import operator_declaration
+from operonsi.libraries.package import canonical_json_bytes
 from scripts.build_official_library import inspect_wheel
 from scripts.build_operator_runtime import runtime_declaration
 from test_codex_library_graph_live import _application, _change
@@ -22,8 +22,8 @@ from test_codex_queue_live import _select
 from test_supplied_library_live import _execute
 
 
-LIBRARY = "operon-seed"
-READER = "operon-seed.read_table"
+LIBRARY = "operonsi-seed"
+READER = "operonsi-seed.read_table"
 WHEELS = {
     "2.7.0": "db70b49dabf2a1cbda034f9c4722ca61ea3e491b25b0288b3cc22dd89d914bc3",
     "2.6.0": "0b459457d9068519997a3f55ff67ef53b6a7781beef3957ea8c05e908c3e582a",
@@ -85,16 +85,16 @@ def _inventory(app, web, operator, analysis, versions, pins):
 
 @native_client
 @pytest.mark.skipif(not all(os.getenv(key) for key in (
-    "OPERON_TEST_INITIATOR_ARCHIVE", "OPERON_PREVIOUS_SEED", "OPERON_SEED_210")),
+    "OPERONSI_TEST_INITIATOR_ARCHIVE", "OPERONSI_PREVIOUS_SEED", "OPERONSI_SEED_210")),
     reason="Requires a portable archive and both prior seed releases")
 def test_current_reader_and_read_only_historical_identities(tmp_path, record_property):
-    archive = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"])
-    wheels = {"2.0.3": Path(os.environ["OPERON_PREVIOUS_SEED"]), "2.1.0": Path(os.environ["OPERON_SEED_210"])}
+    archive = Path(os.environ["OPERONSI_TEST_INITIATOR_ARCHIVE"])
+    wheels = {"2.0.3": Path(os.environ["OPERONSI_PREVIOUS_SEED"]), "2.1.0": Path(os.environ["OPERONSI_SEED_210"])}
     current = "2.7.0"
     for version in WHEELS:
         if version not in wheels:
-            path = archive.parent / f"operon_library-operon-seed-{version}-py3-none-any.whl"
-            wheels[version] = path if path.is_file() else Path(os.environ["OPERON_SEED_" + version.replace(".", "")])
+            path = archive.parent / f"operonsi_library-operonsi-seed-{version}-py3-none-any.whl"
+            wheels[version] = path if path.is_file() else Path(os.environ["OPERONSI_SEED_" + version.replace(".", "")])
     digests = {version: sha256(path.read_bytes()).hexdigest() for version, path in wheels.items()}
     assert digests == WHEELS
     operators = {}
@@ -106,7 +106,7 @@ def test_current_reader_and_read_only_historical_identities(tmp_path, record_pro
             read_library_wheel(path)
         assert denied.value.code == "library_manifest_invalid"
         # Inspect the original payload in place. No archived declaration supplies a runtime.
-        prefix = "operon_library/operon-seed/"
+        prefix = "operonsi_library/operonsi-seed/"
         with ZipFile(path) as archive_file:
             manifest = json.loads(archive_file.read(prefix + "library.json"))
             entries = {}
@@ -136,7 +136,7 @@ def test_current_reader_and_read_only_historical_identities(tmp_path, record_pro
     if "2.4.1" in pins:
         old, new = operators["2.4.0"], operators["2.4.1"]
         assert old.keys() == new.keys()
-        assert {op for op in old if old[op][1] != new[op][1]} == {READER, "operon-seed.to_csv"}
+        assert {op for op in old if old[op][1] != new[op][1]} == {READER, "operonsi-seed.to_csv"}
     app = _application(tmp_path, record_property)
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
     observations = {}

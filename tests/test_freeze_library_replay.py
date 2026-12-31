@@ -30,15 +30,15 @@ def _three_operators(tmp_path):
     shutil.copytree(ROOT / 'library/tables', stage,
                     ignore=shutil.ignore_patterns(REGION, '__pycache__', '*.egg-info', 'build'))
     subprocess.run([sys.executable, '-B', '-m', 'build', '--wheel', '--no-isolation'], cwd=stage,
-                   env={**os.environ, 'PIP_NO_INDEX': '1', 'OPERON_TABLE_BUILD_ROOT': str(ROOT)},
+                   env={**os.environ, 'PIP_NO_INDEX': '1', 'OPERONSI_TABLE_BUILD_ROOT': str(ROOT)},
                    stdout=subprocess.DEVNULL, timeout=90, check=True)
-    wheel, = (stage / 'dist').glob('operon_table_library-*.whl')
+    wheel, = (stage / 'dist').glob('operonsi_table_library-*.whl')
     return wheel
 
 
 @contextmanager
 def _installed_gateway(root, password):
-    env = {k: v for k, v in os.environ.items() if not k.startswith(('OPERON_', 'PYTHONPATH', 'PYTHONHOME'))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('OPERONSI_', 'PYTHONPATH', 'PYTHONHOME'))}
     env.update(PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1')
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
@@ -70,7 +70,7 @@ def _installed_gateway(root, password):
 
             issued = _cli(root, 'mcp-token', 'issue', '--account', 'alice',
                           '--scope', 'analysis.result,analysis.export,analysis.run,analysis.submit,analysis.status')
-            config = issued['mcp_config']['mcpServers']['operon']
+            config = issued['mcp_config']['mcpServers']['operonsi']
             assert config['url'] == origin + '/mcp'
             web.post('/api/mcp-service', json={'key_id': issued['key_id']}).raise_for_status()
             try:

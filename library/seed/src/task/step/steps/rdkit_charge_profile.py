@@ -57,7 +57,7 @@ def charge_row(molecule) -> list[float]:
 class RdkitChargeProfileStep(Step):
     """Formal-charge and Gasteiger summaries for a set of molecules."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "rdkit_charge_profile.RdkitChargeProfileStep.parameters.json"
 
     definition = {

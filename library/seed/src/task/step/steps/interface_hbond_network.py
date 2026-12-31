@@ -74,7 +74,7 @@ def interface_bonds(
 class InterfaceHbondNetworkStep(Step):
     """Kabsch-Sander hydrogen bonds across a binder/target interface."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "interface_hbond_network.InterfaceHbondNetworkStep.parameters.json"
 
     definition = {

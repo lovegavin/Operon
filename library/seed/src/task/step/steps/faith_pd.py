@@ -19,7 +19,7 @@ from src.task.step.steps._phylo_common import (
 class FaithPdStep(Step):
     """Faith's phylogenetic diversity: branch length spanned by the observed taxa."""
 
-    provider = 'operon-microbiome'
+    provider = 'operonsi-microbiome'
     parameters_file = 'faith_pd.FaithPdStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

@@ -18,10 +18,10 @@ from test_codex_mcp_live import _codex, _payload, native_client
 from test_iris_table_capsule import TABLE_RELEASE
 
 
-HOST = os.environ.get("OPERON_TEST_SSH_ALIAS")
-BUNDLE = os.environ.get("OPERON_TEST_SSH_BUNDLE")
-SHA = os.environ.get("OPERON_TEST_SSH_SHA256")
-TABLE_WHEEL = f"operon_table_library-{TABLE_RELEASE}-py3-none-any.whl"
+HOST = os.environ.get("OPERONSI_TEST_SSH_ALIAS")
+BUNDLE = os.environ.get("OPERONSI_TEST_SSH_BUNDLE")
+SHA = os.environ.get("OPERONSI_TEST_SSH_SHA256")
+TABLE_WHEEL = f"operonsi_table_library-{TABLE_RELEASE}-py3-none-any.whl"
 SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
        "-o", "ForwardAgent=no", "-o", "UpdateHostKeys=no", "-o", "ConnectTimeout=10",
        "-o", "ConnectionAttempts=3", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3"]
@@ -42,9 +42,9 @@ def _parse_sums(text):
 def _linux_portable(manifest, digest):
     """Find a unique Linux package with the independently pinned archive digest."""
     matches = [name for name, recorded in manifest.items()
-               if recorded == digest and re.fullmatch(r"operon-[0-9]+\.[0-9]+\.[0-9]+-portable-linux-x86_64\.tar\.gz", name)]
+               if recorded == digest and re.fullmatch(r"operonsi-[0-9]+\.[0-9]+\.[0-9]+-portable-linux-x86_64\.tar\.gz", name)]
     if len(matches) != 1:
-        raise ValueError("Expected one pinned Operon Linux portable archive")
+        raise ValueError("Expected one pinned OperonSI Linux portable archive")
     return matches[0]
 
 
@@ -81,8 +81,8 @@ def test_release_checksums_match_downloads_and_reject_ambiguity(tmp_path):
 
 
 def test_peer_archive_selection_uses_its_exact_release_checksum():
-    earlier = "operon-1.0.0-portable-linux-x86_64.tar.gz"
-    current = "operon-1.0.1-portable-linux-x86_64.tar.gz"
+    earlier = "operonsi-1.0.0-portable-linux-x86_64.tar.gz"
+    current = "operonsi-1.0.1-portable-linux-x86_64.tar.gz"
     pin = "b" * 64
     files = {earlier: "a" * 64, current: pin, current.replace("linux", "windows"): pin, TABLE_WHEEL: pin}
     assert _linux_portable(files, pin) == current
@@ -96,10 +96,10 @@ def test_peer_archive_selection_uses_its_exact_release_checksum():
 class Peer:
     def __init__(self):
         assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", HOST)
-        assert re.fullmatch(r"operon-check-[A-Za-z0-9_-]+", BUNDLE)
+        assert re.fullmatch(r"operonsi-check-[A-Za-z0-9_-]+", BUNDLE)
         assert re.fullmatch("[a-f0-9]{64}", SHA)
         self.prefix = f'set -eu; umask 077; cd "$HOME/{BUNDLE}"; '
-        self.prefix += 'unset OPERON_ROOT OPERON_DATA OPERON_SECRETS OPERON_TOKEN OPERON_TICKET OPERON_MCP_TOKEN; '
+        self.prefix += 'unset OPERONSI_ROOT OPERONSI_DATA OPERONSI_SECRETS OPERONSI_TOKEN OPERONSI_TICKET OPERONSI_MCP_TOKEN; '
         # Allocate a new installation on each run. Never launch an existing user root.
         self.folder = self.shell("mktemp -d trial-XXXXXXXXXX").stdout.strip()
         assert re.fullmatch("trial-[a-zA-Z0-9]{10}", self.folder)
@@ -131,16 +131,16 @@ class Peer:
         checks = [f"{SHA}  {archive}"]
         for name in (TABLE_WHEEL, "m49-regions.csv"):
             checks.append(f"{manifest[name]}  ../{name}")
-        self.shell(f"sha256sum --status -c - && tar -xzf {archive} && test -x Operon/operon",
+        self.shell(f"sha256sum --status -c - && tar -xzf {archive} && test -x OperonSI/operonsi",
                    "\n".join(checks) + "\n", label="artifact digests and extraction")
         return round(time.monotonic() - started, 2)
 
     def cli(self, *args, stdin="", ticket=None):
         prefix = ""
         if ticket:
-            prefix = "IFS= read -r OPERON_TICKET; export OPERON_TICKET; "
+            prefix = "IFS= read -r OPERONSI_TICKET; export OPERONSI_TICKET; "
             stdin = ticket + "\n" + stdin
-        result = self.shell(prefix + shlex.join(["Operon/operon", "--json", *args]),
+        result = self.shell(prefix + shlex.join(["OperonSI/operonsi", "--json", *args]),
                             stdin, label=" ".join(args[:2]))
         if args[:2] in (("account", "bootstrap"), ("account", "create")):
             return next(line.split(": ", 1)[1] for line in result.stderr.splitlines()
@@ -156,12 +156,12 @@ class Peer:
             port = sock.getsockname()[1]
         forward = f"127.0.0.1:{port}:127.0.0.1:{port}"
         url = f"{'https' if ca else 'http'}://127.0.0.1:{port}"
-        tls = (" --tls-cert Operon/workspace/data/tls/server.pem --tls-key Operon/workspace/data/tls/server.key"
+        tls = (" --tls-cert OperonSI/workspace/data/tls/server.pem --tls-key OperonSI/workspace/data/tls/server.key"
                f" --public-url {url}") if ca else ""
         if accept_free_capsules:
             assert ca
             tls += " --accept-free-capsules"
-        command = (self.prefix + f"Operon/operon host serve --host 127.0.0.1 --port {port}{tls} </dev/null & "
+        command = (self.prefix + f"OperonSI/operonsi host serve --host 127.0.0.1 --port {port}{tls} </dev/null & "
                    "pid=$!; trap 'kill $pid 2>/dev/null || true; wait $pid || true' EXIT; "
                    "read -r -t 420 stop || true")
         with subprocess.Popen([*SSH, "-L", forward, HOST, command], stdin=subprocess.PIPE,
@@ -177,7 +177,7 @@ class Peer:
                                 assert "root" not in ready
                                 root = None
                                 break
-                            if ready["ok"] and ready["root"].endswith("/" + self.folder + "/Operon/workspace"):
+                            if ready["ok"] and ready["root"].endswith("/" + self.folder + "/OperonSI/workspace"):
                                 root = ready["root"]
                                 break
                         except httpx.TransportError:
@@ -211,7 +211,7 @@ def _submission_tunnel(peer, web):
     url = f"http://127.0.0.1:{port}"
     # In this private installation hold the worker lease and receipt lock until
     # the client disconnects. Bound their lifetime even on loss of the test host.
-    command = (peer.prefix + "cd Operon/workspace/data; mkdir -p analysis-queue; "
+    command = (peer.prefix + "cd OperonSI/workspace/data; mkdir -p analysis-queue; "
                "exec 8>>analysis-queue/worker.lock; flock -x -w 10 8; "
                "exec 9>>receipts/index.lock; flock -x -w 10 9; "
                "echo locked; read -r -t 45 done || true")
@@ -220,7 +220,7 @@ def _submission_tunnel(peer, web):
         try:
             assert tunnel.stdout.readline().strip() == b"locked"
             ready = httpx.get(url + "/ready", trust_env=False, timeout=10).raise_for_status().json()
-            assert ready["root"].endswith("/" + peer.folder + "/Operon/workspace")
+            assert ready["root"].endswith("/" + peer.folder + "/OperonSI/workspace")
             yield tunnel, url + "/mcp"
         finally:
             if tunnel.poll() is None:
@@ -292,8 +292,8 @@ def _exercise_downloads():
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     from pathlib import Path
 
-    from operon.assets.plan import finalize_plan
-    from operon.root_maintenance import tls_rotate
+    from operonsi.assets.plan import finalize_plan
+    from operonsi.root_maintenance import tls_rotate
 
     def sha(raw):
         return hashlib.sha256(raw).hexdigest()
@@ -339,9 +339,9 @@ def _exercise_downloads():
         return path, folder / name
 
     def fetch(path, dest, *options, success=True):
-        reply = subprocess.run(["Operon/operon", "--json", "library-installer", "fetch-assets",
+        reply = subprocess.run(["OperonSI/operonsi", "--json", "library-installer", "fetch-assets",
                                 "--plan", str(path), "--dest", str(dest), *options], timeout=30,
-                               env={**os.environ, "OPERON_ASSET_CA_BUNDLE": str(tls / "ca.pem")},
+                               env={**os.environ, "OPERONSI_ASSET_CA_BUNDLE": str(tls / "ca.pem")},
                                capture_output=True)
         assert (reply.returncode == 0) == success
         data = json.loads(reply.stdout)
@@ -444,7 +444,7 @@ def _check_downloads(peer, passwords, record_property):
     cli("login", "--user", "supplier", "--password-stdin", stdin=passwords["supplier"] + "\n")
     try:
         code = inspect.getsource(_exercise_downloads) + "\n_exercise_downloads()\n"
-        raw = peer.shell("Operon/python/bin/python3 -I -B -", stdin=code, label="remote HTTPS transfers")
+        raw = peer.shell("OperonSI/python/bin/python3 -I -B -", stdin=code, label="remote HTTPS transfers")
         proof = json.loads(raw.stdout)
         assert len(proof["files"]) == 4
         west, = [t for t in proof["transfers"] if t["entry"] == "west"]
@@ -485,7 +485,7 @@ def _prepare_file(peer, web, admin, entry, via, directory, record_property):
     from pathlib import Path
     from test_codex_queue_live import _select
 
-    download = os.environ.get("OPERON_TEST_REFERENCE_FILE")
+    download = os.environ.get("OPERONSI_TEST_REFERENCE_FILE")
     reference = Path(download) if download else Path(__file__).parents[1] / "assets/tables/m49-regions.csv"
     with reference.open("rb") as stream:
         raw = stream.read(69)
@@ -508,9 +508,9 @@ def _prepare_file(peer, web, admin, entry, via, directory, record_property):
     else:
         result = admin.post("/api/execute", json=body).raise_for_status().json()["result"]
     assert result == dict(expected, created=True)
-    check = ("test ! -e Operon/workspace/data/assets/store.json; "
-             "test ! -e Operon/workspace/data/assets/blobs/" + entry["sha256"] + "; "
-             "source=Operon/workspace/data/workspaces/supplier/m49-regions.csv; "
+    check = ("test ! -e OperonSI/workspace/data/assets/store.json; "
+             "test ! -e OperonSI/workspace/data/assets/blobs/" + entry["sha256"] + "; "
+             "source=OperonSI/workspace/data/workspaces/supplier/m49-regions.csv; "
              "test ! -L $source; test ! $source -ef ../m49-regions.csv; cmp $source ../m49-regions.csv; "
              "stat -c '%d %i %a %s %y' $source")
     before = peer.shell(check, label="stage before approval").stdout
@@ -528,7 +528,7 @@ def _deploy_from_codex(peer, web, admin, password, path, plan, source, target, d
     size = entry["size"]
     command = "library-installer.deploy-assets"
     config, key = _select(peer.cli, web, command, account="supplier")
-    index = "Operon/workspace/data/assets/store.json"
+    index = "OperonSI/workspace/data/assets/store.json"
     absent = f"test ! -e {target}; test ! -L {target}; test ! -e {index}"
     meta = f"stat -c '%d %i %a %s %y' {source}"
     try:
@@ -538,7 +538,7 @@ def _deploy_from_codex(peer, web, admin, password, path, plan, source, target, d
             assert dry["dry_run"] and not dry["installed"] and dry["entries"][0]["sha256"] == entry["sha256"]
             deploy(issue(), error="asset_over_budget", **{"budget-bytes": size - 1})
             initial = peer.shell(
-                f"{absent}; {meta}; mkdir -p Operon/workspace/data/assets/blobs; cp -n {source} {target}; "
+                f"{absent}; {meta}; mkdir -p OperonSI/workspace/data/assets/blobs; cp -n {source} {target}; "
                 f"test ! {source} -ef {target}; cmp {source} {target}", label="independent same-content file")
             denied = issue()
             deploy(denied, error="asset_link_mismatch")
@@ -589,11 +589,11 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
     owner = cli("account", "bootstrap", "--user", "owner", "--token-file")
     cli("login", "--user", "owner", "--password-stdin", stdin=owner + "\n")
     request.addfinalizer(lambda: peer.shell(
-        "if test -f Operon/workspace/data/root/session.json; then Operon/operon --json logout; fi",
+        "if test -f OperonSI/workspace/data/root/session.json; then OperonSI/operonsi --json logout; fi",
         label="logout",
     ))
     assert cli("analysis", "discover")["operators"] == []
-    peer.shell("Operon/tables install ../" + TABLE_WHEEL, label="install tables")
+    peer.shell("OperonSI/tables install ../" + TABLE_WHEEL, label="install tables")
     passwords = {}
     for account, role in (("supplier", "admin"), ("analyst", "agent")):
         ticket = cli("elevated", "issue", "--purpose", "account.create", "--password-stdin", stdin=owner + "\n")
@@ -601,9 +601,9 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
     with peer.gateway() as (web, root):
         _login(web, "owner", owner)
         issued = cli("mcp-token", "issue", "--account", "analyst", "--scope", "analysis.*,analysis.verify-assets,asset.resolve,asset.list")
-        config = issued["mcp_config"]["mcpServers"]["operon"]
+        config = issued["mcp_config"]["mcpServers"]["operonsi"]
         try:
-            assert config["url"] == str(web.base_url.join("/mcp"))
+            assert config["url"] == web.get("/api/status").raise_for_status().json()["listeners"]["mcp"]["url"]
             web.post("/api/mcp-service", json={"key_id": issued["key_id"]}).raise_for_status()
             connected = time.monotonic()
             with _codex(config, tmp_path / "跨机分析") as (tools, call):
@@ -647,12 +647,12 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
                 material = admin.post("/api/plans", json={"document": plan}).raise_for_status().json()
                 path = material["path"]
                 assert material["account"] == "supplier" and path.startswith(root + "/")
-                source = "Operon/workspace/data/workspaces/supplier/m49-regions.csv"
+                source = "OperonSI/workspace/data/workspaces/supplier/m49-regions.csv"
                 _prepare_file(peer, web, admin, entry, supply, tmp_path / "独立文件准备", record_property)
                 assert re.fullmatch("[0-9a-f]{64}", entry["sha256"])
                 query = {"command": "analysis.verify-assets", "args": keys}
                 assert admin.post("/api/execute", json=query).raise_for_status().json()["result"] == before
-                target = "Operon/workspace/data/assets/blobs/" + entry["sha256"]
+                target = "OperonSI/workspace/data/assets/blobs/" + entry["sha256"]
                 if supply == "codex":
                     supplied, receipt = _deploy_from_codex(
                         peer, web, admin, passwords["supplier"], path, plan, source, target,
@@ -695,7 +695,7 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
                 stored, = reports["store"]
                 assert stored["sha256"] == entry["sha256"] and stored["blob_present"]
                 assert "ref_count" not in stored and "origin_note" not in stored
-            peer.shell("Operon/tables remove", label="remove independent library")
+            peer.shell("OperonSI/tables remove", label="remove independent library")
             with _codex(config, tmp_path / "供给后复核") as (_, call):
                 assert not _payload(call("discover"))["operators"]
                 assert _payload(call("verify_assets", **keys)) == checked
@@ -818,12 +818,12 @@ def _browser(web, tmp_path, browser, *, loopback_cert=None):
 def _check_peer_signouts(peer, root, count, record_property):
     # The peer only reports counts, never its private sign-in index.
     command = """import json, pathlib
-data = pathlib.Path("Operon/workspace/data")
+data = pathlib.Path("OperonSI/workspace/data")
 records = json.loads((data / "remote_sessions.json").read_bytes())["sessions"].values()
 print(json.dumps({"issued":len(records), "revoked":sum(bool(s["revoked_at"]) for s in records),
                   "cli_signed_out":not (data / "root/session.json").exists()}))
 """
-    check = peer.shell("Operon/python/bin/python3 -I -B -", stdin=command, label="remote logout counts")
+    check = peer.shell("OperonSI/python/bin/python3 -I -B -", stdin=command, label="remote logout counts")
     proof = json.loads(check.stdout)
     assert proof == {"issued": count, "revoked": count, "cli_signed_out": True}
     assert not list((root / "secrets/remote-sessions").glob("*.json"))
@@ -868,15 +868,15 @@ class Initiator:
         import tarfile
         import zipfile
 
-        from operon import analysis
+        from operonsi import analysis
         from test_workspace_ssh_live import _environment
 
         self.env = _environment()
         self.cwd = Path(analysis.__file__).resolve().parents[1]
         self.root = tmp_path / "发起 工作空间"
-        self.host = self.cli = [sys.executable, "-B", "-X", "utf8", "-m", "operon.entry", "--root", str(self.root)]
-        archive = os.environ.get("OPERON_TEST_INITIATOR_ARCHIVE")
-        expected = os.environ.get("OPERON_TEST_INITIATOR_SHA256")
+        self.host = self.cli = [sys.executable, "-B", "-X", "utf8", "-m", "operonsi.entry", "--root", str(self.root)]
+        archive = os.environ.get("OPERONSI_TEST_INITIATOR_ARCHIVE")
+        expected = os.environ.get("OPERONSI_TEST_INITIATOR_SHA256")
         self.proof = {"platform": sys.platform, "mode": "source"}
         if archive or expected:
             if not archive or not re.fullmatch("[a-f0-9]{64}", expected or ""):
@@ -894,15 +894,15 @@ class Initiator:
                 else:
                     with tarfile.open(fileobj=stream, mode="r:gz") as bundle:
                         bundle.extractall(destination, filter="data")
-            installation = destination / "Operon"
+            installation = destination / "OperonSI"
             self.root = installation / "workspace"
             self.cwd = tmp_path / "外部 启动"
             self.cwd.mkdir()
             python = installation / ("python/python.exe" if os.name == "nt" else "python/bin/python3")
-            launcher = installation / ("operon.cmd" if os.name == "nt" else "operon")
+            launcher = installation / ("operonsi.cmd" if os.name == "nt" else "operonsi")
             assert python.is_file() and launcher.is_file() and not (self.root / "data").exists()
             self.cli = [launcher]
-            self.host = [python, "-I", "-B", "-X", "utf8", "-m", "operon.entry", "--root", str(self.root)]
+            self.host = [python, "-I", "-B", "-X", "utf8", "-m", "operonsi.entry", "--root", str(self.root)]
             # Keep the OS OpenSSH client and its configured alias. No host Python or checkout.
             ssh = shutil.which("ssh")
             assert ssh
@@ -944,7 +944,7 @@ class Initiator:
 
         env = dict(self.env)
         if ticket:
-            env["OPERON_TICKET"] = ticket
+            env["OPERONSI_TICKET"] = ticket
         result = subprocess.run([*self.cli, "--json", *args], cwd=self.cwd, env=env, timeout=60,
                                 input=stdin.encode(), capture_output=True)
         if result.returncode:
@@ -973,7 +973,7 @@ def test_local_package_checks_precede_installation_and_remote_access(tmp_path, m
     archive = tmp_path / "unverified.zip"
     archive.write_bytes(b"invalid package")
     for name, value in [("ARCHIVE", str(archive)), ("SHA256", "0" * 64)]:
-        key = "OPERON_TEST_INITIATOR_" + name
+        key = "OPERONSI_TEST_INITIATOR_" + name
         if (missing == "archive" and name == "ARCHIVE") or (missing == "digest" and name == "SHA256"):
             monkeypatch.delenv(key, raising=False)
         else:
@@ -1007,7 +1007,7 @@ def _installed_peer(request, record_property):
     owner = peer.cli("account", "bootstrap", "--user", "owner", "--token-file")
     peer.cli("login", "--user", "owner", "--password-stdin", stdin=owner + "\n")
     request.addfinalizer(lambda: peer.shell(
-        "if test -f Operon/workspace/data/root/session.json; then Operon/operon --json logout; fi",
+        "if test -f OperonSI/workspace/data/root/session.json; then OperonSI/operonsi --json logout; fi",
         label="logout",
     ))
 
@@ -1027,9 +1027,9 @@ def _workspace_pair(tmp_path, request, record_property, *, grant_worker=False):
         result = peer.cli("account", "grant-compute", "worker", ticket=ticket("account.grant-compute:worker"))
         assert result["compute_granted"] is True
     peer.cli("logout")
-    peer.shell("Operon/tables install ../" + TABLE_WHEEL, label="install tables")
-    remote = peer.shell("cd Operon/workspace && pwd -P").stdout.strip()
-    assert remote.endswith("/" + peer.folder + "/Operon/workspace")
+    peer.shell("OperonSI/tables install ../" + TABLE_WHEEL, label="install tables")
+    remote = peer.shell("cd OperonSI/workspace && pwd -P").stdout.strip()
+    assert remote.endswith("/" + peer.folder + "/OperonSI/workspace")
     peer.cli("login", "--user", "worker", "--password-stdin", stdin=password + "\n")
     assert peer.cli("analysis", "import-csv", "--path", PATH, "--csv-stdin", stdin=CSV.decode()) == _meta(PATH, CSV)
     peer.cli("logout")
@@ -1048,12 +1048,12 @@ umask 077
 here="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)"
 test "$#" = 3 && test "$1" = --root && test "$2" = "$here" && test "$3" = __remote-exec || exit 2
 cd "$here"
-root="$(cd ../Operon/workspace && pwd -P)"
-set -- "$root/bin/operon" --root "$root" __remote-exec
+root="$(cd ../OperonSI/workspace && pwd -P)"
+set -- "$root/bin/operonsi" --root "$root" __remote-exec
 if ! test -d armed || test -e interrupted; then
     exec "$@"
 fi
-"$@" | ../Operon/python/bin/python3 -I -B -c '
+"$@" | ../OperonSI/python/bin/python3 -I -B -c '
 import json, signal, sys
 raw = sys.stdin.buffer.read()
 reply = json.loads(raw)
@@ -1067,7 +1067,7 @@ sys.stdout.buffer.write(raw)
 '
 """
     result = peer.shell("mkdir interrupt && mkdir interrupt/bin && "
-                        "cat >interrupt/bin/operon && chmod 700 interrupt/bin/operon && "
+                        "cat >interrupt/bin/operonsi && chmod 700 interrupt/bin/operonsi && "
                         "cd interrupt && pwd -P", stdin=entry, label="prepare SSH test entry")
     path = result.stdout.strip()
     assert path.endswith("/" + peer.folder + "/interrupt")
@@ -1075,7 +1075,7 @@ sys.stdout.buffer.write(raw)
 
 
 def _queue_after_command_loss(peer, password, root, tools_for, capsule, before):
-    from operon.receipts import ReceiptStore
+    from operonsi.receipts import ReceiptStore
     from test_workspace_ssh_live import _checked
 
     peer.shell("mkdir interrupt/armed", label="arm one command")
@@ -1109,8 +1109,8 @@ def _queue_after_command_loss(peer, password, root, tools_for, capsule, before):
 @native_client
 @pytest.mark.skipif(not (HOST and BUNDLE and SHA), reason="Explicit dedicated peer and portable build required")
 def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
-    from operon import analysis
-    from operon.receipts import ReceiptStore
+    from operonsi import analysis
+    from operonsi.receipts import ReceiptStore
     from test_codex_lost_response_live import _DISCONNECTS, _drop_first_reply
     from test_workspace_ssh_live import (CSV, PATH, PRIVATE, VERBS, _checked, _json, _meta, _via, _wait)
 
@@ -1142,7 +1142,7 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
             args = {"account": "alice", "scope": ",".join("workspace." + v for v in verbs), "expires": "1d"}
             issued = web.post("/api/execute", json={"command": "mcp-token.issue", "args": args})
             issued = issued.raise_for_status().json()["result"]
-            config = issued["mcp_config"]["mcpServers"]["operon"]
+            config = issued["mcp_config"]["mcpServers"]["operonsi"]
             key = {"key_id": issued["key_id"]}
             try:
                 web.post("/api/mcp-service", json=key).raise_for_status()
@@ -1212,7 +1212,7 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
     assert any(r["command"] == "workspace.submit" and r["run_id"] == run
                and r["executor"]["account"] == "alice" and r["workspace"]["account"] == "worker"
                for r in receipts)
-    peer.shell("Operon/tables remove", label="remove independent library")
+    peer.shell("OperonSI/tables remove", label="remove independent library")
     with peer.gateway(), tools_for(["list", "status", "export"], "只读重连") as act:
         done = _wait(lambda value: act("status", run=value), queued, "succeeded")
         act("submit", capsule=capsule, request_id="denied", error="scope_denied")
@@ -1282,7 +1282,7 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
     _check_peer_signouts(peer, root, 2, record_property)
     local("logout")
     assert not (root / "data/root/session.json").exists()
-    browser = os.environ.get("OPERON_TEST_SSH_BROWSER")
+    browser = os.environ.get("OPERONSI_TEST_SSH_BROWSER")
     if browser:
         pickup = _studio_history(peer, tmp_path, browser, password, capsule, run, bundle)
         record_property("ssh_studio", json.dumps(pickup))
@@ -1291,16 +1291,16 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
         "run": run, "rerun": rerun, "cancelled": extra["run_id"], "files": {k: v["sha256"] for k, v in bundle["files"].items()}}))
 
 
-@pytest.mark.skipif(not (HOST and BUNDLE and SHA and os.getenv("OPERON_TEST_SSH_BROWSER")),
+@pytest.mark.skipif(not (HOST and BUNDLE and SHA and os.getenv("OPERONSI_TEST_SSH_BROWSER")),
                     reason="Explicit peer, portable build and desktop browser required")
 def test_studio_ssh_installed_workspace(tmp_path, record_property, request):
-    from operon.root_state import root_fingerprint
+    from operonsi.root_state import root_fingerprint
     from test_workspace_ssh_live import CSV, PATH, PRIVATE, _meta
 
     started = time.monotonic()
     peer, password, remote, initiator = _workspace_pair(tmp_path, request, record_property, grant_worker=True)
     root = initiator.root
-    browser = os.environ["OPERON_TEST_SSH_BROWSER"]
+    browser = os.environ["OPERONSI_TEST_SSH_BROWSER"]
     initiator.login("owner", initiator.owner)
     try:
         profile = initiator.call("remote", "add", "--channel", "ssh", "--name", "lab",
@@ -1351,7 +1351,7 @@ def _installed_https(tmp_path, record_property, request, *, receive=False):
     peer, password, ticket = _installed_peer(request, record_property)
     peer.cli("root", "tls", "rotate", ticket=ticket("root.tls"))
     ca = tmp_path / "peer-ca.pem"
-    ca.write_text(peer.shell("cat Operon/workspace/data/tls/ca.pem").stdout, encoding="ascii")
+    ca.write_text(peer.shell("cat OperonSI/workspace/data/tls/ca.pem").stdout, encoding="ascii")
     expected, = [row for row in peer.cli("root", "targets")["targets"] if row["local"]]
     local = source.call
     with peer.gateway(ca=ca, accept_free_capsules=receive) as (web, _), ExitStack() as cleanup:
@@ -1395,7 +1395,7 @@ def _freeze_example(source, csv):
     return rev, cap, plan
 
 
-@pytest.mark.skipif(not (HOST and BUNDLE and SHA and os.getenv("OPERON_TEST_INITIATOR_ARCHIVE")),
+@pytest.mark.skipif(not (HOST and BUNDLE and SHA and os.getenv("OPERONSI_TEST_INITIATOR_ARCHIVE")),
                     reason="Dedicated peer and portable archives required")
 def test_https_compute_access_from_installed_root(tmp_path, record_property, request):
     with _installed_https(tmp_path, record_property, request) as (source, peer, ticket, pin, identity):
@@ -1419,7 +1419,7 @@ def test_https_compute_access_from_installed_root(tmp_path, record_property, req
             grants.append(granted)
         assert local("analysis", "list")["capsules"][0]["runs"] == []
         assert hashlib.sha256(plan.read_bytes()).hexdigest() == digest
-    peer.shell("test ! -e Operon/workspace/data/incoming && test ! -e Operon/workspace/data/analysis",
+    peer.shell("test ! -e OperonSI/workspace/data/incoming && test ! -e OperonSI/workspace/data/analysis",
                label="no remote capsule or project")
     record_property("https_installed", json.dumps({
         "transport": "HTTPS through dedicated loopback SSH port forward", "root": pin, "grants": grants,
@@ -1430,7 +1430,7 @@ def test_https_compute_access_from_installed_root(tmp_path, record_property, req
 
 def _incoming_proof(peer):
     command = """import hashlib, json, pathlib
-data = pathlib.Path("Operon/workspace/data")
+data = pathlib.Path("OperonSI/workspace/data")
 assert not (data / "analysis").exists()
 assert not any(p.is_file() for p in (data / "workspaces").rglob("*"))
 base, = (data / "incoming").iterdir()
@@ -1451,10 +1451,10 @@ print(json.dumps(dict(account=target["account"], root_id=target["root_id"], run_
                       capsule_id=capsule.name, request_sha256=digest(request),
                       plan_sha256=digest(capsule / "plan.json"), record_sha256=digest(record))))
 """
-    return json.loads(peer.shell("Operon/python/bin/python3 -I -B -", stdin=command, label="incoming digests").stdout)
+    return json.loads(peer.shell("OperonSI/python/bin/python3 -I -B -", stdin=command, label="incoming digests").stdout)
 
 
-@pytest.mark.skipif(not (HOST and BUNDLE and SHA and os.getenv("OPERON_TEST_INITIATOR_ARCHIVE")),
+@pytest.mark.skipif(not (HOST and BUNDLE and SHA and os.getenv("OPERONSI_TEST_INITIATOR_ARCHIVE")),
                     reason="Dedicated peer and portable archives required")
 def test_https_compute_delegation_from_installed_root(tmp_path, record_property, request):
     with _installed_https(tmp_path, record_property, request, receive=True) as (source, peer, ticket, pin, identity):
@@ -1475,7 +1475,7 @@ def test_https_compute_delegation_from_installed_root(tmp_path, record_property,
         assert review["analysis_submission"] and not review["sent"] and review["cost"] == 0
         assert review["steps"] == 3 and review["quota"]["limits"] == limits
         assert not any(review["quota"]["usage"].values()) and re.fullmatch("[a-f0-9]{64}", review["confirmation"])
-        peer.shell("test ! -e Operon/workspace/data/incoming", label="review sent no plan")
+        peer.shell("test ! -e OperonSI/workspace/data/incoming", label="review sent no plan")
         submit = ("analysis", "delegate", "--capsule", cap, *target, "--confirmation", review["confirmation"],
                   "--request-id", "installed-https")
         first = local(*submit)

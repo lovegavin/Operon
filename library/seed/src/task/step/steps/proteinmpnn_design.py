@@ -5,9 +5,9 @@ from ._device_common import resolve_device
 import json
 import csv
 try:
-    from operon.bytecode import io_path
+    from operonsi.bytecode import io_path
 except ImportError:  # legacy application (<=3.1.0)
-    from operon.bytecode import io_path
+    from operonsi.bytecode import io_path
 import math
 import os
 import re
@@ -145,7 +145,7 @@ def _parse_header(header: str, sequence: str) -> dict | None:
 class ProteinMpnnDesignStep(Step):
     """Design sequences for a PDB structure with ProteinMPNN."""
 
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = (
         'proteinmpnn_design.ProteinMpnnDesignStep.parameters.json'
     )
@@ -231,7 +231,7 @@ class ProteinMpnnDesignStep(Step):
         if not proteinmpnn_path.is_dir():
             raise StepError(
                 f"proteinmpnn_design: proteinmpnn_path '{proteinmpnn_path}' is "
-                "not a directory (set OPERON_PROTEINMPNN_PATH or the "
+                "not a directory (set OPERONSI_PROTEINMPNN_PATH or the "
                 "proteinmpnn_path parameter)"
             )
         layout_root, default_weights = proteinmpnn_layout(proteinmpnn_path)
@@ -305,7 +305,7 @@ class ProteinMpnnDesignStep(Step):
                 chain: numbers for chain, numbers in fixed_positions.items() if numbers
             }
 
-        out_dir = Path(tempfile.mkdtemp(prefix="operon-proteinmpnn-"))
+        out_dir = Path(tempfile.mkdtemp(prefix="operonsi-proteinmpnn-"))
         started = time.monotonic()
         fixed_jsonl: Path | None = None
         try:

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-import operon.environment_install as environment_install
+import operonsi.environment_install as environment_install
 
 
 def test_a_mirror_root_gains_the_cpu_suffix() -> None:
@@ -40,33 +40,33 @@ def test_a_cuda_index_is_rejected() -> None:
 
 
 def test_an_explicit_pin_is_the_only_source(monkeypatch) -> None:
-    monkeypatch.setenv("OPERON_TORCH_CPU_INDEX", "https://mirrors.example.com/wheels")
+    monkeypatch.setenv("OPERONSI_TORCH_CPU_INDEX", "https://mirrors.example.com/wheels")
     order = environment_install._cpu_index_order()
     assert order == ["https://mirrors.example.com/wheels/cpu"]
 
 
 def test_without_a_pin_only_the_official_index_is_used(monkeypatch) -> None:
-    monkeypatch.delenv("OPERON_TORCH_CPU_INDEX", raising=False)
+    monkeypatch.delenv("OPERONSI_TORCH_CPU_INDEX", raising=False)
     assert environment_install._cpu_index_order() == [environment_install.OFFICIAL_CPU_INDEX]
 
 
 def test_a_failing_pin_raises_instead_of_falling_back(monkeypatch) -> None:
     calls = []
-    monkeypatch.setenv("OPERON_TORCH_CPU_INDEX", "https://mirrors.example.com/wheels")
+    monkeypatch.setenv("OPERONSI_TORCH_CPU_INDEX", "https://mirrors.example.com/wheels")
     def boom(*a, **k):
         calls.append(a)
         raise RuntimeError("boom")
 
     monkeypatch.setattr(environment_install, "_run", boom)
     monkeypatch.setattr(environment_install, "_assert_flat_wheel_directory", lambda url: None)
-    with pytest.raises(RuntimeError, match="OPERON_TORCH_CPU_INDEX"):
+    with pytest.raises(RuntimeError, match="OPERONSI_TORCH_CPU_INDEX"):
         environment_install._install_cpu_torch({"torch_cpu": True}, ["python", "-m", "pip"], Path("python"), lambda m: None)
     assert calls and "--find-links" in calls[0][0]
     assert "https://mirrors.example.com/wheels/cpu" in calls[0][0]
 
 
 def test_the_unpinned_failure_reraises_the_index_error(monkeypatch) -> None:
-    monkeypatch.delenv("OPERON_TORCH_CPU_INDEX", raising=False)
+    monkeypatch.delenv("OPERONSI_TORCH_CPU_INDEX", raising=False)
     monkeypatch.setattr(environment_install, "_run", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("official down")))
     monkeypatch.setattr(environment_install, "_pip_env", lambda python: {})
     with pytest.raises(RuntimeError, match="official down"):
@@ -74,7 +74,7 @@ def test_the_unpinned_failure_reraises_the_index_error(monkeypatch) -> None:
 
 
 def test_a_declared_torch_version_is_pinned(monkeypatch) -> None:
-    monkeypatch.delenv("OPERON_TORCH_CPU_INDEX", raising=False)
+    monkeypatch.delenv("OPERONSI_TORCH_CPU_INDEX", raising=False)
     seen = []
     monkeypatch.setattr(environment_install, "_run", lambda cmd, **k: seen.append(cmd))
     monkeypatch.setattr(environment_install, "_pip_env", lambda python: {})
@@ -91,7 +91,7 @@ def test_the_pinned_wheel_gets_its_dependencies_from_the_index(monkeypatch) -> N
         if '-r' in cmd:
             seen_files.append(Path(cmd[cmd.index('-r') + 1]).read_text(encoding='utf-8'))
 
-    monkeypatch.setenv("OPERON_TORCH_CPU_INDEX", "https://mirrors.example.com/wheels")
+    monkeypatch.setenv("OPERONSI_TORCH_CPU_INDEX", "https://mirrors.example.com/wheels")
     monkeypatch.setattr(environment_install, "_run", fake_run)
     monkeypatch.setattr(environment_install, "_pip_env", lambda python: {})
     monkeypatch.setattr(environment_install, "_assert_flat_wheel_directory", lambda url: None)
@@ -118,7 +118,7 @@ def test_a_pinned_dependency_failure_is_not_reported_as_a_pin_failure(monkeypatc
         if "-r" in cmd:
             raise RuntimeError("default index down")
 
-    monkeypatch.setenv("OPERON_TORCH_CPU_INDEX", "https://mirrors.example.com/wheels")
+    monkeypatch.setenv("OPERONSI_TORCH_CPU_INDEX", "https://mirrors.example.com/wheels")
     monkeypatch.setattr(environment_install, "_run", fake_run)
     monkeypatch.setattr(environment_install, "_pip_env", lambda python: {})
     monkeypatch.setattr(environment_install, "_installed_requires",

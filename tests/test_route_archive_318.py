@@ -7,7 +7,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import pytest
 from fastapi.testclient import TestClient
 
-from operon.library_bundle import is_library_bundle
+from operonsi.library_bundle import is_library_bundle
 from src.web.api import create_app
 from src.web.models import Graph
 from src.web.parameters import export_bundle
@@ -54,7 +54,7 @@ def test_collection_members_reject_escaping_paths():
 
 
 def test_library_suffix_is_strict():
-    assert is_library_bundle('Operon-Library-v1.operon-library.zip')
+    assert is_library_bundle('OperonSI-Library-v1.operon-library.zip')
     assert is_library_bundle('x.OPERON-LIBRARY.ZIP')
     assert not is_library_bundle('x.zip')
     assert not is_library_bundle('x.operon.zip')

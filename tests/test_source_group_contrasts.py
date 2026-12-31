@@ -148,7 +148,7 @@ def _permutation(blocks, params):
     count, seed = params.get("n_perm", 1000), params.get("random_state", 0)
     direct = permutation_test((a, b), lambda x, y: np.mean(x)-np.mean(y), vectorized=False,
                               alternative=alt, n_resamples=count, random_state=seed)
-    values = list(map(Fraction, a+b))
+    values = [Fraction(str(v)) for v in a + b]
     n, k = len(values), len(a)
 
     def delta(indices):
@@ -284,14 +284,16 @@ def _means(name, blocks, params, pairs, controls):
     return rows, info
 
 
-def _reference(name, key, params, features, values, mapping):
+def _reference(name, key, params, features, values, mapping, *, controls_by_feature=None):
     order = mapping["control_order"]
     k = len(order)
     pairs = list(combinations(range(k), 2))
     if name in (CONOVER, TUKEY, SNK, GH, TAMHANE):
         pairs.sort(key=lambda pair: pair[::-1])
     names, rows, details = [], [], []
-    for feature, blocks, source in zip(features, values, CONTROL["cases"][key], strict=True):
+    if controls_by_feature is None:
+        controls_by_feature = CONTROL["cases"][key]
+    for feature, blocks, source in zip(features, values, controls_by_feature, strict=True):
         def controls(a, b, method):
             index = source["pairs"].index(sorted((order[a], order[b])))
             return source["probabilities"][method][index]
@@ -329,7 +331,8 @@ def _reference(name, key, params, features, values, mapping):
     if name == CONOVER:
         log["adjustment"] = method
     axis = params.get("feature_dim", "feature") if name in (ETA, PERM) else "comparison"
-    form = dict(data=rows, dims=[axis, "statistic"], dtype="float32", info=dict(missing_code=None, **props.get(name, {})),
+    form = dict(data=rows, dims=[axis, "statistic"], dtype="float64" if name == HSD else "float32",
+                info=dict(missing_code=None, **props.get(name, {})),
                 axis_info={}, labels={axis: _indexed(names), "statistic": _indexed(COLUMNS[name].split())})
     return dict(form=form, log=log), details
 
@@ -387,7 +390,7 @@ def test_archived_group_contrasts(name, case, isolated_runtime, record_property)
         errors = _compare(name, expected, actual)
         outcome = "pass" if all(e["within"] for e in errors) else "discrepancy"
         if name == HSD:
-            assert all(e["observed"] == float(np.float32(np.round(e["expected"], 4))) for e in errors)
+            assert all(e["observed"] == e["expected"] for e in errors)
             proof["rounded_decision_conflicts"] = [
                 i for i, row in enumerate(actual["form"]["data"]) if (row[1] < actual["log"]["alpha"]) != bool(row[4])]
         if name == PERM and case.startswith("seed_"):
@@ -401,17 +404,9 @@ def test_archived_group_contrasts(name, case, isolated_runtime, record_property)
     proof.update(expected=expected, observed=actual, errors=errors, conclusion=outcome)
     record_property("source_groups", json.dumps(proof, sort_keys=True, ensure_ascii=False, allow_nan=False))
     if name == HSD and case not in ERRORS:
-        assert proof["rounded_decision_conflicts"] == ([0] if case == "edge" else [])
-    if name == CONOVER and case in ("less", "greater", "less_reverse", "greater_reverse"):
-        failed = [e for e in errors if not e["within"]]
-        assert failed and all(e["column"] == "p" for e in failed)
-        for e in failed:
-            assert expected["form"]["data"][e["row"]][1] < 0
-            assert abs(e["expected"] + e["observed"] - 1) < 1e-7
+        assert not proof["rounded_decision_conflicts"]
     if case in ERRORS:
         assert outcome == "rejected"
-    elif name == HSD or (name == CONOVER and case in ("less", "greater", "less_reverse", "greater_reverse")):
-        assert outcome == "discrepancy"
     else:
         assert outcome == "pass", [e for e in errors if not e["within"]]
 
@@ -426,7 +421,7 @@ def test_group_reference_inputs(record_property):
 
 
 @pytest.mark.parametrize("name", METHODS)
-def test_unpaired_row_influence_before_alignment(name, isolated_runtime, record_property):
+def test_unpaired_rows_cannot_change_imputation(name, isolated_runtime, record_property):
     """Isolate the imputation order. This compares source runs, not independent methods."""
     forms, params, _, features = _forms(name, "two" if name == PERM else "missing")
     table, meta = forms
@@ -453,7 +448,7 @@ def test_unpaired_row_influence_before_alignment(name, isolated_runtime, record_
         extended = np.vstack([table.data, [value, 0]])
         actual = measured(extended, [*ids, "outside"])
         filled = table.data.copy()
-        fill = mean(float(x) for x in extended[:, 0] if math.isfinite(x))
+        fill = mean(float(x) for x in table.data[:, 0] if math.isfinite(x))
         filled[where, 0] = fill
         explicit = measured(filled, ids)
         assert actual == explicit
@@ -465,14 +460,36 @@ def test_unpaired_row_influence_before_alignment(name, isolated_runtime, record_
         mid = len(a)//2
         assert len(a) == 2*mid and np.array_equal(a[mid:], b[mid:])
         changed = np.argwhere(a != b).tolist()
-        assert changed
+        assert not changed
         trials.append(dict(unpaired=[value, 0], fill=fill, observed=actual, explicit_fill=explicit,
                            changed=changed, maximum_change=float(np.max(abs(a-b)))))
-    assert trials[0]["observed"] != trials[1]["observed"]
+    assert trials[0]["observed"] == trials[1]["observed"] == baseline
     proof.update(case="unpaired_imputation", inputs=list(map(_snapshot, forms)), parameters=params,
                  environment=isolated_runtime, baseline=baseline, trials=trials, missing_id=ids[where],
                  unpaired_id="outside", test_sha256=_sha(Path(__file__)),
                  helper_sha256=_sha(SEED / "src/task/step/steps/_matrix_common.py"),
-                 conclusion="unpaired_row_changes_imputation", independent_comparison=False,
+                 conclusion="invariant", independent_comparison=False,
                  limitations="Sensitivity probe with a missing value. The second feature is the unchanged control.")
     record_property("group_sensitivity", json.dumps(proof, sort_keys=True, ensure_ascii=False, allow_nan=False))
+
+
+@pytest.mark.parametrize("name", METHODS)
+@pytest.mark.parametrize("fault", ["missing_group", "empty_feature"])
+def test_invalid_aligned_groups(name, fault, isolated_runtime, record_property):
+    forms, params, _, _ = _forms(name, "two" if name == PERM else "balanced")
+    if fault == "missing_group":
+        forms[1].data[1, 1] = np.nan
+        reason = "group label"
+    else:
+        forms[0].data[:, 0] = np.nan
+        reason = "each aligned feature"
+    before = list(map(_snapshot, forms))
+    step, proof = _source(name)
+    ctx = _Context(**params)
+    with pytest.raises(StepError, match=reason) as error:
+        step.run(ctx, forms)
+    assert not ctx and list(map(_snapshot, forms)) == before
+    proof.update(case=fault, inputs=before, parameters=params, environment=isolated_runtime,
+                 test_sha256=_sha(Path(__file__)), expected=reason, observed=str(error.value),
+                 helper_sha256=_sha(SEED / "src/task/step/steps/_matrix_common.py"), conclusion="rejected")
+    record_property("source_groups", json.dumps(proof, sort_keys=True, ensure_ascii=False, allow_nan=False))

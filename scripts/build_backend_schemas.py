@@ -8,9 +8,9 @@ sys.path.insert(0, str(ROOT))
 
 
 def main():
-    from operon.contracts.schemas import write_schemas
-    from operon.planning.authoring_v2 import AuthoringDocument
-    directory = ROOT / 'operon' / 'contracts' / 'schemas'
+    from operonsi.contracts.schemas import write_schemas
+    from operonsi.planning.authoring_v2 import AuthoringDocument
+    directory = ROOT / 'operonsi' / 'contracts' / 'schemas'
     paths = write_schemas(directory)
     path = directory / 'workflow-authoring-v2.json'
     path.write_text(json.dumps(AuthoringDocument.model_json_schema(), indent=2,

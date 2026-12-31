@@ -29,7 +29,7 @@
       "x-ui-order": 10
     },
     "fasta_path": {
-      "x-operon-path": "workflow",
+      "x-operonsi-path": "workflow",
       "type": "string",
       "default": "",
       "title": "查询 FASTA",
@@ -49,7 +49,7 @@
       "type": "string",
       "default": "",
       "title": "数据目录",
-      "description": "参考库所在目录；留空时依次读取 OPERON_ALPHAFOLD2_DATA 和 OPERON_ALPHAFOLD_DATA。",
+      "description": "参考库所在目录；留空时依次读取 OPERONSI_ALPHAFOLD2_DATA 和 OPERONSI_ALPHAFOLD_DATA。",
       "x-ui-group": "basic",
       "x-ui-order": 40
     },

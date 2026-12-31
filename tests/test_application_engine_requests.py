@@ -5,9 +5,9 @@ from threading import Barrier
 
 import pytest
 
-from operon import analysis_queue
-from operon.analysis import AnalysisError
-from operon.analysis_queue import LocalQueue, work_once
+from operonsi import analysis_queue
+from operonsi.analysis import AnalysisError
+from operonsi.analysis_queue import LocalQueue, work_once
 from test_analysis_queue import build, failure, local, snapshot, stored
 
 

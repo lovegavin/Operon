@@ -13,7 +13,7 @@ from threading import Barrier
 
 import pytest
 
-from operon import remote_credentials as credentials
+from operonsi import remote_credentials as credentials
 
 BINDING = {"local_actor": "alice", "peer": {"root": "root:lab", "account": "林"}, "verified": True}
 TOKEN = "rses1_" + "a" * 64

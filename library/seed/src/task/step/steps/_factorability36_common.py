@@ -27,7 +27,9 @@ def correlation_matrix(
     n, p = matrix.shape
     if n <= p:
         raise StepError(f"{label}: need more complete samples than variables")
-    if np.any(np.var(matrix, axis=0, ddof=1) <= 0):
+    scale = np.max(np.abs(matrix), axis=0)
+    matrix = matrix / np.where(scale > 0, scale, 1.)
+    if np.any(np.ptp(matrix, axis=0) == 0):
         raise StepError(f"{label}: every variable must have positive variance")
     correlation = np.corrcoef(matrix, rowvar=False)
     if not np.isfinite(correlation).all():

@@ -4,9 +4,9 @@ from pathlib import Path
 
 from fastapi import HTTPException, Request
 
-from operon.capsule.cli import history
-from operon.capsule.errors import CapsuleError
-from operon.capsule.service import CapsuleService, library_check_for
+from operonsi.capsule.cli import history
+from operonsi.capsule.errors import CapsuleError
+from operonsi.capsule.service import CapsuleService, library_check_for
 
 
 def mount_capsules(app, application, bridge):

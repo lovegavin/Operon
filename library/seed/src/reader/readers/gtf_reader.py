@@ -64,7 +64,7 @@ _GTF_COLUMNS = [
 
 class GtfReader(Reader):
     """Reader for .gtf files."""
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'gtf_reader.parameters.json'
     definition = {
         'protocol_revision': '1.0',

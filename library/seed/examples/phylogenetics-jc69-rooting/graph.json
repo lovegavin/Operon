@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "JC69 likelihood and outgroup rooting",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/phylogenetics_jc69_rooting",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/phylogenetics_jc69_rooting",
     "nodes": [
       {
         "id": "aln",
@@ -63,7 +63,7 @@
         "id": "phylogenetics_jc69_likelihood_1",
         "kind": "operator",
         "operator": "phylogenetics_jc69_likelihood",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "JC69 tree likelihood",
         "position": {
@@ -84,7 +84,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -109,7 +109,7 @@
         "id": "tree_outgroup_root_3",
         "kind": "operator",
         "operator": "tree_outgroup_root",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Outgroup rooting",
         "position": {
@@ -129,7 +129,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -195,7 +195,7 @@
     "params": {},
     "runtime": {},
     "manifest_extra": {
-      "format": "operon.task",
+      "format": "operonsi.task",
       "version": 1
     },
     "plugin_lock": {}

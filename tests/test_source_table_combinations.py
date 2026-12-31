@@ -312,44 +312,7 @@ def _check_result(name, case, mode, state, expected, actual):
         assert state == "rejected"
         return
 
-    # Pin the measured failures separately from the independent comparison.
-    historical = deepcopy(expected)
-    form, log = historical["form"], historical["log"]
-    if name == "join" and case == "reverse_rows":
-        form["labels"]["sample"] = _mapping(list(form["labels"]["sample"])[::-1])
-        form["data"].reverse()
-        form["info"]["batch"].reverse()
-    elif name == "join" and case == "reverse_columns":
-        form["labels"]["feature"].update(z=2, group=3)
-        for row in form["data"]:
-            row[2], row[3] = row[3], row[2]
-        log["columns_attached"].reverse()
-    elif name == "join" and case == "row_encoder":
-        del form["info"]["encoders"]["sample"]
-    elif case in ("exact_integer", "exact_key") and mode != "count":
-        for row in form["data"]:
-            for i, value in enumerate(row):
-                if value in (2**24 + 1, -(2**24 + 1)):
-                    row[i] = math.copysign(2**24, value)
-    elif name == "pivot" and case == "exact_code":
-        assert form["labels"]["r"] == {str(2**53): 0, str(2**53 + 1): 1, "7": 2}
-        form["labels"]["r"] = {str(2**53): 0, "7": 1}
-        del form["data"][1]
-        form["data"][0][0] = {"sum": 6, "count": 4, "min": -4, "max": 5, "first": 3}[mode]
-        historical["metadata"]["shape"] = [2, 3]
-        n = 4 if mode == "count" else 3
-        log.update(n_index=2, n_cells=6, n_nonzero=n, sparsity=1 - n / 6)
-    elif name == "pivot" and case == "missing_code" and mode in ("sum", "first", "min"):
-        form["data"][0][0], form["data"][1][0] = {
-            "sum": (-994, -1003), "first": (-999, -4), "min": (-999, -999),
-        }[mode]
-    elif name == "pivot" and case == "all_missing" and mode in ("first", "min", "max"):
-        assert form["data"][2][2] is None and log["n_nonzero"] == 3
-        log.update(n_nonzero=4, sparsity=1 - 4 / 9)
-    else:
-        assert state == "pass" and actual == expected
-        return
-    assert state == "discrepancy" and actual == historical
+    assert state == "pass" and actual == expected
 
 
 @pytest.mark.parametrize("name,case,mode", PROBES)

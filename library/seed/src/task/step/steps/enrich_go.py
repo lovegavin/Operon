@@ -49,7 +49,7 @@ _STATISTIC_COLUMNS = ["term_size", "n_hit", "expected", "P_VALUE", "Q_VALUE"]
 
 class EnrichGoStep(Step):
     """Hypergeometric enrichment of one term axis over two inputs."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'enrich_go.parameters.json'
     definition = {
         'protocol_revision': '1.0',

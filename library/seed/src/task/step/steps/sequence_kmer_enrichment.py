@@ -104,7 +104,7 @@ def enrichment_rows(
 class SequenceKmerEnrichmentStep(Step):
     """K-mer log-odds enrichment of query sequences against a background."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
 
     parameters_file = "sequence_kmer_enrichment.SequenceKmerEnrichmentStep.parameters.json"
 

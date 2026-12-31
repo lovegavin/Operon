@@ -34,7 +34,7 @@ def _record(record_property, proof, **data):
     evidence = dict(proof, test_sha256=_sha(Path(__file__)),
                     versions={k: version(k) for k in ("numpy", "pandas", "scipy", "statsmodels")},
                     support_sha256={k: _sha(where / (k + ".py")) for k in helpers},
-                    scope_limits="Synthetic counts and paired flags. No power or population effect claims.", **data)
+                    scope_limits="Counts and paired flags. No power or population effect claims.", **data)
     record_property("source_counts", json.dumps(evidence, sort_keys=True, ensure_ascii=False, allow_nan=False))
 
 
@@ -223,8 +223,14 @@ def _layout(name, fields):
 @pytest.mark.parametrize("name", METHODS)
 @pytest.mark.parametrize("case", CASES)
 def test_original_count_methods(name, case, record_property):
+    _compare_counts(name, case, _fixture(name, case), record_property)
+
+
+def _compare_counts(name, case, fixture, record_property, provenance=None):
     step, proof = _source(name)
-    form, p, values, ids, fields = _fixture(name, case)
+    if provenance:
+        proof.update(provenance=provenance)
+    form, p, values, ids, fields = fixture
     before = _snapshot(form)
     ref, expected, reference_log, metadata = _reference(name, p, values, ids, fields)
     ctx = _Context(**p)
@@ -312,43 +318,42 @@ def test_count_method_rejections(name, record_property):
     _record(record_property, proof, case="invalid", rejected=failures, conclusion="rejected")
 
 
-def test_fisher_fractional_counts_are_silently_truncated(record_property):
-    name = "fisher_exact"
+@pytest.mark.parametrize("name", ["fisher_exact", "chi_square"])
+@pytest.mark.parametrize("fault", ["fraction", "missing", "zero_row", "zero_column", "huge"])
+def test_invalid_counts_produce_no_result(name, fault, record_property):
     step, proof = _source(name)
     form, params, *_ = _fixture(name, "ordered")
-    form.data[0, 0] = 11.75
+    if fault == "fraction":
+        form.data[0, 0] = 11.75
+        reason = "integer"
+    elif fault == "missing":
+        form.data[0, 1] = np.nan
+        reason = "finite"
+    elif fault == "huge":
+        form.data[1, 0] = 2**53
+        reason = "integer"
+    else:
+        if fault == "zero_row":
+            form.data[0, :] = 0
+        else:
+            form.data[:, 1] = 0
+        reason = "positive row and column totals"
     before = _snapshot(form)
     ctx = _Context(**params)
-    step.run(ctx, [form])
-    log = step.export(ctx)
-    assert before == _snapshot(form) and list(ctx) == ["measured"]
-    # This control diagnoses conversion only. The submitted table is not valid for the exact test.
-    truncated = stats.fisher_exact([[11, 7], [5, 13]])
-    rounded = stats.fisher_exact([[12, 7], [5, 13]])
-    assert log == {"odds_ratio": truncated.statistic, "p": truncated.pvalue}
-    assert log["p"] > .05 > rounded.pvalue
-    _record(record_property, proof, case="fractional", inputs=before, parameters=params,
-            expected="reject_non_integer_counts", output=_snapshot(ctx["measured"]), log=log,
-            reference="scipy.stats.fisher_exact on integer controls", truncated_p=float(truncated.pvalue),
-            rounded_p=float(rounded.pvalue), metric="invalid_input_accepted", tolerance=0, deviation=1,
-            conclusion="fractional_truncation")
+    with pytest.raises(StepError, match=reason) as exc:
+        step.run(ctx, [form])
+    assert not ctx and before == _snapshot(form)
+    _record(record_property, proof, case=fault, inputs=before, parameters=params,
+            expected=reason, observed=str(exc.value), conclusion="rejected")
 
 
-def test_chi_square_missing_count_does_not_produce_finite_log(record_property):
-    name = "chi_square"
-    step, proof = _source(name)
-    form, params, *_ = _fixture(name, "ordered")
-    form.data[0, 1] = np.nan
-    before = _snapshot(form)
+def test_fisher_unsupported_odds_ratio_is_explicit(record_property):
+    form, params, *_ = _fixture("fisher_exact", "ordered")
+    form.data[1, 0] = 0
+    step, proof = _source("fisher_exact")
     ctx = _Context(**params)
-    step.run(ctx, [form])
-    log = step.export(ctx)
-    assert before == _snapshot(form) and list(ctx) == ["measured"]
-    with pytest.raises(ValueError):
-        json.dumps(log, allow_nan=False)
-    nonfinite = sorted(k for k, v in log.items() if not np.isfinite(v))
-    assert nonfinite == ["chi2", "cramers_v", "p"]
-    _record(record_property, proof, case="missing", inputs=before, parameters=params,
-            expected="reject_missing_count", output=_snapshot(ctx["measured"]), nonfinite_log_keys=nonfinite,
-            finite_log={k: v for k, v in log.items() if k not in nonfinite}, reference="json.dumps(allow_nan=False)",
-            metric="nonfinite_log_entries", tolerance=0, deviation=len(nonfinite), conclusion="nonfinite_output")
+    with pytest.raises(StepError, match="infinite odds ratio") as exc:
+        step.run(ctx, [form])
+    assert not ctx
+    _record(record_property, proof, case="infinite_odds", inputs=_snapshot(form), parameters=params,
+            expected="infinite odds ratio", observed=str(exc.value), conclusion="rejected")

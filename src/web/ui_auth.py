@@ -3,14 +3,14 @@
 The browser UI is one client of the root, not a separate security domain.  It
 signs in with a username and password, receives a regular ``Accounts`` session
 token, and sends ``Authorization: Bearer <token>`` on every ``/api`` request.
-The root checks that token with :meth:`operon.accounts.Accounts.verify`; no
+The root checks that token with :meth:`operonsi.accounts.Accounts.verify`; no
 cookie and no browser storage are involved.
 
 The desktop shell is a trusted local adapter.  It receives a session minted by
-``Accounts.issue_local_session`` in the ``OPERON_READY`` pipe and injects it
+``Accounts.issue_local_session`` in the ``OPERONSI_READY`` pipe and injects it
 into the webview, so the token lives only in process memory.  The same
 ``Accounts`` store is used by the CLI, MCP and remote transports: the root
-directory comes from ``OPERON_ROOT`` (default ``~/.operon``), exactly like the
+directory comes from ``OPERONSI_ROOT`` (default ``~/.operonsi``), exactly like the
 other adapters.
 """
 
@@ -22,8 +22,8 @@ from pathlib import Path
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-from operon.accounts import Accounts, AccountsError
-from operon.paths import data_dir, secrets_dir
+from operonsi.accounts import Accounts, AccountsError
+from operonsi.paths import data_dir, secrets_dir
 
 
 #: Unauthenticated endpoints.  ``/health`` and ``/ready`` are liveness probes,
@@ -31,7 +31,7 @@ from operon.paths import data_dir, secrets_dir
 EXEMPT_PATHS = frozenset({"/health", "/ready", "/api/login"})
 
 #: Agent discovery and the external agent API use their own credentials
-#: (``X-Operon-Bridge`` and scoped MCP keys), so the UI session does not apply.
+#: (``X-OperonSI-Bridge`` and scoped MCP keys), so the UI session does not apply.
 EXEMPT_AGENT_PATHS = frozenset({"/api/agent/connect", "/api/agent/identity"})
 EXEMPT_PREFIXES = ("/api/v1/", "/api/v1")
 
@@ -45,13 +45,13 @@ UNAUTHORIZED = {"error": "unauthorized"}
 def local_root(environ=None) -> Path:
     """Return the root directory shared with the CLI and MCP adapters."""
     environ = os.environ if environ is None else environ
-    value = environ.get("OPERON_ROOT")
+    value = environ.get("OPERONSI_ROOT")
 
     if value:
 
         return Path(value).expanduser()
 
-    from operon.paths import default_root
+    from operonsi.paths import default_root
 
     return default_root()
 
@@ -175,5 +175,5 @@ def ensure_desktop_account(accounts: Accounts) -> DesktopAccount:
         raise AccountsError("account_disabled", "no active account is available")
     raise AccountsError(
         "bootstrap_required",
-        "run `operon account bootstrap-token` and `operon account bootstrap` first",
+        "run `operonsi account bootstrap-token` and `operonsi account bootstrap` first",
     )

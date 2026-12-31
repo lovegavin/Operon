@@ -42,7 +42,7 @@ export function normalizeGraph(value: Graph): Graph {
     !Array.isArray(value.nodes) ||
     !Array.isArray(value.edges)
   )
-    throw new Error(t("需要 Operon 工作流 JSON。"));
+    throw new Error(t("需要 OperonSI 工作流 JSON。"));
   return {
     schema_version: value.schema_version,
     interface: value.interface,

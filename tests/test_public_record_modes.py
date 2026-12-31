@@ -11,9 +11,9 @@ from time import perf_counter
 
 import pytest
 
-from operon import analysis
-from operon.capsules import exchange, frozen
-from operon.graphs.bindings import writer_outputs
+from operonsi import analysis
+from operonsi.capsules import exchange, frozen
+from operonsi.graphs.bindings import writer_outputs
 from test_analysis_exchange_flow import analysis_cli, check_reference
 from test_codex_sync_recovery_live import _tables
 from test_public_case_matrix import _graphs, _hash, _raw, _verify, _write
@@ -164,12 +164,12 @@ def _observe(app, root, task, cap, graph, raw, order, baseline):
     return item
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_RECORD_MODE_OUT"), reason="Requires a verified portable build and public capsules")
+@pytest.mark.skipif(not os.getenv("OPERONSI_RECORD_MODE_OUT"), reason="Requires a verified portable build and public capsules")
 def test_public_capsules_and_log_only_runs(tmp_path, record_property):
-    root = Path(os.environ["OPERON_RECORD_MODE_OUT"])
-    source = Path(os.environ["OPERON_RECORD_MODE_SOURCE"])
+    root = Path(os.environ["OPERONSI_RECORD_MODE_OUT"])
+    source = Path(os.environ["OPERONSI_RECORD_MODE_SOURCE"])
     index = source / "proof-index.json"
-    assert _hash(index) == os.environ["OPERON_RECORD_MODE_INDEX"]
+    assert _hash(index) == os.environ["OPERONSI_RECORD_MODE_INDEX"]
     manifest = json.loads(index.read_bytes())
     root.mkdir()
     app = _receiver(tmp_path, record_property)

@@ -13,7 +13,7 @@ from ._codon_bias_utils import AA_CODON_ORDER, clean_cds, codon_counts, rscu
 
 
 class RscuTableStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "rscu_table.parameters.json"
     definition = {
         'protocol_revision': '1.0',

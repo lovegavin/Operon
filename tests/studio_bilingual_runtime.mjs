@@ -99,7 +99,7 @@ async function chooseLanguage(value) {
 }
 const SNAP = `JSON.stringify({
   lang: document.documentElement.lang,
-  stored: localStorage.getItem("operon.language"),
+  stored: localStorage.getItem("operonsi.language"),
   picker: document.querySelector("#lang").value,
   title: document.title,
   nav: Array.from(document.querySelectorAll("#nav > a > span")).map((node) => node.textContent.trim()),
@@ -122,7 +122,7 @@ function checkLocale(snapshotValue, language) {
   same(`${language}: nav`, snapshotValue.nav, zh ? NAV_ZH : NAV_EN);
   same(`${language}: profile headings`, snapshotValue.h3, zh ? PROFILE_ZH : PROFILE_EN);
   same(`${language}: profile title`, snapshotValue.h2, [zh ? "我的" : "Profile"]);
-  same(`${language}: document title`, snapshotValue.title, `${zh ? "我的" : "Profile"} · Operon 0.0.0`);
+  same(`${language}: document title`, snapshotValue.title, `${zh ? "我的" : "Profile"} · OperonSI 0.0.0`);
   same(`${language}: document lang`, snapshotValue.lang, zh ? "zh-CN" : "en");
   same(`${language}: stored choice`, snapshotValue.stored, language);
   same(`${language}: picker`, snapshotValue.picker, language);
@@ -131,7 +131,7 @@ function checkLocale(snapshotValue, language) {
 try {
   await send("Page.enable");
   await send("Runtime.enable");
-  await evaluate(`localStorage.setItem("operon.language", "zh"); if (location.hash !== "#/profile") location.hash = "#/profile"; true`);
+  await evaluate(`localStorage.setItem("operonsi.language", "zh"); if (location.hash !== "#/profile") location.hash = "#/profile"; true`);
   await reloadAndWait();
   const zh = await snapshot();
   checkLocale(zh, "zh");
@@ -140,7 +140,7 @@ try {
   const en = await snapshot();
   checkLocale(en, "en");
   const freshTitle = await evaluate(`(() => { applyPageTitle("overview"); return document.title; })()`);
-  same("fresh dynamic title after zh→en", freshTitle, "Overview · Operon 0.0.0");
+  same("fresh dynamic title after zh→en", freshTitle, "Overview · OperonSI 0.0.0");
   same("fresh L() result after zh→en", await evaluate(`L("中文", "English")`), "English");
   await evaluate(`applyPageTitle("profile"); true`);
 

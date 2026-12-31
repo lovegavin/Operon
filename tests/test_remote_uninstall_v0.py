@@ -10,11 +10,11 @@ import sys
 
 import pytest
 
-from operon import root_cli
-from operon.accounts import Accounts
-from operon.libraries.installer import install_library, library_path
+from operonsi import root_cli
+from operonsi.accounts import Accounts
+from operonsi.libraries.installer import install_library, library_path
 from library_fixtures import legacy_wheel
-from operon.root_remote import RemoteAdapter, RemoteError
+from operonsi.root_remote import RemoteAdapter, RemoteError
 
 SLOT = "audit-slot"
 LIBRARY = "audit-lib"
@@ -53,7 +53,7 @@ def _bootstrap(root):
 
 
 def _loopback_exec(server_root):
-    return shlex.join([sys.executable, "-B", "-m", "operon.entry", "--root", str(server_root), "__remote-exec"])
+    return shlex.join([sys.executable, "-B", "-m", "operonsi.entry", "--root", str(server_root), "__remote-exec"])
 
 
 def _make_pair(tmp_path):

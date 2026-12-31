@@ -6,8 +6,8 @@ import json
 
 import pytest
 
-from operon import analysis
-from operon.capsules import frozen
+from operonsi import analysis
+from operonsi.capsules import frozen
 from runtime_assets import install
 
 
@@ -30,7 +30,10 @@ def test_saved_graph_is_the_complete_canonical_revision(workspace):
     revision = saved["revision"]
     raw = (workspace.graphs / (revision + ".json")).read_bytes()
     assert hashlib.sha256(raw).hexdigest() == revision
-    assert json.loads(raw) == original == saved["graph"]
+    expected = {**original, "inputs": {"csv": {"type": "text"}}}
+    assert original["inputs"]["csv"]["file"] == "data.csv"
+    assert json.loads(raw) == expected == saved["graph"]
+    assert b"data.csv" not in raw
     original["nodes"].reverse()
     assert save(workspace, original, base_revision=revision) == saved
     assert workspace.show(revision) == saved
@@ -152,7 +155,9 @@ def test_existing_unusable_selection_remains_editable_and_keeps_the_actual_failu
     edited = workspace.show(revision)["graph"]
     edited["nodes"][0]["params"]["value"] = " 金额 "
     corrected = save(workspace, edited, base_revision=revision)
-    assert corrected["graph"] == edited and workspace.show(revision)["graph"] == document
+    assert corrected["graph"] == {**edited, "inputs": {"csv": {"type": "text"}}}
+    assert workspace.show(revision)["graph"] == document
+    assert document["inputs"]["csv"]["file"] == "data.csv"
     current = workspace.build(corrected["revision"], json.dumps(raw))
     assert workspace.run(current["capsule_id"])["steps"][0]["outputs"]["groups"][0]["sum"] == 6
     with pytest.raises(analysis.AnalysisError) as history:
@@ -172,7 +177,7 @@ def test_group_column_missing_only_in_the_input_is_still_a_step_failure(workspac
 
 def test_unapproved_source_with_same_identity_does_not_inherit_column_rules(workspace, monkeypatch):
     catalog = analysis._catalog()
-    key = "tables", "1.4.1", "table.group"
+    key = "tables", "1.4.2", "table.group"
     meta, _ = catalog[key]
     catalog[key] = (meta, "def run(inputs, params):\n    return {'groups': []}\n")
     monkeypatch.setattr(analysis, "_graph_catalog", lambda *args, **kwargs: catalog)

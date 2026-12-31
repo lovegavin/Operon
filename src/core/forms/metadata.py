@@ -41,7 +41,8 @@ def project_metadata(form, selections=None, *, keep_dims=None, rename=None, deri
     else:
         info.pop("encoders", None)
     if derived:
-        for key in ("representation", "ploidy", "alphabet"):
+        # Derived data no longer carry the input transformation or its parameters.
+        for key in ("representation", "ploidy", "alphabet", "transform", "method", "normal_score", "lower", "upper"):
             info.pop(key, None)
     return info, axis_info
 

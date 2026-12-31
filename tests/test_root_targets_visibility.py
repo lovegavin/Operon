@@ -9,9 +9,9 @@ import json
 import sys
 from types import SimpleNamespace
 
-from operon import root_cli, root_inventory
-from operon.accounts import Accounts
-from operon.capsules import build as capsule_build
+from operonsi import root_cli, root_inventory
+from operonsi.accounts import Accounts
+from operonsi.capsules import build as capsule_build
 from legacy_graph_fixture import seed_graph
 
 
@@ -137,7 +137,7 @@ def test_analyst_root_targets_exposes_only_owned_local_capsules(tmp_path):
     assert local["analysis_history"] == "empty" and local["next_action"] == "capsule.list"
     assert "slots" not in local and "slot_protocols" not in local["capsules"][0]
     assert local["account"] == "analyst80"
-    assert local["role"] == "agent"
+    assert local["role"] == "user"
     assert local["admin"] is False
     assert _ids(local) == [capsule_ids["analyst80"]]
     row = local["capsules"][0]
@@ -396,7 +396,7 @@ def test_historical_delegation_commands_never_contact_a_peer(tmp_path, monkeypat
 
 
 def test_inventory_run_summary_uses_the_viewers_identity(tmp_path, monkeypatch):
-    from operon.assets import resolver as assets
+    from operonsi.assets import resolver as assets
 
     root, _, ids = _seed(tmp_path)
     data = root / "data"

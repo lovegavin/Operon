@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import operon.registry as registry
+import operonsi.registry as registry
 
 
 def test_source_fingerprint_tracks_edits(monkeypatch, tmp_path: Path) -> None:
@@ -24,7 +24,7 @@ def test_source_fingerprint_tracks_edits(monkeypatch, tmp_path: Path) -> None:
 
 
 def test_maintain_check_skips_scan_when_the_fingerprint_matches(monkeypatch, tmp_path: Path) -> None:
-    (tmp_path / "operon").mkdir(parents=True)
+    (tmp_path / "operonsi").mkdir(parents=True)
     (tmp_path / "src/web").mkdir(parents=True)
     monkeypatch.setattr(registry, "source_root", lambda root=None: tmp_path)
     (tmp_path / registry.PACKAGE_INDEX).write_text("{}", encoding="utf-8")
@@ -43,7 +43,7 @@ def test_maintain_check_skips_scan_when_the_fingerprint_matches(monkeypatch, tmp
 
 
 def test_maintain_check_rescans_after_a_source_edit(monkeypatch, tmp_path: Path) -> None:
-    (tmp_path / "operon").mkdir(parents=True)
+    (tmp_path / "operonsi").mkdir(parents=True)
     (tmp_path / "src/web").mkdir(parents=True)
     (tmp_path / "src/task/step/steps").mkdir(parents=True)
     (tmp_path / "src/reader/readers").mkdir(parents=True)
@@ -64,7 +64,7 @@ def test_maintain_check_rescans_after_a_source_edit(monkeypatch, tmp_path: Path)
 
 
 def test_build_writes_the_fingerprint_cache(monkeypatch, tmp_path: Path) -> None:
-    (tmp_path / "operon").mkdir(parents=True)
+    (tmp_path / "operonsi").mkdir(parents=True)
     (tmp_path / "src/web").mkdir(parents=True)
     (tmp_path / "src/task/step/steps").mkdir(parents=True)
     (tmp_path / "src/reader/readers").mkdir(parents=True)

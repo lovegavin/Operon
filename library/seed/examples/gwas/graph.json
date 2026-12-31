@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "gwas_demo",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/gwas",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/gwas",
     "nodes": [
       {
         "id": "covar",
@@ -88,7 +88,7 @@
         "id": "missing_1",
         "kind": "operator",
         "operator": "missing",
-        "library": "operon-genetics",
+        "library": "operonsi-genetics",
         "library_version": "1.0.0",
         "title": "缺失值过滤",
         "position": {
@@ -107,7 +107,7 @@
         "id": "missing_2",
         "kind": "operator",
         "operator": "missing",
-        "library": "operon-genetics",
+        "library": "operonsi-genetics",
         "library_version": "1.0.0",
         "title": "缺失值过滤",
         "position": {
@@ -126,7 +126,7 @@
         "id": "maf_3",
         "kind": "operator",
         "operator": "maf",
-        "library": "operon-genetics",
+        "library": "operonsi-genetics",
         "library_version": "1.0.0",
         "title": "MAF",
         "position": {
@@ -145,7 +145,7 @@
         "id": "hwe_4",
         "kind": "operator",
         "operator": "hwe",
-        "library": "operon-genetics",
+        "library": "operonsi-genetics",
         "library_version": "1.0.0",
         "title": "HWE",
         "position": {
@@ -164,7 +164,7 @@
         "id": "ld_prune_5",
         "kind": "operator",
         "operator": "ld_prune",
-        "library": "operon-genetics",
+        "library": "operonsi-genetics",
         "library_version": "1.0.0",
         "title": "LD pruning",
         "position": {
@@ -184,7 +184,7 @@
         "id": "pca_6",
         "kind": "operator",
         "operator": "pca",
-        "library": "operon-genetics",
+        "library": "operonsi-genetics",
         "library_version": "1.0.0",
         "title": "PCA",
         "position": {
@@ -203,7 +203,7 @@
         "id": "transpose_7",
         "kind": "operator",
         "operator": "transpose",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "维度转置",
         "position": {
@@ -224,7 +224,7 @@
         "id": "rename_dim_8",
         "kind": "operator",
         "operator": "rename_dim",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "重命名维度",
         "position": {
@@ -243,7 +243,7 @@
         "id": "concat_9",
         "kind": "operator",
         "operator": "concat",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "合并数据",
         "position": {
@@ -261,7 +261,7 @@
         "id": "regress_10",
         "kind": "operator",
         "operator": "regress",
-        "library": "operon-genetics",
+        "library": "operonsi-genetics",
         "library_version": "1.0.0",
         "title": "回归分析",
         "position": {
@@ -285,7 +285,7 @@
         "id": "correction_11",
         "kind": "operator",
         "operator": "correction",
-        "library": "operon-genetics",
+        "library": "operonsi-genetics",
         "library_version": "1.0.0",
         "title": "FDR",
         "position": {
@@ -306,7 +306,7 @@
         "id": "attach_info_12",
         "kind": "operator",
         "operator": "attach_info",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "附加注释",
         "position": {
@@ -328,7 +328,7 @@
         "id": "manhattan_13",
         "kind": "operator",
         "operator": "manhattan",
-        "library": "operon-plots",
+        "library": "operonsi-plots",
         "library_version": "1.0.0",
         "title": "曼哈顿图",
         "position": {
@@ -355,7 +355,7 @@
         "id": "scatter_14",
         "kind": "operator",
         "operator": "scatter",
-        "library": "operon-plots",
+        "library": "operonsi-plots",
         "library_version": "1.0.0",
         "title": "散点图",
         "position": {
@@ -382,7 +382,7 @@
         "id": "histogram_15",
         "kind": "operator",
         "operator": "histogram",
-        "library": "operon-plots",
+        "library": "operonsi-plots",
         "library_version": "1.0.0",
         "title": "直方图",
         "position": {
@@ -408,7 +408,7 @@
         "id": "describe_16",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {

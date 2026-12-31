@@ -8,8 +8,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from operon import pool_client  # noqa: E402
-from operon.pool_broker import BrokerServer, PoolBroker  # noqa: E402
+from operonsi import pool_client  # noqa: E402
+from operonsi.pool_broker import BrokerServer, PoolBroker  # noqa: E402
 
 
 def test_admission_is_idempotent_and_query_reports_missing(tmp_path):

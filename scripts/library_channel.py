@@ -7,11 +7,11 @@ from pathlib import Path
 import re
 import tempfile
 
-from operon.libraries import official
+from operonsi.libraries import official
 from scripts import library_logs, library_tree
 
 TAG = official.TAG
-TITLE = "Operon 算子库 · Operator Libraries"
+TITLE = "OperonSI 算子库 · Operator Libraries"
 HISTORY = "## 更新记录 · History"
 MARKER = official.MARKER
 SUMS = "SHA256SUMS.txt"
@@ -31,14 +31,30 @@ def checksums(data, pin, *, restore=False):
     return data
 
 
+def read_snapshot(release):
+    """Read the original channel without making it eligible for append or maintenance."""
+    from scripts.stage_library_set import ARCHIVE_PIN, SOURCE_UPGRADES
+
+    body = (release["body"] or "").replace("\r\n", "\n")
+    if "<!-- operon-set:" not in body:
+        return current(release)
+    assets = official.archived_assets(release)
+    wheels = {name: a for name, a in assets.items() if name.endswith(".whl")}
+    if official.ARCHIVE_PIN != ARCHIVE_PIN or wheels.keys() != set(SOURCE_UPGRADES.values()):
+        raise ValueError("Changed historical library attachments")
+    return ARCHIVE_PIN, {**wheels, **{k: assets[v] for k, v in names(ARCHIVE_PIN).items()}}
+
+
 def current(release):
     """Resolve the active snapshot and reject a missing or ambiguous historical asset."""
     body = (release["body"] or "").replace("\r\n", "\n")
     if release["tag_name"] != TAG or body.count(HISTORY) != 1:
         raise ValueError("Unexpected cumulative release page")
+    if "<!-- operon-set:" in body or "<!-- operon-logs:" in body:
+        raise ValueError("Historical library channel is read-only")
     pins = MARKER.findall(body.split(HISTORY)[1])
     expected = {key for pin in pins for key in names(pin).values()}
-    if not pins or len(expected) != len(pins) * len(SNAPSHOTS):
+    if not pins or len(pins) != body.count("<!-- operonsi-set:") or len(expected) != len(pins) * len(SNAPSHOTS):
         raise ValueError("Missing or duplicate library snapshot")
     expected.update(official.tree_name(pin) for pin in pins)
     assets = {a["name"]: a for a in release["assets"]}
@@ -49,6 +65,10 @@ def current(release):
                    for a in assets.values())):
         raise ValueError("Incomplete cumulative release history")
     selected = {key: a for key, a in assets.items() if key.endswith(".whl")}
+    if not selected:
+        raise ValueError("Missing official package")
+    for filename in selected:
+        official.identity(filename)
     selected.update({k: assets[v] for k, v in names(pins[0]).items()})
     return pins[0], selected
 
@@ -81,7 +101,7 @@ def page(repo, report, tree, logs):
                  (files["inventory.json"], "inventory.json"), (files[SUMS], SUMS)]
         metadata = " · ".join(f"[{text}]({root}/download/{TAG}/{name})" for name, text in links)
         marker = json.dumps(index[pin], separators=(",", ":"), sort_keys=True)
-        header.extend([f"<!-- operon-set:{pin} -->\n<!-- operon-logs:{pin} {marker} -->",
+        header.extend([f"<!-- operonsi-set:{pin} -->\n<!-- operonsi-logs:{pin} {marker} -->",
                        f'<details><summary>📁 {row["date"]} UTC · {pin[:8]}</summary>',
                        library_tree.label(row["change"]), " · ".join(row["added"]),
                        f'[CHANGELOG.md]({row["logs"]["release"]}) · [form-info.md]({row["logs"]["form-info"]})',
@@ -97,7 +117,7 @@ def refresh_logs(client, folder, *, baseline, latest, archives):
 
     if (client.repo != delivery.REPOSITORY or not delivery.APP_TAG.fullmatch(latest)
             or baseline["name"] != TITLE or baseline["draft"] or baseline["prerelease"]
-            or "<!-- operon-logs:" in baseline["body"]):
+            or "<!-- operonsi-logs:" in baseline["body"]):
         raise ValueError("Expected the original public release before log maintenance")
     pin, assets = current(baseline)
     report = json.loads((folder / "inventory.json").read_bytes())

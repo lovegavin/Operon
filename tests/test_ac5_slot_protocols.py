@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from operon import analysis
-from operon.accounts import Accounts
+from operonsi import analysis
+from operonsi.accounts import Accounts
 
 
 @pytest.mark.parametrize("level", ["graph", "node", "operator"])

@@ -38,7 +38,7 @@ from src.task.step.steps._plot_helpers import save_figure, setup_style, figure_r
 
 class ForestPlotStep(Step):
     """Draw a forest plot of hazard ratios."""
-    provider = 'operon-plots'
+    provider = 'operonsi-plots'
     parameters_file = 'forest_plot.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -116,7 +116,8 @@ class ForestPlotStep(Step):
                 f"got {sort_by!r}"
             )
 
-        cov_axis = form.dims.index(dim)
+        if dim == stat_dim:
+            raise StepError("forest_plot: expected distinct axes")
         stat_axis = form.dims.index(stat_dim)
         stat_labels = form.labels.get(stat_dim, {})
 
@@ -154,6 +155,10 @@ class ForestPlotStep(Step):
             pos_to_label.get(i, f"#{i}") for i in range(hr.shape[0])
         ]
 
+        if ((low > high) | (hr <= 0) | (low <= 0) | (high <= 0)).any():
+            raise StepError("forest_plot: positive ratios and ordered interval endpoints required")
+        if ((p < 0) | (p > 1)).any():
+            raise StepError("forest_plot: invalid probability")
         valid = (
             np.isfinite(hr)
             & np.isfinite(low)
@@ -247,8 +252,7 @@ class ForestPlotStep(Step):
             ax.text(
                 x_right * 1.02, y, txt,
                 va="center", ha="left", fontsize=7,
-                transform=ax.get_yaxis_transform()
-                if False else ax.transData,
+                transform=ax.transData,
             )
 
         out_path = save_figure(fig, ctx, filename)

@@ -66,7 +66,7 @@ def _affine(header, order, pixdim, qform_code, sform_code):
 
 class NiftiReader(Reader):
     """Read single-file NIfTI-1 volumes as slices by flattened voxels."""
-    provider = "operon-readers"
+    provider = "operonsi-readers"
     parameters_file = "nifti_reader.NiftiReader.parameters.json"
     definition = {
         'protocol_revision': '1.0',
@@ -166,7 +166,7 @@ class NiftiReader(Reader):
             values = values * slope + intercept
         matrix = values[start:stop].reshape(stop - start, ny * nx)
         affine = _affine(header, order, pixdim, qform_code, sform_code)
-        description = header[148:228].split(b"\\x00")[0].decode("utf-8", "replace").strip()
+        description = header[148:228].rstrip(b"\x00").decode("utf-8", "replace").strip()
         intent = struct.unpack(order + "h", header[68:70])[0]
         cal_max = float(struct.unpack(order + "f", header[124:128])[0])
         cal_min = float(struct.unpack(order + "f", header[128:132])[0])

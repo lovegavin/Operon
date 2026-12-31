@@ -13,6 +13,7 @@ from xml.etree import ElementTree as ET
 import numpy as np
 import pytest
 
+from field_observations import ID, observations
 from src.core import StepError
 from test_seed_observation_statistics import _Context
 from test_source_file_measurements import _sha, _source
@@ -48,6 +49,24 @@ def _fixture(name, case):
     return f, params, values
 
 
+def _weather(name):
+    _, frame, _, _, details = observations("huairou")
+    stride = {"line": 3, "scatter": 8, "histogram": 1}[name]
+    rows = frame.iloc[::stride]
+    values = [[int(i), float(x)] for i, x in rows["TEMP"].items()]
+    ids = rows[ID].tolist()
+    _, params, _ = _fixture(name, "ordered")
+    params["title"] = "Huairou, March 2013"
+    if name == "histogram":
+        params.update(value_label="TEMP", bins=7, xlabel="Temperature (deg C)")
+    else:
+        params.update(x_label="elapsed", y_label="TEMP", xlabel="Elapsed hours", ylabel="Temperature (deg C)")
+    form = _matrix(values, ids, "feature", ["elapsed", "TEMP"], False)
+    source = dict(details["source"], stride_hours=stride, selection="Zero-based hour and temperature",
+                  sample_key=details["key"], selected_ids=ids)
+    return form, params, values, source
+
+
 def _reference(name, p, values):
     if name == "histogram":
         samples = [y for _, y in values if math.isfinite(y)]
@@ -55,10 +74,10 @@ def _reference(name, p, values):
         edges = [min(samples) + k * (max(samples) - min(samples)) / n for k in range(n + 1)]
         bars = [[a, b, sum(a <= y < b or y == b == edges[-1] for y in samples)] for a, b in zip(edges, edges[1:])]
         assert sum(row[2] for row in bars) == len(samples)
-        return bars, dict(n_valid=len(samples), value_label="height", bins=n, min=min(samples), max=max(samples),
+        return bars, dict(n_valid=len(samples), value_label=p["value_label"], bins=n, min=min(samples), max=max(samples),
                           mean=mean(samples), std=pstdev(samples))
     points = [[x, y] for x, y in values if math.isfinite(x) and math.isfinite(y)]
-    stats = dict(n_points=len(points), x_label="time", y_label="height")
+    stats = dict(n_points=len(points), x_label=p["x_label"], y_label=p["y_label"])
     if name == "line":
         stats["sorted"] = p["sort"]
     else:
@@ -75,7 +94,7 @@ def _axis(svg, axis):
             continue
         text, = group.findall(".//{*}text")
         location, = group.findall(".//{*}use")
-        ticks.append([float(text.text), float(location.get(axis))])
+        ticks.append([float(text.text.replace("−", "-")), float(location.get(axis))])
     assert len(ticks) >= 3
     (v0, a), (v1, b) = ticks[0], ticks[-1]
     delta = (b - a) / (v1 - v0)
@@ -158,16 +177,20 @@ def _record(record_property, proof, **kwargs):
 
 
 @pytest.mark.parametrize("name", WRITERS)
-@pytest.mark.parametrize("case", CASES)
+@pytest.mark.parametrize("case", (*CASES, "weather"))
 def test_read_back_original_plot_geometry(name, case, tmp_path, record_property):
     import matplotlib
 
     folder = tmp_path
-    if root := os.getenv("OPERON_TEST_PLOT_OUTPUT"):
+    if root := os.getenv("OPERONSI_TEST_PLOT_OUTPUT"):
         folder = Path(root) / (name + "-" + case)
         folder.mkdir()
     step, proof = _source(name)
-    f, params, values = _fixture(name, case)
+    if case == "weather":
+        f, params, values, source = _weather(name)
+    else:
+        f, params, values = _fixture(name, case)
+        source = None
     before = _snapshot(f)
     expected, stats = _reference(name, params, values)
     ctx = _Context(**deepcopy(params))
@@ -197,7 +220,8 @@ def test_read_back_original_plot_geometry(name, case, tmp_path, record_property)
             expected_data=expected, expected_stats=stats, observed_stats={k: report[k] for k in stats},
             reference="Python arithmetic, SVG tick calibration with ElementTree, Pillow PNG and SciPy components",
             limitations="Linear axes and distinct x. Row identity and original precision are lost. PDF page box only.",
-            files=digests, **readback)
+            files=digests, provenance=source, lost=["row identifiers", "source precision", "axis annotations"],
+            **readback)
 
 
 @pytest.mark.parametrize("name", WRITERS)

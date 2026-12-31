@@ -64,7 +64,7 @@ def predict_sasa(model, sequence: str, *, num_steps: int) -> np.ndarray:
 
 
 class Esm3SasaPredictionStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "esm3_sasa_prediction.Esm3SasaPredictionStep.parameters.json"
 
     definition = {

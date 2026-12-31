@@ -117,13 +117,13 @@ def test_writable_root_falls_back_when_the_declaration_is_read_only(
     resource.id = "esm2"
     root = resource_api._writable_root(
         _StubFetch(pathlib.Path("/proc/definitely-not-writable")), resource, None, seen.append)
-    assert root == home / ".local" / "share" / "operon" / "resources" / "esm2"
+    assert root == home / ".local" / "share" / "operonsi" / "resources" / "esm2"
     assert root.is_dir()
     assert seen and seen[0].startswith("ROOT ")
 
 
 def test_git_fetch_reports_a_missing_git(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.delenv("OPERON_GIT", raising=False)
+    monkeypatch.delenv("OPERONSI_GIT", raising=False)
     monkeypatch.setattr(resource_api.shutil, "which", lambda name: None)
     with pytest.raises(RuntimeError, match="git 不可用"):
         resource_api._git_fetch({"url": "https://example.com/x.git"}, tmp_path / "t",
@@ -262,7 +262,7 @@ def test_operation_registry_roundtrip() -> None:
 
 class _StubResource:
     id = 'openfold'
-    env = 'OPERON_OPENFOLD_PATH'
+    env = 'OPERONSI_OPENFOLD_PATH'
     downloads: list = []
 
 
@@ -295,7 +295,7 @@ class _StubService:
 
 
 def test_environment_map_follows_the_library_manifest(monkeypatch) -> None:
-    from operon import environments
+    from operonsi import environments
     monkeypatch.setattr(environments, 'load', lambda: {
         'openfold': {'operators': ['openfold_predict', 'openfold_score'],
                      'readers': ['openfold_reader']},
@@ -313,7 +313,7 @@ def test_used_by_combines_the_environment_variable_and_the_resource_id(monkeypat
     monkeypatch.setattr(resource_api, '_modules', lambda service: (tmp_path, common, None, None))
     monkeypatch.setattr(resource_api, '_manifest', lambda root: root / 'resources.json')
     monkeypatch.setattr(resource_api, '_used_by_map',
-                        lambda root, release, probes: {'OPERON_OPENFOLD_PATH': ['openfold_predict'],
+                        lambda root, release, probes: {'OPERONSI_OPENFOLD_PATH': ['openfold_predict'],
                                                        'openfold': ['openfold_reader']})
     monkeypatch.setattr(resource_api, '_link_roots', lambda common: [])
     monkeypatch.setattr(resource_api, '_expected_files', lambda common, resource: [])
@@ -342,7 +342,7 @@ def test_a_resource_whose_id_is_an_environment_belongs_to_it(monkeypatch, tmp_pa
 
 
 def test_environment_map_tolerates_a_library_without_owner_lists(monkeypatch) -> None:
-    from operon import environments
+    from operonsi import environments
     monkeypatch.setattr(environments, 'load', lambda: {})
     assert resource_api._environment_map(object()) == {}
 
@@ -352,7 +352,7 @@ def test_snapshot_attaches_environments(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(resource_api, '_modules', lambda service: (tmp_path, common, None, None))
     monkeypatch.setattr(resource_api, '_manifest', lambda root: root / 'resources.json')
     monkeypatch.setattr(resource_api, '_used_by_map',
-                        lambda root, release, probes: {'OPERON_OPENFOLD_PATH': ['openfold_predict', 'plain_operator']})
+                        lambda root, release, probes: {'OPERONSI_OPENFOLD_PATH': ['openfold_predict', 'plain_operator']})
     monkeypatch.setattr(resource_api, '_link_roots', lambda common: ['/data/links'])
     monkeypatch.setattr(resource_api, '_expected_files', lambda common, resource: ['openfold'])
     monkeypatch.setattr(resource_api, '_link_state',
@@ -430,7 +430,7 @@ def test_resource_components_measures_a_shared_payload_by_path(tmp_path: Path) -
     (root / 'uniref30_2302' / 'uniref30_2302_db.dbtype').write_bytes(b'db')
     resource = common.Resource.from_entry({
         'id': 'demo', 'title': 'demo', 'kind': 'database', 'url': '', 'install': '',
-        'env': 'OPERON_DEMO_DB', 'roots': [str(root)],
+        'env': 'OPERONSI_DEMO_DB', 'roots': [str(root)],
         'files': ['uniref30_2302/uniref30_2302_db',
                   'uniref30_2302/uniref30_2302_db.dbtype'],
         'units': [{'name': 'uniref30_2302', 'path': 'uniref30_2302'},
@@ -684,7 +684,7 @@ def test_an_explicit_old_file_alias_counts_as_present(tmp_path: Path) -> None:
     (root / 'pdb_seqres' / 'pdb_seqres_2022_09_28.fasta').write_bytes(b'old')
     resource = common.Resource.from_entry({
         'id': 'demo', 'title': 'demo', 'kind': 'database', 'url': '', 'install': '',
-        'env': 'OPERON_DEMO_PATH', 'roots': [str(root)], 'files': ['pdb_seqres/pdb_seqres.txt'],
+        'env': 'OPERONSI_DEMO_PATH', 'roots': [str(root)], 'files': ['pdb_seqres/pdb_seqres.txt'],
     })
 
     assert common.file_exists(root, 'pdb_seqres/pdb_seqres.txt') is True
@@ -700,7 +700,7 @@ def test_resource_from_entry_keeps_unit_file_sizes_for_planned_bytes() -> None:
 
     entry = {
         'id': 'demo', 'title': 'demo', 'kind': 'model', 'url': '', 'install': '',
-        'env': 'OPERON_DEMO_PATH', 'roots': ['.'], 'files': ['a.bin'],
+        'env': 'OPERONSI_DEMO_PATH', 'roots': ['.'], 'files': ['a.bin'],
         'downloads': [{'url': 'https://example.com/a.bin', 'path': 'a.bin'}],
         'units': [{'name': 'afdb', 'files': [
             {'path': 'a.bin', 'bytes': 10},
@@ -719,7 +719,7 @@ def test_resource_from_entry_keeps_unit_file_sizes_for_planned_bytes() -> None:
 def test_modules_resolve_a_namespaced_provider_layout(tmp_path: Path) -> None:
     """Library-mode installs namespace providers; helpers must still import."""
     plugins = tmp_path / "plugins"
-    steps = plugins / "code" / "operon_library_operon_core" / "steps"
+    steps = plugins / "code" / "operonsi_library_operonsi_core" / "steps"
     steps.mkdir(parents=True)
     (steps / "_resources_common.py").write_text("VALUE = 'common'\n", encoding="utf-8")
     (steps / "resource_fetch.py").write_text("VALUE = 'fetch'\n", encoding="utf-8")

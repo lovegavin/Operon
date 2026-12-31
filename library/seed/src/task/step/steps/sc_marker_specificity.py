@@ -16,7 +16,7 @@ STATS = ["top_cluster", "specificity_tau", "max_mean", "max_detected_fraction", 
 class ScMarkerSpecificityStep(Step):
     """Rank genes by how specifically they mark one cluster."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "sc_marker_specificity.parameters.json"
     definition = {
         'protocol_revision': '1.0',

@@ -3,13 +3,13 @@ from contextlib import contextmanager
 from dataclasses import replace
 import json
 
-from operon.cluster.executors.ssh_pool import CAPABILITY, SSHPoolExecutor
-from operon.cluster.receipts import Dispatch
+from operonsi.cluster.executors.ssh_pool import CAPABILITY, SSHPoolExecutor
+from operonsi.cluster.receipts import Dispatch
 from test_cluster_invocation import prepared_payload
 
 
 def dispatch():
-    return Dispatch('command', 'attempt', 'run', 'unit', 'host1', 'ssh', 'operon-key',
+    return Dispatch('command', 'attempt', 'run', 'unit', 'host1', 'ssh', 'operonsi-key',
                     'alice', 'controller', 4, json.dumps(prepared_payload()))
 
 
@@ -36,7 +36,7 @@ def test_old_receipt_looks_up_same_key_on_same_host_without_resubmit():
     result = executor.reconcile(attempt)
     assert result.state == 'running' and result.host_fence == 71
     assert [item[0] for item in host.calls] == ['cluster.plan.lookup']
-    assert {item[1]['request_key'] for item in host.calls} == {'operon-key'}
+    assert {item[1]['request_key'] for item in host.calls} == {'operonsi-key'}
     assert {item[1]['controller_epoch'] for item in host.calls} == {5}
     assert {item[0] for item in leases} == {'host1'}
     assert leases[-1][1] == 'lifecycle'

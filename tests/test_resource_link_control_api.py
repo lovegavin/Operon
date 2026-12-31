@@ -3,7 +3,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from operon.headless import create_headless_app
+from operonsi.headless import create_headless_app
 from src.web.service import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def connect(client, app, scopes):
     response = client.post('/api/agent/connect',
-                           headers={'X-Operon-Bridge': app.state.bridge.secret},
+                           headers={'X-OperonSI-Bridge': app.state.bridge.secret},
                            json={'name': 'resource-link-test', 'scopes': scopes})
     assert response.status_code == 200, response.text
     return {'Authorization': 'Bearer ' + response.json()['token']}

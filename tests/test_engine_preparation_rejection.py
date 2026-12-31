@@ -9,14 +9,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.cluster.host import HostControllerEndpoint, stopped_attempt_proof
-from operon.contracts.base import ContractError
-from operon.engine import supervisor as supervisor_module
-from operon.engine.executor import ExecutionContext, ProcessExecutor
-from operon.engine.fs import atomic_json
-from operon.engine.supervisor import (LaunchSpec, PreparationRejectedError, ProcessSupervisor,
+from operonsi.cluster.host import HostControllerEndpoint, stopped_attempt_proof
+from operonsi.contracts.base import ContractError
+from operonsi.engine import supervisor as supervisor_module
+from operonsi.engine.executor import ExecutionContext, ProcessExecutor
+from operonsi.engine.fs import atomic_json
+from operonsi.engine.supervisor import (LaunchSpec, PreparationRejectedError, ProcessSupervisor,
                                       SupervisorError, identity_alive)
-from operon.environment_store import EnvironmentStore
+from operonsi.environment_store import EnvironmentStore
 from test_engine_pool import make, submit
 
 

@@ -107,7 +107,7 @@ def init_config(path: Path, port: int) -> None:
     config = {
         "listen_host": "0.0.0.0",
         "listen_port": port,
-        "username": "operon",
+        "username": "operonsi",
         "password": secrets.token_urlsafe(24),
         "allow_hosts": DEFAULT_ALLOW_HOSTS,
         "allow_ports": [443],
@@ -257,7 +257,7 @@ async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, con
                 outcome = "unauthorized"
                 writer.write(
                     b"HTTP/1.1 407 Proxy Authentication Required\r\n"
-                    b'Proxy-Authenticate: Basic realm="operon-github", charset="UTF-8"\r\n'
+                    b'Proxy-Authenticate: Basic realm="operonsi-github", charset="UTF-8"\r\n'
                     b"Content-Length: 21\r\n"
                     b"Connection: close\r\n\r\n"
                     b"proxy authentication\n"
@@ -298,7 +298,7 @@ async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, con
                 await respond(writer, "502 Bad Gateway", f"cannot reach {host}:{port}: {exc}")
                 return
 
-            writer.write(b"HTTP/1.1 200 Connection Established\r\nProxy-Agent: operon-github-proxy\r\n\r\n")
+            writer.write(b"HTTP/1.1 200 Connection Established\r\nProxy-Agent: operonsi-github-proxy\r\n\r\n")
             await writer.drain()
             outcome = "tunnel"
 

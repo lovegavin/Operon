@@ -116,7 +116,7 @@ describe("api", () => {
     expect(session.token).toBe("tok_1");
     expect(api.getToken()).toBe("tok_1");
     expect(api.getAccount()).toEqual({ name: "gavin", role: "owner" });
-    expect(JSON.stringify(storage.getItem("operon-v0-account"))).not.toContain("secret");
+    expect(JSON.stringify(storage.getItem("operonsi-v0-account"))).not.toContain("secret");
     const body = JSON.parse(String(calls[0]?.init?.body));
     expect(body).toEqual({ account: "gavin", password: "secret" });
   });
@@ -170,7 +170,7 @@ describe("login view", () => {
       <LoginView bootstrapRequired busy={false} error="" onSubmit={() => undefined} />,
     );
     expect(html).toContain("还没有管理员账号");
-    expect(html).toContain("operon account bootstrap-token");
+    expect(html).toContain("operonsi account bootstrap-token");
     expect(html).toContain('type="password"');
     expect(html).not.toContain("sessionStorage");
   });
@@ -267,7 +267,7 @@ describe("command catalog", () => {
     expect(errors).toEqual([
       "缺少必填参数 name",
       "缺少必填参数 version",
-      "该命令需要一次性 ticket（由 operon elevated issue 签发）",
+      "该命令需要一次性 ticket（由 operonsi elevated issue 签发）",
     ]);
   });
 

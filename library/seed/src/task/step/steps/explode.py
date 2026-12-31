@@ -33,7 +33,7 @@ from src.task.step.base import Step
 
 class ExplodeStep(Step):
     """Expand a multi-valued info field into separate positions."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'explode.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -159,13 +159,12 @@ class ExplodeStep(Step):
             if not new_axis_info[dim]:
                 del new_axis_info[dim]
 
-        encoders = new_info.get("encoders", {})
-        if dim in encoders and field in encoders[dim]:
-            encoders[dim] = {
-                k: v for k, v in encoders[dim].items() if k != field
-            }
-            if not encoders[dim]:
-                del encoders[dim]
+        # Retain codes for annotations that still describe the expanded positions.
+        encoders = dict(new_info.get("encoders", {}))
+        if dim in encoders:
+            retained = {k: v for k, v in encoders.pop(dim).items() if k in new_axis_info.get(dim, [])}
+            if retained:
+                encoders[dim] = retained
             if encoders:
                 new_info["encoders"] = encoders
             else:

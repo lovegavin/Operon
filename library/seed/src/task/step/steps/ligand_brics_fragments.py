@@ -33,7 +33,7 @@ def _fragment_heavy_atoms(smiles: str) -> int:
 
 
 class LigandBricsFragmentsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     """BRICS retrosynthetic fragment counts and heavy-atom statistics."""
     parameters_file = "ligand_brics_fragments.LigandBricsFragmentsStep.parameters.json"
     definition = {

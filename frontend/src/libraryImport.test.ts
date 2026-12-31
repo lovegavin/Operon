@@ -4,16 +4,21 @@ import {
   libraryInstallSummary, refreshedCount,
 } from './libraryImport';
 
-const LEGACY = 'This library bundle uses the legacy 8.x format.\nInstall an operon-library-v0.0.x bundle built for Operon 5.0.0.';
+const LEGACY = 'This library bundle uses the legacy 8.x format.\nInstall an operonsi-library-v0.0.x bundle built for OperonSI 5.0.0.';
 
 describe('library bundle classification', () => {
   it('recognises the 5.0.0 library and route collection names', () => {
-    expect(isLibraryBundleFile('operon-library-v0.0.0.operon-library.zip')).toBe(true);
-    expect(isLibraryBundleFile('operon-library-v0.0.0.operon-library.zip'.toUpperCase())).toBe(true);
+    expect(isLibraryBundleFile('operonsi-library-v0.0.0.operon-library.zip')).toBe(true);
+    expect(isLibraryBundleFile('operonsi-library-v0.0.0.operon-library.zip'.toUpperCase())).toBe(true);
     expect(isLibraryBundleFile('some_operator-1.2.0-py3-none-any.whl')).toBe(false);
+    expect(isRouteLibraryFile('operonsi-routes-v0.0.0.zip')).toBe(true);
+    expect(isRouteLibraryFile('operonsi-routes-main-v0.1.0.zip')).toBe(true);
+    expect(isRouteLibraryFile('operonsi-routes-fork1-v0.0.0.zip')).toBe(true);
     expect(isRouteLibraryFile('operon-routes-v0.0.0.zip')).toBe(true);
-    expect(isRouteLibraryFile('operon-routes-main-v0.1.0.zip')).toBe(true);
-    expect(isRouteLibraryFile('operon-routes-fork1-v0.0.0.zip')).toBe(true);
+    expect(isRouteLibraryFile('OPERON-ROUTES-MAIN-V0.1.0.ZIP')).toBe(true);
+    expect(isRouteLibraryFile('operon-routes-main-v0.1.0.operon.zip')).toBe(false);
+    expect(isRouteLibraryFile('operonsi-routes-main-v0.1.0.operon.zip')).toBe(false);
+    expect(isRouteLibraryFile('operon-routes-main-v0.1.0.whl')).toBe(false);
     expect(isRouteLibraryFile('routes.zip')).toBe(false);
     expect(isRouteLibraryFile('route.operon.zip')).toBe(false);
     expect(isRouteArchiveFile('routes.zip')).toBe(true);

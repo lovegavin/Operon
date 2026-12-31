@@ -13,7 +13,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class RunsTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Runs test with a median (or explicit) threshold."""
     parameters_file = 'runs_test.RunsTestStep.parameters.json'
     definition = {

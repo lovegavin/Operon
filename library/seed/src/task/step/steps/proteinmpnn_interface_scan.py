@@ -47,7 +47,7 @@ def parse_cutoffs(text: str) -> list[float]:
 
 
 class ProteinmpnnInterfaceScanStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "proteinmpnn_interface_scan.ProteinmpnnInterfaceScanStep.parameters.json"
 
     definition = {

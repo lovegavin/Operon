@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Restriction digest of phage lambda and pBR322",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/restriction_digest",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/restriction_digest",
     "nodes": [
       {
         "id": "lambda",
@@ -53,7 +53,7 @@
         "id": "restriction_digest_1",
         "kind": "operator",
         "operator": "restriction_digest",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "restriction_digest",
         "position": {
@@ -77,7 +77,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -102,7 +102,7 @@
         "id": "restriction_fragment_stats_3",
         "kind": "operator",
         "operator": "restriction_fragment_stats",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "restriction_fragment_stats",
         "position": {
@@ -125,7 +125,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -150,7 +150,7 @@
         "id": "restriction_digest_5",
         "kind": "operator",
         "operator": "restriction_digest",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "restriction_digest",
         "position": {
@@ -174,7 +174,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -199,7 +199,7 @@
         "id": "restriction_fragment_stats_7",
         "kind": "operator",
         "operator": "restriction_fragment_stats",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "restriction_fragment_stats",
         "position": {
@@ -222,7 +222,7 @@
         "id": "export_results_8",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

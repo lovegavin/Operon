@@ -7,13 +7,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon import environment_install, environments
-from operon.remote import server
+from operonsi import environment_install, environments
+from operonsi.remote import server
 
 
 def manifest(root: Path) -> Path:
-    (root / 'operon').mkdir(parents=True, exist_ok=True)
-    (root / 'operon' / 'environments.json').write_text(
+    (root / 'operonsi').mkdir(parents=True, exist_ok=True)
+    (root / 'operonsi' / 'environments.json').write_text(
         json.dumps({'version': 1, 'environments': {
             'demo': {'python': '3.11', 'imports': []},
             'other': {'python': '3.11', 'imports': []},
@@ -174,13 +174,13 @@ def test_environment_log_returns_tail(tmp_path):
 
 def test_environment_log_reads_the_log_the_installer_writes(tmp_path):
     directory = tmp_path / 'studio'
-    logs = directory / 'environments' / '.operon-environment-logs'
+    logs = directory / 'environments' / '.operonsi-environment-logs'
     logs.mkdir(parents=True)
     (logs / 'demo.log').write_text('one\ntwo\nthree', encoding='utf-8')
     service = SimpleNamespace(directory=directory)
     result = server.environment_log(service, 'demo', 2)
     assert result['text'].splitlines() == ['two', 'three']
-    assert result['path'].endswith('.operon-environment-logs/demo.log')
+    assert result['path'].endswith('.operonsi-environment-logs/demo.log')
 
 
 def test_manager_wrappers_route_remote_methods():
@@ -256,7 +256,7 @@ def test_remote_manager_forwards_environment_repair() -> None:
 
 
 def test_server_environment_repair_requires_an_installed_environment(tmp_path, monkeypatch):
-    from operon.documents import CommandError
+    from operonsi.documents import CommandError
 
     fake, external = make_service(tmp_path, monkeypatch)
     with pytest.raises(CommandError) as failure:

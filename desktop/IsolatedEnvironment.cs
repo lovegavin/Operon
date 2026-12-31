@@ -1,14 +1,14 @@
 using System.Diagnostics;
 
-namespace Operon.Desktop;
+namespace OperonSI.Desktop;
 
 internal static class IsolatedEnvironment
 {
     internal static void Configure(ProcessStartInfo start, string install)
     {
         foreach (var key in start.Environment.Keys.ToArray())
-            if (key.StartsWith("OPERON_", StringComparison.OrdinalIgnoreCase) ||
-                key.StartsWith("OPERON_", StringComparison.OrdinalIgnoreCase) ||
+            if (key.StartsWith("OPERONSI_", StringComparison.OrdinalIgnoreCase) ||
+                key.StartsWith("OPERONSI_", StringComparison.OrdinalIgnoreCase) ||
                 key.StartsWith("PYTHON", StringComparison.OrdinalIgnoreCase) ||
                 key.StartsWith("CONDA", StringComparison.OrdinalIgnoreCase) ||
                 key is "VIRTUAL_ENV" or "R_HOME" or "R_LIBS" or "R_LIBS_USER" or "R_PROFILE" or "R_ENVIRON" or

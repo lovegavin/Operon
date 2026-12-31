@@ -11,7 +11,7 @@ from ._matrix_common import grouped
 
 
 class PermutationTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'permutation_test.PermutationTestStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

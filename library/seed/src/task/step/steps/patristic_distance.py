@@ -13,7 +13,7 @@ from src.task.step.steps._phylo_common import load_tree, tip_distances
 class PatristicDistanceStep(Step):
     """Sum of branch lengths along the path between every pair of tips."""
 
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'patristic_distance.PatristicDistanceStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

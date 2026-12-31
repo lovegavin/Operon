@@ -20,7 +20,7 @@ _FIELDS = {
 
 
 class ChainCoverageSummaryStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
 
     definition = {
         'protocol_revision': '1.0',

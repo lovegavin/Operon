@@ -8,7 +8,7 @@
     "platform": {"type": "string", "default": "CUDA"},
     "device": {"type": "string", "default": "0"},
     "forcefield": {"type": "string", "default": "amber14-all.xml"},
-    "python_executable": {"type": "string", "default": "/public/home/lihj/Operon/managed-v1/environments/alphafold2/bin/python"},
+    "python_executable": {"type": "string", "default": "/public/home/lihj/OperonSI/managed-v1/environments/alphafold2/bin/python"},
     "timeout_seconds": {"type": "number", "default": 900},
     "filename": {"type": "string", "default": "relaxed.pdb", "pattern": "^[A-Za-z0-9._-]+\\.pdb$"},
     "atom_dim": {"type": "string", "default": "atom"},

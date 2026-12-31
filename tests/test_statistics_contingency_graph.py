@@ -5,9 +5,9 @@ import json
 
 import pytest
 
-from operon import analysis
-from operon.capsules import frozen, interpreter, validation
-from operon.libraries import install_library, uninstall_library
+from operonsi import analysis
+from operonsi.capsules import frozen, interpreter, validation
+from operonsi.libraries import install_library, uninstall_library
 from scripts import build_statistics_library as stats
 from test_analysis_surfaces import analysts
 from test_official_form_formats import official, workspace
@@ -27,7 +27,7 @@ def graph(name, version=stats.LIBRARY["version"], correction=False):
     g["graph_id"] = name
     reader, *rest = g["nodes"]
     reader["params"].update(columns=",".join(reversed(TABLE)), representation="counts")
-    binding = dict(library_id="operon-statistics", library_version=version, operator_id="statistics." + name)
+    binding = dict(library_id="operonsi-statistics", library_version=version, operator_id="statistics." + name)
     test = dict(id=name, operator=binding, inputs={"form": "read_table.form"}, params=parameters(name, correction))
     for node in rest:
         if node["id"] in stats.ADJUSTMENTS:

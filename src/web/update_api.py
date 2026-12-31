@@ -13,7 +13,7 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from operon import updates
+from operonsi import updates
 
 
 def _identity(service):

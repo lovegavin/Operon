@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from operon_sdk import Step
-from operon_sdk.protocol import Descriptor, describe_operator
+from operonsi_sdk import Step
+from operonsi_sdk.protocol import Descriptor, describe_operator
 from src.task.operator_catalog import build_catalog
 
 
@@ -72,17 +72,28 @@ def test_invalid_display_types_are_rejected(field, value):
         describe_operator(bound_fixture(cls))
 
 
-def test_new_bundled_operators_have_declared_categories_and_icons():
-    from operon.packages import load_entry
+def test_provider_sources_have_verified_categories_and_icons():
+    from operonsi_sdk.declarations import compile_declaration, source_declarations, verify_declaration
+    from operonsi.packages import load_entry
 
     root = Path(__file__).resolve().parents[1]
-    manifest = json.loads((root / "library/seed/operon/builtin_packages.json").read_text(encoding="utf-8"))
+    manifest = json.loads((root / "library/seed/operonsi/builtin_packages.json").read_text(encoding="utf-8"))
     descriptors = {d["id"]: d for p in manifest["packages"] for d in p["descriptors"]}
     expected = {"annotate": "data", "explode": "data", "order_axis": "data",
                 "pivot": "data", "prioritize": "data", "enrich_go": "analysis",
                 "enrichment_plot": "visualization"}
     for name, category in expected.items():
-        descriptor = descriptors[name]
+        indexed = descriptors[name]
+        module = indexed["entry_point"].split(":")[0]
+        provider = root / "library/seed"
+        path = provider / (module.replace(".", "/") + ".py")
+        source, = (d for d in source_declarations(path, module) if d["entry_point"] == indexed["entry_point"])
+        descriptor = compile_declaration(source, provider)
+        verify_declaration(descriptor)
+        assert descriptor["id"] == indexed["id"] == name
+        if indexed["code_sha"] != descriptor["code_sha"]:
+            with pytest.raises(ValueError, match="Implementation code hash mismatch"):
+                load_entry(indexed)
         cls = load_entry(descriptor)
         assert descriptor["category"] == cls.category == category
         assert descriptor["icon"] == cls.icon

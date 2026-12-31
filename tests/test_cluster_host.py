@@ -1,9 +1,9 @@
 """Real local host-store/pool tests; not the two-compute-host K09 gate."""
 import pytest
 
-from operon.engine.state import StateStore
-from operon.engine.contracts import StaleAttemptError
-from operon.pool_service import PoolClient, PoolClientError, PoolControlServer
+from operonsi.engine.state import StateStore
+from operonsi.engine.contracts import StaleAttemptError
+from operonsi.pool_service import PoolClient, PoolClientError, PoolControlServer
 from test_pool_service import pool, graph_for
 
 
@@ -36,7 +36,7 @@ def envelope(workspace, **changes):
 
 
 def test_host_rejects_submissions_before_validation_or_claim_and_preserves_history(pool):
-    from operon.documents import CommandError
+    from operonsi.documents import CommandError
     service, _, workspace, _ = pool
     server = PoolControlServer(service, token='cluster-token', controller_id='configured').start()
     client = PoolClient(server.address, 'cluster-token', capabilities=server.capabilities())

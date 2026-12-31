@@ -13,7 +13,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class ShapiroFranciaStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Shapiro-Francia W test with the standard normalizing approximation."""
     parameters_file = 'shapiro_francia.ShapiroFranciaStep.parameters.json'
     definition = {

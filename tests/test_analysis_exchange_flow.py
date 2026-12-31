@@ -2,9 +2,13 @@
 
 from hashlib import sha256
 import json
+import os
+from pathlib import Path
 import subprocess
+import sys
 
-from test_codex_portable_peer_live import Initiator
+from operonsi.accounts import Accounts
+from operonsi.capsules import exchange
 from test_iris_table_capsule import DATA, FIELDS, _bars, _check_groups, _expected, _graph, _json, _reference
 
 
@@ -41,7 +45,7 @@ def _reject_rebuilt_plan(app, plan, scenario):
         files["graph.json"] = _json(graph)
     manifest = {key: sha256(value.encode()).hexdigest() for key, value in files.items()}
     capsule = "cap_" + _digest(manifest)
-    payload = _json(dict(capsule_id=capsule, files=files, manifest=manifest)).encode()
+    payload = exchange.pack(_json(dict(capsule_id=capsule, files=files, manifest=manifest)).encode())
     assert capsule != json.loads(plan)["capsule_id"]
     analysis_cli(app, "inspect-capsule", "--plan-stdin", stdin=payload, error="invalid_plan")
     analysis_cli(app, "import-capsule", "--plan-stdin", "--capsule", capsule, stdin=payload, error="invalid_plan")
@@ -81,13 +85,18 @@ def export_cli(app, capsule, revision, record=None):
     args = ("--run", record["run_id"]) if record else ()
     bundle = analysis_cli(app, "export-capsule", "--capsule", capsule, *args)
     assert bundle["capsule_id"] == capsule and bundle["revision"] == revision
-    assert set(bundle["files"]) == ({"plan.json", "record.json"} if record else {"plan.json"})
+    assert set(bundle["files"]) == ({exchange.NAME, "record.json"} if record else {exchange.NAME})
     files = {}
     for name, info in bundle["files"].items():
-        payload = info["content"].encode("utf-8")
-        assert info["media_type"] == "application/json"
+        if name == exchange.NAME:
+            assert info["media_type"] == exchange.MEDIA_TYPE and info["encoding"] == "base64"
+            payload = exchange.decode(info["content"])
+            files[exchange.PLAN] = exchange.unpack(payload)
+        else:
+            assert info["media_type"] == "application/json"
+            payload = info["content"].encode("utf-8")
+            files[name] = payload
         assert info["bytes"] == len(payload) and info["sha256"] == sha256(payload).hexdigest()
-        files[name] = payload
     plan = json.loads(files["plan.json"])
     assert plan["capsule_id"] == capsule and plan["manifest"]["graph.json"] == revision
     assert set(plan) == {"capsule_id", "manifest", "files"}
@@ -124,7 +133,7 @@ def replay_cli(app, original, plan, reference, *, capsule_file=None):
     before = analysis_cli(app, "list")
     assert before["graphs"] == [] and all(row["capsule_id"] != capsule for row in before["capsules"])
     source = ("--capsule-file", str(capsule_file)) if capsule_file else ("--plan-stdin",)
-    payload = b"" if capsule_file else plan
+    payload = b"" if capsule_file else exchange.pack(plan)
     preview = analysis_cli(app, "inspect-capsule", *source, stdin=payload)
     frozen = json.loads(plan)
     assert preview["capsule_id"] == capsule and preview["revision"] == revision
@@ -165,11 +174,31 @@ def replay_cli(app, original, plan, reference, *, capsule_file=None):
     return replay, report
 
 
-def test_cli_handoff_of_iris_plan_and_separate_reference(tmp_path, monkeypatch, record_property):
-    for key in ("OPERON_TEST_INITIATOR_ARCHIVE", "OPERON_TEST_INITIATOR_SHA256"):
-        monkeypatch.delenv(key, raising=False)
-    source = Initiator(tmp_path / "source", lambda name, value: record_property("source_" + name, value))
-    destination = Initiator(tmp_path / "destination", lambda name, value: record_property("dest_" + name, value))
+class _SourceRoot:
+    """Isolated source CLI with a provisioned ordinary account under docs/protocol/identity.md."""
+
+    def __init__(self, root):
+        self.root = root
+        self.cwd = Path(__file__).resolve().parents[1]
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("OPERONSI_")}
+        self.cli = [sys.executable, "-B", "-X", "utf8", "-m", "operonsi.entry", "--root", str(root)]
+        accounts = Accounts(root / "data", root / "secrets")
+        accounts.create("owner", "owner")
+        self.analyst = accounts.create("alice", "agent")["password"]
+
+    def call(self, *args, stdin=""):
+        proc = subprocess.run([*self.cli, "--json", *args], cwd=self.cwd, env=self.env, timeout=60,
+                              input=stdin.encode(), capture_output=True)
+        assert proc.returncode == 0
+        return json.loads(proc.stdout)
+
+    def login(self, user, password):
+        assert self.call("login", "--user", user, "--password-stdin", stdin=password + "\n")["logged_in"]
+
+
+def test_cli_handoff_of_iris_plan_and_separate_reference(tmp_path, record_property):
+    source = _SourceRoot(tmp_path / "源 root")
+    destination = _SourceRoot(tmp_path / "目标 root")
     spec = json.loads((DATA / "expected.json").read_bytes())["iris"]
     raw = (DATA / spec["file"]).read_bytes()
     assert sha256(raw).hexdigest() == spec["sha256"]
@@ -219,11 +248,13 @@ def test_cli_handoff_of_iris_plan_and_separate_reference(tmp_path, monkeypatch, 
         changed = json.loads(plan)
         changed["files"]["graph.json"] += " "
         for damaged in (_json(changed).encode(), _duplicate_key(plan, b'"manifest":{', b"graph.json")):
-            analysis_cli(destination, "inspect-capsule", "--plan-stdin", stdin=damaged, error="invalid_plan")
-            analysis_cli(destination, "import-capsule", "--plan-stdin", *location, stdin=damaged, error="invalid_plan")
+            analysis_cli(destination, "inspect-capsule", "--plan-stdin", stdin=exchange.pack(damaged), error="invalid_plan")
+            analysis_cli(destination, "import-capsule", "--plan-stdin", *location, stdin=exchange.pack(damaged), error="invalid_plan")
+        analysis_cli(destination, "inspect-capsule", "--plan-stdin", stdin=plan, error="invalid_plan")
+        analysis_cli(destination, "import-capsule", "--plan-stdin", *location, stdin=plan, error="invalid_plan")
         other = "cap_" + "0" * 64
         analysis_cli(destination, "import-capsule", "--plan-stdin", "--capsule", other,
-                     stdin=plan, error="capsule_changed")
+                     stdin=exchange.pack(plan), error="capsule_changed")
         assert analysis_cli(destination, "list") == {"graphs": [], "capsules": []}
         assert not list((destination.root / "data/analysis").glob("*/capsules/*"))
 
@@ -236,7 +267,7 @@ def test_cli_handoff_of_iris_plan_and_separate_reference(tmp_path, monkeypatch, 
         for invalid in (_json(damaged_record).encode(), own["record.json"], foreign,
                         _duplicate_key(reference, b'"record":{', b"revision")):
             analysis_cli(destination, "compare", *comparison, stdin=invalid, error="invalid_reference")
-        assert analysis_cli(destination, "import-capsule", "--plan-stdin", *location, stdin=plan) == built
+        assert analysis_cli(destination, "import-capsule", "--plan-stdin", *location, stdin=exchange.pack(plan)) == built
         assert analysis_cli(destination, "list") == dict(graphs=[], capsules=[dict(built, runs=[replay["run_id"]])])
         assert export_cli(destination, capsule, revision, replay) == own
     finally:
@@ -248,6 +279,6 @@ def test_cli_handoff_of_iris_plan_and_separate_reference(tmp_path, monkeypatch, 
         source.call("logout")
     record_property("cli_exchange", _json(dict(
         iris_sha256=spec["sha256"], plan_unchanged=True, replay=report, intermediate_difference=difference,
-        rejected_plans=["blank_column", "same_column", "unapproved_source", "digest", "duplicate_key", "id_changed"],
+        rejected_plans=["plain_json", "blank_column", "same_column", "unapproved_source", "digest", "duplicate_key", "id_changed"],
         rejected_references=["digest", "local_run", "changed_input", "duplicate_key"],
         same_revision_other_input=second)))

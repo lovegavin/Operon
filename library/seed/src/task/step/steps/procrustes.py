@@ -11,7 +11,7 @@ from ._ext_common import labels_in_order, require_dims
 
 
 class ProcrustesStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'procrustes.ProcrustesStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

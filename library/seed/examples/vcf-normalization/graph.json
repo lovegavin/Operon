@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "vcf_normalization",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/vcf_normalization",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/vcf_normalization",
     "nodes": [
       {
         "id": "part_a",
@@ -114,7 +114,7 @@
         "id": "vcf_normalize_1",
         "kind": "operator",
         "operator": "vcf_normalize",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "VCF normalise",
         "position": {
@@ -133,7 +133,7 @@
         "id": "vcf_concat_2",
         "kind": "operator",
         "operator": "vcf_concat",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "vcf_concat",
         "position": {
@@ -150,7 +150,7 @@
         "id": "vcf_merge_3",
         "kind": "operator",
         "operator": "vcf_merge",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "vcf_merge",
         "position": {

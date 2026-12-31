@@ -19,6 +19,7 @@ from src.core import Form, StepError
 from src.core.forms.metadata import project_metadata
 from src.task.context import Context
 from src.task.step.base import Step
+from ._observed_values import observed_data
 
 
 def _ordered(labels: dict) -> list[str]:
@@ -26,13 +27,14 @@ def _ordered(labels: dict) -> list[str]:
 
 
 def _boxcox(values: np.ndarray, lam: float) -> np.ndarray:
-    if abs(lam) < 1e-12:
+    if lam == 0.0:
         return np.log(values)
-    return (np.power(values, lam) - 1.0) / lam
+    with np.errstate(over="ignore"):
+        return np.expm1(lam * np.log(values)) / lam
 
 
 class BoxCoxStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Box-Cox transform each feature, optionally estimating lambda."""
     parameters_file = 'box_cox.BoxCoxStep.parameters.json'
     definition = {
@@ -74,7 +76,10 @@ class BoxCoxStep(Step):
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         out_name = ctx.step_params.get("output", self.name)
-        shift = float(ctx.step_params.get("shift", 0.0))
+        shift = ctx.step_params.get("shift", 0.0)
+        if type(shift) not in (int, float) or not np.isfinite(shift):
+            raise StepError("box_cox: shift must be a finite number")
+        shift = float(shift)
 
         if sample_dim not in form.dims or feature_dim not in form.dims:
             raise StepError(
@@ -87,7 +92,9 @@ class BoxCoxStep(Step):
             raise StepError(f"{self.name}: shift must be >= 0, got {shift}")
 
         axis = form.dims.index(sample_dim)
-        values = np.moveaxis(np.asarray(form.data), axis, 0).astype(np.float64)
+        if form.data.ndim != 2:
+            raise StepError("box_cox: expected a two-dimensional matrix")
+        values = np.moveaxis(observed_data(form), axis, 0)
         samples = _ordered(form.labels[sample_dim])
         features = _ordered(form.labels[feature_dim])
         if values.shape != (len(samples), len(features)):
@@ -105,9 +112,7 @@ class BoxCoxStep(Step):
             column = values[:, j]
             keep = np.isfinite(column)
             if not np.any(keep):
-                lambdas[feature] = float("nan")
-                n_valid[feature] = 0
-                continue
+                raise StepError(f"box_cox: feature {feature!r} has no observed values")
             work = column[keep] + shift
             if np.any(work <= 0.0):
                 raise StepError(
@@ -121,6 +126,8 @@ class BoxCoxStep(Step):
                 )
             lam = explicit.get(feature)
             if lam is None:
+                if work.min() == work.max():
+                    raise StepError(f"box_cox: cannot estimate a lambda on constant feature {feature!r}")
                 try:
                     lam = float(stats.boxcox_normmax(work, method="mle"))
                 except Exception as exc:
@@ -131,7 +138,10 @@ class BoxCoxStep(Step):
                 raise StepError(
                     f"{self.name}: lambda for {feature!r} is not finite"
                 )
-            transformed[keep, j] = _boxcox(work, float(lam))
+            y = _boxcox(work, float(lam))
+            if not np.isfinite(y).all() or np.any(np.abs(y) > np.finfo(np.float32).max):
+                raise StepError(f"box_cox: result outside finite float32 range for {feature!r}")
+            transformed[keep, j] = y
             lambdas[feature] = float(lam)
             n_valid[feature] = int(work.size)
 
@@ -185,14 +195,9 @@ class BoxCoxStep(Step):
                 )
             out: dict[str, float] = {}
             for key, value in raw.items():
-                if isinstance(value, bool):
+                if type(value) not in (int, float):
                     raise StepError(f"{self.name}: lambda for {key!r} must be numeric")
-                try:
-                    number = float(value)
-                except (TypeError, ValueError) as exc:
-                    raise StepError(
-                        f"{self.name}: lambda for {key!r} must be numeric"
-                    ) from exc
+                number = float(value)
                 if not np.isfinite(number):
                     raise StepError(f"{self.name}: lambda for {key!r} must be finite")
                 out[str(key)] = number

@@ -37,7 +37,7 @@ _DIRECTIONS = ("up", "down", "both")
 
 
 class OraStep(Step):
-    provider = 'operon-expression'
+    provider = 'operonsi-expression'
     parameters_file = 'ora.OraStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

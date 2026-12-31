@@ -4,14 +4,16 @@ from __future__ import annotations
 import numpy as np
 
 from src.core import Form, StepError
+from src.core.forms.metadata import project_metadata
 from src.task.context import Context
 from src.task.step.base import Step
 
-from ._ext_common import labels_in_order, reorder
+from ._ext_common import labels_in_order
+from ._observed_values import observed_matrix
 
 
 class VarimaxRotationStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Orthogonal varimax rotation, matching ``stats::varimax``."""
     parameters_file = 'varimax_rotation.VarimaxRotationStep.parameters.json'
     definition = {
@@ -53,11 +55,13 @@ class VarimaxRotationStep(Step):
         variable_dim = ctx.step_params.get("variable_dim", "variable")
         factor_dim = ctx.step_params.get("factor_dim", "factor")
         out_name = ctx.step_params.get("output", self.name)
-        normalize = bool(ctx.step_params.get("normalize", True))
-        eps = float(ctx.step_params.get("eps", 1e-5))
-        if eps <= 0:
-            raise StepError("varimax_rotation: eps must be positive")
-        loadings = reorder(form, variable_dim, factor_dim)
+        normalize = ctx.step_params.get("normalize", True)
+        eps = ctx.step_params.get("eps", 1e-5)
+        if type(normalize) is not bool:
+            raise StepError("varimax_rotation: normalize must be boolean")
+        if type(eps) not in (float, int) or not np.isfinite(eps) or eps <= 0:
+            raise StepError("varimax_rotation: eps must be finite and positive")
+        loadings = observed_matrix(form, variable_dim, factor_dim, "varimax_rotation")
         if loadings.shape[1] < 2:
             raise StepError("varimax_rotation: at least two factors are required")
         if not np.isfinite(loadings).all():
@@ -66,7 +70,7 @@ class VarimaxRotationStep(Step):
         working = loadings.astype(np.float64).copy()
         scales = None
         if normalize:
-            scales = np.sqrt(np.sum(working ** 2, axis=1))
+            scales = np.hypot.reduce(working, axis=1)
             if np.any(scales <= 0):
                 raise StepError(
                     "varimax_rotation: every variable must have a non-zero loading vector"
@@ -83,19 +87,27 @@ class VarimaxRotationStep(Step):
             u, singular, vt = np.linalg.svd(cross)
             rotation = u @ vt
             new_criterion = float(np.sum(singular))
-            if new_criterion < criterion * (1.0 + eps):
-                break
+            if not np.isfinite(new_criterion) or new_criterion == 0:
+                raise StepError("varimax_rotation: degenerate rotation criterion")
+            converged = new_criterion < criterion * (1.0 + eps)
             criterion = new_criterion
+            if converged:
+                break
+        else:
+            raise StepError("varimax_rotation: iteration limit reached before convergence")
 
         rotated = working @ rotation
         if scales is not None:
             rotated = rotated * scales[:, None]
+        if np.max(np.abs(rotated)) > np.finfo(np.float32).max:
+            raise StepError("varimax_rotation: loadings outside output range")
         rotated = rotated.astype(np.float32)
 
         variables = labels_in_order(form, variable_dim)
         factors = labels_in_order(form, factor_dim)
         if len(variables) != n_variables or len(factors) != n_factors:
             raise StepError("varimax_rotation: labels do not match input shape")
+        info, axes = project_metadata(form, keep_dims=[variable_dim], derived=True)
         out = Form(
             data=rotated,
             dims=[variable_dim, factor_dim],
@@ -103,14 +115,16 @@ class VarimaxRotationStep(Step):
                 variable_dim: {name: i for i, name in enumerate(variables)},
                 factor_dim: {name: i for i, name in enumerate(factors)},
             },
+            axis_info=axes,
             info={
+                **info,
                 "missing_code": np.nan,
                 "rotation": rotation.tolist(),
                 "ss_loadings": np.sum(rotated.astype(np.float64) ** 2, axis=0).tolist(),
                 "normalize": normalize,
                 "eps": eps,
                 "criterion": criterion,
-                "converged": criterion > 0,
+                "converged": True,
             },
         )
         out.validate()

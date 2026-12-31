@@ -6,9 +6,9 @@ import hashlib
 import json
 from pathlib import Path
 try:
-    from operon.bytecode import io_path
+    from operonsi.bytecode import io_path
 except ImportError:  # legacy application (<=3.1.0)
-    from operon.bytecode import io_path
+    from operonsi.bytecode import io_path
 
 import matplotlib
 matplotlib.use("Agg")

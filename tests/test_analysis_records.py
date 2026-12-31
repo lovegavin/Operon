@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from operon import analysis
-from operon.capsules import frozen, interpreter
+from operonsi import analysis
+from operonsi.capsules import frozen, interpreter
 from runtime_assets import install
 from test_frozen_interpreter import _expire_worker, runtime_root
 

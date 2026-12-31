@@ -13,7 +13,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class LillieTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Lilliefors (Kolmogorov-Smirnov) normality test."""
     parameters_file = 'lillie_test.LillieTestStep.parameters.json'
     definition = {

@@ -11,7 +11,7 @@ from ._influence66_common import influence_ols
 
 
 class StandardizedResidualsStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'standardized_residuals.StandardizedResidualsStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

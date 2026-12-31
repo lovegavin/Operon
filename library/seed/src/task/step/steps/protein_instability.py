@@ -14,7 +14,7 @@ _STABLE_CUTOFF = 40.0
 
 
 class ProteinInstabilityStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'protein_instability.ProteinInstabilityStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

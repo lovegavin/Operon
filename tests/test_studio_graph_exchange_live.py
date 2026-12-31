@@ -2,13 +2,12 @@
 
 import json
 from hashlib import sha256
-import time
 
 import pytest
 
-from operon.analysis import Workspace
-from operon.capsules import frozen
-from operon.capsules.exchange import unpack
+from operonsi.analysis import Workspace
+from operonsi.capsules import frozen
+from operonsi.capsules.exchange import unpack
 from runtime_assets import install
 from test_studio_analysis_live import live_studio, studio_chrome
 from test_studio_canvas_capsule_live import runtime
@@ -17,34 +16,45 @@ from test_studio_operator_catalog_live import official_library, tables
 
 
 FILE_DRIVER = DRIVER + r"""
-  const select = (input, content, filename) => {
-    const data = new win.DataTransfer();
-    data.items.add(new win.File([content], filename));
-    input.files = data.files;
-    input.dispatchEvent(new win.Event('change', {bubbles:true}));
+  const pick = () => q('.personal-picker[open]');
+  const storeFile = async (action, folder, name, status) => {
+    action();
+    await wait('choose personal destination', () => enabled(pick()?.querySelector('[data-accept]')));
+    check(pick().querySelector('code').textContent === folder, 'personal folder ' + folder);
+    edit(pick().querySelector('[data-name]'), name);
+    pick().querySelector('[data-accept]').click();
+    await wait('saved ' + name, () => !pick() && !q('#page-canvas').inert &&
+      status().textContent.includes(folder + name) && /SHA-256\s+[a-f0-9]{64}/.test(status().textContent));
+    return status().textContent.match(/SHA-256\s+([a-f0-9]{64})/)[1];
+  };
+  const exportGraph = name => storeFile(() => menuAction('export-graph'), '~/graphs/', name, () => c('result'));
+  const importGraph = async path => {
+    await selectImport(c('import-graph'), path);
+    await wait('import settled', () => !q('#page-canvas').inert);
   };
 """
 
 
 INVALID_BINDINGS = FILE_DRIVER + r"""
-  group();
+  await group();
   op('chart.bar').click();
   edit(port('groups'), 'n1.form', 'change');
   const saved = await saveGraph(), capsule = await build();
   const base = JSON.parse(saves[0].graph);
-  delete base.inputs.csv1.file;
-  node('input.csv1').click();
+  delete base.inputs.source1.file;
+  node('input.source1').click();
+  const originalFile = raw().value;
   let confirmations = 0;
   win.confirm = () => { confirmations++; return false; };
   const messages = [];
   const cases = [
     [g => g.nodes[1].params.groups = 'private-value', 'n2.params', 'n2.inputs', '输入端口', 'Bind'],
-    [g => g.nodes[1].params.format = 'private-value', 'n2.params', '', '没有参数', 'Declared parameters'],
+    [g => g.nodes[1].params.format = 'private-value', 'n2.params', '', '没有参数', 'no parameters'],
     [g => g.nodes[1].inputs.groups = 'n1.Form', 'n2.inputs.groups', 'n1.form', '大小写', 'including case'],
-    [g => delete g.nodes[1].inputs.groups, 'n2.inputs', 'groups', '需要连接', 'Required input ports'],
-    [g => g.nodes[1].operator.library_version = '0.0.1', 'n2', '0.0.1', '算子库', 'unavailable operator'],
+    [g => delete g.nodes[1].inputs.groups, 'n2.inputs', 'groups', '需要连接', 'all required ports'],
+    [g => g.nodes[1].operator.library_version = '0.0.1', 'chart.bar', '0.0.1', '算子库', 'Missing operators'],
     [g => g.outputs.bad = 'n1.form', 'graph.outputs.bad', 'n2.svg', '写出器', 'writer output'],
-    [g => g.nodes[0].inputs.csv = 'input.csv1.Form', 'n1.inputs.csv', 'input.<ID>', '点号', 'one period'],
+    [g => g.nodes[0].inputs.csv = 'input.source1.Form', 'n1.inputs.csv', 'input.<ID>', '点号', 'one period'],
     [g => g.outputs.bad = 'node.n2.svg', 'graph.outputs.bad', 'writer.port', '点号', 'one period'],
     [g => {
       g.nodes.push({...JSON.parse(JSON.stringify(g.nodes[0])), id: 'n0'});
@@ -56,7 +66,7 @@ INVALID_BINDINGS = FILE_DRIVER + r"""
   ];
   for (const locale of ['zh', 'en']) {
     if (q('#lang').value !== locale) {
-      await workspacePage('profile');
+      await workspacePage('preferences');
       edit(q('#lang'), locale, 'change');
       await workspacePage('canvas');
       await wait('translated draft', () => enabled(raw()) && enabled(c('submit')));
@@ -64,8 +74,7 @@ INVALID_BINDINGS = FILE_DRIVER + r"""
     for (const [mutate, where, target, zh, en] of cases) {
       const bad = JSON.parse(JSON.stringify(base));
       mutate(bad);
-      select(c('graph-file'), JSON.stringify(bad), 'invalid.opgraph');
-      await wait('failed import', () => !q('#page-canvas').inert);
+      await importGraph(await exchangeFixture(JSON.stringify(bad), '.opgraph'));
       const result = c('result'), message = result.textContent;
       check(!result.hidden && message.includes(where) && message.includes(target) &&
         message.includes(locale === 'zh' ? zh : en) && !message.includes('private-value'),
@@ -73,13 +82,13 @@ INVALID_BINDINGS = FILE_DRIVER + r"""
       if (bad.nodes[1].params.groups && bad.outputs.bad) {
         const lines = message.split('\n');
         check(lines.length === 4 && lines.every((s, i) => s.startsWith((i + 1) + '. ')) &&
-          lines[1].includes('n1.inputs.csv') && lines[1].includes('input.csv1') &&
+          lines[1].includes('n1.inputs.csv') && lines[1].includes('input.source1') &&
           lines[2].includes('n2.inputs.groups') && lines[2].includes('n1.form') &&
           lines[3].includes('n2.svg') && win.getComputedStyle(result).whiteSpace === 'pre-line',
           'separate binding errors in ' + locale + ' : ' + message);
       }
       messages.push(message);
-      check(revision() === saved && raw().value === original && enabled(c('submit')) &&
+      check(revision() === saved && raw().value === originalFile && enabled(c('submit')) &&
         !confirmations && saves.length === 1 && builds.length === 1, 'preserved original draft and preview');
     }
   }
@@ -100,16 +109,14 @@ def test_studio_explains_invalid_graph_bindings_in_both_languages(live_studio, t
 
 
 EXCHANGE = FILE_DRIVER + r"""
-  const privateName = 'private-original.csv', initial = '00000001,41\n';
+  const initial = '00000001,41\n';
   const incoming = '001,2\r\n1,8\r\n9007199254740993,4\r\n';
-  edit(raw(), initial);
-  edit(control('[data-input-name]'), privateName);
-  op('operon-seed.read_table').click();
-  edit(port('text'), 'input.csv1', 'change');
+  op('operonsi-seed.read_table').click();
+  const privateName = await bindFixture('text', initial);
   edit(param('format'), 'csv_no_header');
   edit(param('column_names'), 'id,value');
   edit(param('info_columns'), 'id');
-  op('operon-seed.to_csv').click();
+  op('operonsi-seed.to_csv').click();
   edit(port('form'), 'n1.form', 'change');
   edit(output('csv'), 'table');
   const old = await saveGraph(), oldCapsule = await build();
@@ -118,79 +125,71 @@ EXCHANGE = FILE_DRIVER + r"""
     if (path === '/api/execute' && init.body.includes('-graph"')) requests.push(init.body);
     return api.call(win, path, init);
   };
-  let href, name;
-  const anchorClick = win.HTMLAnchorElement.prototype.click;
-  win.HTMLAnchorElement.prototype.click = function() {
-    if (this.download.endsWith('.opgraph')) { href = this.href; name = this.download; }
-    return anchorClick.call(this);
-  };
-  menuAction('export-graph');
-  await wait('export done', () => !q('#page-canvas').inert);
-  check(href && name === 'branch.opgraph', 'download graph: ' + c('result').textContent);
-  const text = await (await win.fetch(href)).text(), docGraph = JSON.parse(text);
+  const name = 'branch.opgraph', path = '~/graphs/' + name;
+  const digest = await exportGraph(name);
+  const text = JSON.parse(requests.find(s => JSON.parse(s).command === 'workspace.save-graph')).args.graph;
+  const docGraph = JSON.parse(text);
   check(!text.includes(privateName) && !text.includes('00000001') &&
-    JSON.stringify(docGraph.inputs) === '{"csv1":{"type":"text"}}' &&
+    JSON.stringify(docGraph.inputs) === '{"source1":{"type":"text"}}' &&
     docGraph.outputs.table === 'n2.csv' && docGraph.nodes[1].inputs.form === 'n1.form',
     'logical graph, no source data or local names');
   check(revision() === old && enabled(c('submit')), 'export leaves built capsule available');
-  const upload = async (content, filename = name) => {
-    select(c('graph-file'), content, filename);
-    await wait('import complete', () => !q('#page-canvas').inert);
-  };
   let confirmations = 0;
   win.confirm = () => { confirmations++; return false; };
-  node('input.csv1').click();
-  for (const [content, filename] of [
-    [text, 'wrong.opcapsule'], [new Uint8Array([255]), name], [' '.repeat(65537), name],
-    [text.replace('n1.form', 'n1.removed'), name],
-    [text.replace('"type":"text"', '"type":"text","file":"leak.csv"'), name],
-  ]) {
-    await upload(content, filename);
-    check(revision() === old && raw().value === initial && enabled(c('submit')) &&
-      !c('result').hidden && !confirmations, 'reject invalid import without replacing draft');
-  }
-  const picker = c('graph-file');
-  check(picker.accept === '.opgraph', 'only graph files accepted');
-  let picked = false;
-  picker.onclick = event => { event.preventDefault(); picked = true; };
+  node('input.source1').click();
+  const picker = () => q('#server-input-picker[open]');
+  const wrong = await exchangeFixture(text, '.opcapsule');
   menuAction('import-graph');
-  check(picked, 'import launches graph picker');
-  await upload(text);
-  check(confirmations === 1 && revision() === old && raw().value === initial && enabled(c('submit')),
+  await wait('graph picker', () => enabled(picker()?.querySelector('[data-refresh]')));
+  check(picker().textContent.includes('.opgraph') && !picker().querySelector('input[type=file]') &&
+    !picker().textContent.includes(wrong.slice(2)), 'only graph files visible');
+  navigateServer(wrong);
+  await wait('wrong extension refused', () => enabled(picker()?.querySelector('[data-refresh]')));
+  picker().querySelector('[data-dismiss]').click();
+  for (const content of [new Uint8Array([255]), ' '.repeat(65537), text.replace('n1.form', 'n1.removed'),
+      text.replace('"type":"text"', '"type":"text","file":"leak.csv"')]) {
+    const invalid = await exchangeFixture(content, '.opgraph');
+    c('import-graph').click();
+    await wait('invalid graph picker', () => enabled(picker()?.querySelector('[data-refresh]')));
+    navigateServer(invalid);
+    await wait('invalid graph rejected', () => picker() ? enabled(picker().querySelector('[data-refresh]')) : !q('#page-canvas').inert);
+    if (picker()) picker().querySelector('[data-dismiss]').click();
+    check(revision() === old && raw().value === privateName && enabled(c('submit')) && !confirmations,
+      'reject invalid import without replacing draft');
+  }
+  await importGraph(path);
+  check(confirmations === 1 && revision() === old && raw().value === privateName && enabled(c('submit')),
     'cancel preserves the graph and original binding');
   win.confirm = () => { confirmations++; return true; };
-  const transfer = new win.DataTransfer();
-  transfer.items.add(new win.File(['\ufeff', text], 'shared.OPGRAPH'));
-  const drop = new win.DragEvent('drop', {dataTransfer:transfer, bubbles:true, cancelable:true});
-  check(!q('#canvas').dispatchEvent(drop), 'drop handled');
-  await wait('graph imported', () => !q('#page-canvas').inert);
+  await importGraph(path);
   check(confirmations === 2 && !revision() && !enabled(c('submit')) && !enabled(c('build')) &&
     c('undo').disabled && c('redo').disabled && saves.length === 1 && builds.length === 1,
     'unbound draft, no implicit save or build: ' + c('result').textContent);
-  node('input.csv1').click();
-  check(raw().value === '' && control('[data-input-name]').value !== privateName &&
-    !control('[data-input-file]').files.length && requests.every(s => !s.includes('00000001') && !s.includes(privateName)),
+  node('input.source1').click();
+  check(raw().value === '' && !control('input[type=file]') && enabled(raw()) &&
+    requests.every(s => !s.includes('00000001') && !s.includes(privateName)),
     'no old binding or local filename in exchange requests');
+  doc.getElementById('canvas-details').click();
   edit(c('graph-id'), 'received');
+  doc.getElementById('canvas-details').click();
   const saved = await saveGraph();
   check(!enabled(c('build')) && saved !== old, 'saved revision still needs a file');
-  node('input.csv1').click();
-  select(control('[data-input-file]'), incoming, 'receiver-local.csv');
+  node('input.source1').click();
+  await bindFixture('', incoming);
+  check(await saveGraph() === saved, 'binding is separate from exchange graph');
   await wait('file bound', () => enabled(c('build')));
   await perform('build');
   const capsule = c('result').textContent.trim();
   await wait('new preview', () => enabled(c('confirm-submit')));
-  check(capsule !== oldCapsule && JSON.parse(builds[1].inputs).csv1 === incoming, 'build only with replacement input');
+  check(capsule !== oldCapsule && !JSON.stringify(builds[1]).includes(incoming) && !JSON.stringify(builds[1]).includes(privateName), 'build only with replacement input');
   c('confirm-submit').click();
   await wait('CSV result', () => enabled(c('export')) && c('receipt').dataset.state === 'succeeded');
   const run = c('receipt').dataset.run;
   c('export').click();
-  await wait('separate downloads', () => c('downloads')?.querySelectorAll('a[download]').length === 2);
-  const downloads = Array.from(c('downloads').querySelectorAll('a[download]'));
-  check(downloads[0].download === capsule + '.opcapsule' && downloads[1].download === run + '.json',
-    'capsule and separate JSON record');
-  downloads.forEach(link => link.click());
-  await observe({old, oldCapsule, saved, capsule, run, name, text, incoming});
+  await wait('separate exports', () => enabled(c('download-plan')) && enabled(c('save-record')));
+  await storeFile(() => c('download-plan').click(), '~/capsules/', capsule + '.opcapsule', () => c('downloads'));
+  await storeFile(() => c('save-record').click(), '~/data/', run + '.json', () => c('downloads'));
+  await observe({old, oldCapsule, saved, capsule, run, name, text, incoming, digest});
 """
 
 
@@ -200,17 +199,16 @@ def test_studio_graph_rebind_capsule_and_independent_replay(
     observations, _, accounts, _ = live_studio
     seen = observations.get(timeout=55)
     assert "run" in seen, seen
-    folder = tmp_path / "Downloads"
+    folder = accounts.workspace_directory(accounts.data_root, "alice")
     cap, run = seen["capsule"], seen["run"]
-    graph, archive, reference = (folder / name for name in (seen["name"], cap + ".opcapsule", run + ".json"))
-    deadline = time.monotonic() + 10
-    while not all(f.is_file() for f in (graph, archive, reference)) and time.monotonic() < deadline:
-        time.sleep(.05)
-    assert graph.read_bytes() == seen["text"].encode("utf-8")
+    graph, archive = folder / "graphs" / seen["name"], folder / "capsules" / (cap + ".opcapsule")
+    reference = folder / "data" / (run + ".json")
+    assert sha256(graph.read_bytes()).hexdigest() == seen["digest"]
     portable = json.loads(graph.read_bytes())
-    assert portable["inputs"] == {"csv1": {"type": "text"}}
+    assert portable == json.loads(seen["text"])
+    assert portable["inputs"] == {"source1": {"type": "text"}}
     alice = Workspace(tmp_path / "data", accounts.list(only="alice")[0])
-    assert alice.show(seen["old"])["graph"]["inputs"]["csv1"]["file"] == "private-original.csv"
+    assert alice.show(seen["old"])["graph"]["inputs"]["source1"] == {"type": "text"}
     assert len(alice.list()["graphs"]) == len(alice.list()["capsules"]) == 2
     data = archive.read_bytes()
     plan = unpack(data)
@@ -242,7 +240,7 @@ def test_studio_graph_rebind_capsule_and_independent_replay(
 
 
 MULTI_INPUT = FILE_DRIVER + r"""
-  group();
+  await group();
   op('prices.count').click();
   edit(port('form'), 'n1.form', 'change');
   edit(output('rows'), 'count1');
@@ -250,10 +248,8 @@ MULTI_INPUT = FILE_DRIVER + r"""
   const exact = {limit:'9007199254740993', threshold:'5.0', zero:'-0.0', power:'5e-324'};
   for (const [key, value] of Object.entries(exact)) edit(param(key), value);
   edit(param('__proto__'), '9'.repeat(320));
-  addInput();
-  edit(raw(), replacement);
   op('table.group').click();
-  edit(port('csv'), 'input.csv2', 'change');
+  await bindFixture('csv', replacement);
   edit(param('group'), '门店');
   edit(param('value'), '金额');
   op('prices.count').click();
@@ -261,39 +257,27 @@ MULTI_INPUT = FILE_DRIVER + r"""
   edit(output('rows'), 'count2');
   edit(param('limit'), '10000000000000000000001');
   edit(param('threshold'), '1e20');
-  let href;
-  const download = win.HTMLAnchorElement.prototype.click;
-  win.HTMLAnchorElement.prototype.click = function() {
-    if (this.download.endsWith('.opgraph')) href = this.href;
-    return download.call(this);
-  };
-  const exported = async () => {
-    href = null;
-    menuAction('export-graph');
-    await wait('graph ready', () => !q('#page-canvas').inert);
-    check(href, 'missing export: ' + c('result').textContent);
-    return (await win.fetch(href)).text();
-  };
-  const text = await exported();
+  const digest = await exportGraph('multi.opgraph');
   win.confirm = () => true;
-  select(c('graph-file'), text, 'multi.OPGRAPH');
-  await wait('import complete', () => !q('#page-canvas').inert);
+  await importGraph('~/graphs/multi.opgraph');
   check(c('result').hidden && !revision(), 'import failed: ' + c('result').textContent);
   node('n2').click();
   for (const [key, value] of Object.entries(exact)) check(param(key).value === value, key);
   check(param('__proto__').value === '9'.repeat(320), 'large integer');
-  check(await exported() === text, 'changed graph after import and re-export');
+  check(await exportGraph('again.opgraph') === digest, 'changed graph after import and re-export');
   const saved = await saveGraph();
-  for (const [key, data] of [['csv2','门店,金额\r\n甲,1\r\n乙,2\r\n'], ['csv1','门店,金额\n单,10\n']]) {
+  for (const [key, data] of [['source2','门店,金额\r\n甲,1\r\n乙,2\r\n'], ['source1','门店,金额\n单,10\n']]) {
     node('input.' + key).click();
     check(!raw().value && !enabled(c('build')), 'unbound ' + key);
-    select(control('[data-input-file]'), data, 'same.csv');
+    check(enabled(raw()), 'no server file inherited from sender');
+    await bindFixture('', data);
   }
+  check(await saveGraph() === saved, 'save each private binding without changing the exchange graph');
   await wait('both files bound', () => enabled(c('build')));
   await perform('build');
   const cap = c('result').textContent.trim();
   check(/^cap_[a-f0-9]{64}$/.test(cap), 'build failed: ' + cap);
-  await observe({text, saved, cap});
+  await observe({digest, saved, cap});
 """
 
 
@@ -303,14 +287,18 @@ def test_studio_graph_exchange_keeps_numbers_aliases_and_independent_inputs(
     observations, _, accounts, _ = live_studio
     seen = observations.get(timeout=55)
     assert "saved" in seen, seen
+    folder = accounts.workspace_directory(accounts.data_root, "alice") / "graphs"
+    text = (folder / "multi.opgraph").read_bytes()
+    assert sha256(text).hexdigest() == seen["digest"] and (folder / "again.opgraph").read_bytes() == text
+    seen["text"] = text.decode("utf-8")
     ws = Workspace(tmp_path / "data", accounts.list(only="alice")[0])
     plan = json.loads((ws.capsules / seen["cap"] / "plan.json").read_bytes())
     graph, inputs, _ = frozen.verify(plan)
-    assert inputs == {"csv1": "门店,金额\n单,10\n", "csv2": "门店,金额\r\n甲,1\r\n乙,2\r\n"}
+    assert inputs == {"source1": "门店,金额\n单,10\n", "source2": "门店,金额\r\n甲,1\r\n乙,2\r\n"}
     assert graph == ws.show(seen["saved"])["graph"]
     assert graph["outputs"] == {"count1": "n2.rows", "count2": "n4.rows", "other": "n2.__proto__", "extra": "n2.__proto__"}
     assert ws.export_graph(plan["files"]["graph.json"])["document"] == seen["text"]
-    assert json.loads(seen["text"])["inputs"] == {"csv1": {"type": "text"}, "csv2": {"type": "text"}}
+    assert json.loads(seen["text"])["inputs"] == {"source1": {"type": "text"}, "source2": {"type": "text"}}
     record_property("multi_input", json.dumps({
         "graph_sha256": sha256(seen["text"].encode()).hexdigest(), "revision": seen["saved"], "capsule": seen["cap"],
         "inputs": {k: sha256(v.encode()).hexdigest() for k, v in inputs.items()},

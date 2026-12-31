@@ -81,7 +81,7 @@ def _load_truth(artifact, sample, region, min_qual, require_pass):
 class VcfConcordanceStep(Step):
     """Compare one sample's genotypes between a query and a truth VCF."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "vcf_concordance.parameters.json"
     definition = {
         'protocol_revision': '1.0',

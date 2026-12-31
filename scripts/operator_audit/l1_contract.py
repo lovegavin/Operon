@@ -33,7 +33,7 @@ from src.core.errors import StepError, ValidationError
 REPO = Path(__file__).resolve().parents[2]
 
 ROOT = Path(__file__).resolve().parents[2]
-PKG = ROOT / "library/seed/operon/builtin_packages.json"
+PKG = ROOT / "library/seed/operonsi/builtin_packages.json"
 
 COLUMN_HINTS = ["value", "x", "y", "score", "start", "end"]
 

@@ -11,13 +11,13 @@
 declare global {
   interface Window {
     /** Injected by the desktop shell (preload/init script) before the page loads. */
-    __OPERON_UI_TOKEN__?: unknown;
+    __OPERONSI_UI_TOKEN__?: unknown;
   }
 }
 
 function injectedToken(): string {
   if (typeof window === "undefined") return "";
-  const value = window.__OPERON_UI_TOKEN__;
+  const value = window.__OPERONSI_UI_TOKEN__;
   return typeof value === "string" ? value.trim() : "";
 }
 
@@ -34,7 +34,7 @@ export function hasSessionToken(): boolean {
 
 /** Studio UI reacts to this to reload the role after a login/logout. */
 function broadcastSessionChange(): void {
-  if (typeof window !== "undefined") window.dispatchEvent(new Event("operon:session-changed"));
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("operonsi:session-changed"));
 }
 
 export function setSessionToken(value: string): void {

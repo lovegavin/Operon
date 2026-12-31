@@ -7,9 +7,9 @@ import re
 
 import pytest
 
-from operon import _form_info, analysis, root_maintenance
-from operon.capsules import frozen, interpreter
-from operon.libraries import install_library, uninstall_library
+from operonsi import _form_info, analysis, root_maintenance
+from operonsi.capsules import frozen, interpreter
+from operonsi.libraries import install_library, uninstall_library
 from scripts import build_matrix_library as matrix, build_spatial_library as spatial, build_statistics_library as stats
 from scripts.build_official_library import LIBRARY
 from runtime_assets import install
@@ -26,7 +26,7 @@ from scripts import build_binomial_library as binomial
 from scripts import build_alignment_library as alignment
 from scripts import build_annotation_library as annotation
 from scripts import build_glm_library as glm
-from scripts import build_forecast_library as forecast
+from scripts import build_forecast_library as forecast, build_bivariate_library as bivariate
 from scripts import build_association_library as association
 from scripts import build_diagnostics_library as diagnostics
 from scripts import build_twosample_library as twosample
@@ -172,7 +172,8 @@ def test_sample_writes_accept_decimal_text_and_ignore_unrelated_passthrough():
     check_writes(form, selected=["batch"], inherited=["total"])
 
 
-def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_path, record_property):
+def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_path, record_property, monkeypatch):
+    monkeypatch.setattr(analysis, "TABLES", tmp_path / "absent")
     install_library(workspace.data, classification.build(tmp_path / "dist"))
     install_library(workspace.data, influence.build(tmp_path / "dist"))
     install_library(workspace.data, association.build(tmp_path / "dist"))
@@ -188,6 +189,7 @@ def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_pat
     install_library(workspace.data, annotation.build(tmp_path / "dist"))
     install_library(workspace.data, glm.build(tmp_path / "dist"))
     install_library(workspace.data, forecast.build(tmp_path / "dist"))
+    install_library(workspace.data, bivariate.build(tmp_path / "dist"))
     install_library(workspace.data, diagnostics.build(tmp_path / "dist"))
     install_library(workspace.data, twosample.build(tmp_path / "dist"))
     install_library(workspace.data, partition.build(tmp_path / "dist"))
@@ -212,7 +214,8 @@ def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_pat
         keys = [set(re.findall(r"(?<![A-Za-z_])info\.([a-z_]+)", text)) for text in help_info.values()]
         assert keys[0] == keys[1] and "missing_code" in keys[0] and keys[0] <= terms.keys()
         coverage[name] = dict(library=library, version=release, keys=sorted(keys[0]))
-    assert len(coverage) == len(listing["operators"]) == 117
+    assert len(coverage) == len(listing["operators"]) == 119
+    assert all(row["library"].startswith("operonsi-") for row in coverage.values())
     assert set().union(*(row["keys"] for row in coverage.values())) == terms.keys()
     for word in ("total", "spot", "transform", "normal_score"):
         hits = analysis.discover(data=workspace.data, query="info." + word)
@@ -224,101 +227,104 @@ def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_pat
 def test_official_uses_are_exactly_the_current_table(record_property):
     result = official_review()
     forward, reverse = result["by_operator"], result["by_keyword"]
-    assert len(forward) == 108 and all(any(entry.values()) for entry in forward.values())
+    assert len(forward) == 114 and all(any(entry.values()) for entry in forward.values())
+    def entry(module, name):
+        lib = module.LIBRARY
+        prefix = lib["name"].removeprefix("operonsi-")
+        return forward[f"{lib['name']}@{lib['version']}:{prefix}.{name}"]
+
     for name in diagnostics.METHODS:
-        changes = forward["operon-diagnostics@1.0.0:diagnostics." + name]
+        changes = entry(diagnostics, name)
         assert changes["writes"] == ["missing_code"]
         assert changes["updates"] == [] and changes["removes"] == ["encoders"]
     for name in glm.METHODS:
-        changes = forward["operon-glm@1.0.0:glm." + name]
+        changes = entry(glm, name)
         assert changes["writes"] == ["missing_code"] and changes["removes"] == ["encoders"]
         assert {"missing_code", "encoders", "representation", "transform"} <= set(changes["depends"])
-    for name in forecast.METHODS:
-        changes = forward["operon-forecast@1.0.0:forecast." + name]
-        assert changes["writes"] == ["missing_code"] and changes["removes"] == ["encoders"]
-        assert {"missing_code", "encoders", "representation", "transform"} <= set(changes["depends"])
-    expand = forward["operon-annotation@1.0.0:annotation.expand"]
+    for library in (forecast, bivariate):
+        for name in library.METHODS:
+            changes = entry(library, name)
+            assert changes["writes"] == ["missing_code"] and changes["removes"] == ["encoders"]
+            assert {"missing_code", "encoders", "representation", "transform"} <= set(changes["depends"])
+    expand = forward["operonsi-annotation@1.0.0:annotation.expand"]
     assert expand["updates"] == expand["removes"] == ["encoders"]
     assert {"spot", "row", "col", "x", "y", "total", "missing_code", "encoders"} <= set(expand["depends"])
-    join = forward["operon-alignment@1.0.0:alignment.join"]
+    join = forward["operonsi-alignment@1.0.0:alignment.join"]
     assert join["writes"] == ["missing_code"] and join["updates"] == ["encoders", "representation"]
     assert {"transform", "representation", "normal_score"} <= set(join["removes"])
-    interval = forward["operon-binomial@1.0.0:binomial.interval"]
+    interval = forward["operonsi-binomial@1.0.0:binomial.interval"]
     assert interval["writes"] == ["missing_code", "representation"]
     assert interval["updates"] == interval["removes"] == ["encoders"]
     assert {"missing_code", "encoders", "representation", "transform"} <= set(interval["depends"])
     for name in posthoc.METHODS:
-        use = forward["operon-posthoc@1.0.0:posthoc." + name]
+        use = entry(posthoc, name)
         assert use["writes"] == ["missing_code", "representation"] and use["removes"] == ["encoders"]
         assert {"missing_code", "encoders", "representation", "transform"} <= set(use["depends"])
     for name in probability.METHODS:
-        use = forward["operon-probability@1.0.0:probability." + name]
+        use = entry(probability, name)
         assert use["writes"] == ["missing_code", "representation"] and use["updates"] == ["encoders"]
         assert use["removes"] == (["encoders"] if name == "fisher_combined" else [])
-    regression = forward["operon-partial@1.0.0:partial.pearson"]
+    regression = forward["operonsi-partial@1.0.0:partial.pearson"]
     assert regression["writes"] == ["missing_code", "representation"]
     assert regression["removes"] == ["encoders"] and "missing_code" in regression["depends"]
-    matrix_info = forward["operon-similarity@1.0.0:similarity.sample_matrix"]
+    matrix_info = forward["operonsi-similarity@1.0.0:similarity.sample_matrix"]
     assert matrix_info["writes"] == ["missing_code", "representation"]
     assert "encoders" in matrix_info["updates"] and "transform" in matrix_info["removes"]
-    mask = forward["operon-grayscale@1.0.0:grayscale.otsu_mask"]
+    mask = forward["operonsi-grayscale@1.0.0:grayscale.otsu_mask"]
     assert mask["writes"] == ["missing_code", "transform"]
     assert "encoders" in mask["depends"] and mask["updates"] == mask["removes"] == []
     for name in calibration.METHODS:
-        changes = forward["operon-calibration@1.0.0:calibration." + name]
+        changes = entry(calibration, name)
         assert changes["writes"] == ["missing_code"]
         assert changes["updates"] == [] and changes["removes"] == ["encoders"]
     for name in agreement.METHODS:
-        changes = forward["operon-agreement@1.0.0:agreement." + name]
+        changes = entry(agreement, name)
         assert changes["writes"] == ["missing_code"]
         assert changes["updates"] == [] and changes["removes"] == ["encoders", "representation"]
     for name in association.METHODS:
-        changes = forward["operon-association@1.0.0:association." + name]
+        changes = entry(association, name)
         assert changes["writes"] == ["missing_code"]
         assert changes["updates"] == [] and changes["removes"] == ["encoders", "representation"]
     for name in twosample.METHODS:
-        changes = forward["operon-twosample@1.0.0:twosample." + name]
+        changes = entry(twosample, name)
         assert changes["writes"] == ["missing_code", "representation"]
         assert changes["updates"] == [] and changes["removes"] == ["encoders"]
     for name in influence.TITLES:
-        changes = forward["operon-influence@1.0.0:influence." + name]
+        changes = entry(influence, name)
         assert changes["writes"] == ["missing_code"]
         assert changes["updates"] == [] and changes["removes"] == ["encoders"]
     for name in classification.TITLES:
-        changes = forward["operon-classification@1.0.1:classification." + name]
+        changes = entry(classification, name)
         assert changes["writes"] == ["missing_code"]
         assert changes["updates"] == [] and changes["removes"] == ["encoders"]
     for name in partition.TITLES:
-        changes = forward["operon-partition@" + partition.LIBRARY["version"] + ":partition." + name]
+        changes = forward["operonsi-partition@" + partition.LIBRARY["version"] + ":partition." + name]
         assert changes["writes"] == ["missing_code"]
         assert changes["updates"] == [] and changes["removes"] == ["encoders"]
     for name in stats.COLUMN_TESTS:
-        changes = forward["operon-statistics@" + stats.LIBRARY["version"] + ":statistics." + name]
+        changes = forward["operonsi-statistics@" + stats.LIBRARY["version"] + ":statistics." + name]
         assert changes["writes"] == ["missing_code", "representation"]
         assert changes["updates"] == [] and changes["removes"] == ["encoders"]
     for name in (*stats.EXACT, *stats.CONTINGENCY):
-        changes = forward["operon-statistics@" + stats.LIBRARY["version"] + ":statistics." + name]
+        changes = forward["operonsi-statistics@" + stats.LIBRARY["version"] + ":statistics." + name]
         assert changes["writes"] == ["missing_code", "representation"]
         assert changes["updates"] == changes["removes"] == ["encoders"]
     for name in stats.ADJUSTMENTS:
-        changes = forward["operon-statistics@" + stats.LIBRARY["version"] + ":statistics." + name]
+        changes = forward["operonsi-statistics@" + stats.LIBRARY["version"] + ":statistics." + name]
         assert changes["writes"] == ["missing_code", "transform"]
         assert changes["updates"] == ["encoders"] and changes["removes"] == ["encoders", "representation"]
     assert reverse.keys() == _form_info.catalog().keys()
     for name, entries in reverse.items():
         assert entries == {identity: [action for action, fields in actions.items() if name in fields]
                            for identity, actions in forward.items() if any(name in fields for fields in actions.values())}
-    seed = "operon-seed@" + LIBRARY["version"] + ":operon-seed."
+    seed = "operonsi-seed@" + LIBRARY["version"] + ":operonsi-seed."
     formats = result["readers_and_writers"]
-    tables = "tables@" + analysis.table_library()["library_version"] + ":"
-    reference = "operon-spatial@" + spatial.LIBRARY["version"] + ":spatial.read_reference"
-    mtx = "operon-matrix@" + matrix.LIBRARY["version"] + ":matrix."
+    reference = "operonsi-spatial@" + spatial.LIBRARY["version"] + ":spatial.read_reference"
+    mtx = "operonsi-matrix@" + matrix.LIBRARY["version"] + ":matrix."
     assert formats[mtx + "read_mtx"]["writes"] == ["missing_code", "representation", "total"]
     assert formats[mtx + "to_mtx"]["depends"] == [
         "lower", "method", "missing_code", "normal_score", "representation", "total", "transform", "upper"]
-    assert formats.keys() == {seed + "read_table", seed + "to_csv", reference, mtx + "read_mtx", mtx + "to_mtx",
-                              tables + "table.group", tables + "table.m49_region",
-                              tables + "chart.bar", tables + "report.summary"}
+    assert formats.keys() == {seed + "read_table", seed + "to_csv", reference, mtx + "read_mtx", mtx + "to_mtx"}
     assert formats[reference]["writes"] == ["encoders", "missing_code", "spot"]
     assert not formats.keys() & forward.keys()
     assert not formats.keys() & set().union(*(set(entries) for entries in reverse.values()))
@@ -328,9 +334,9 @@ def test_official_uses_are_exactly_the_current_table(record_property):
     assert not formats.keys() & reverse["missing_code"].keys()
     for name in ("transpose", "describe"):
         assert set().union(*forward[seed + name].values()) == {"missing_code"}
-    normalize = "operon-spatial@" + spatial.LIBRARY["version"] + ":spatial.normalize"
-    cpm = "operon-matrix@" + matrix.LIBRARY["version"] + ":matrix.cpm"
-    split = "operon-annotation@1.0.0:annotation.expand"
+    normalize = "operonsi-spatial@" + spatial.LIBRARY["version"] + ":spatial.normalize"
+    cpm = "operonsi-matrix@" + matrix.LIBRARY["version"] + ":matrix.cpm"
+    split = "operonsi-annotation@1.0.0:annotation.expand"
     assert set(reverse["total"]) == {normalize, cpm, split}
     for key in ("spot", "row", "col", "x", "y", "total"):
         assert reverse[key][split] == ["depends"]
@@ -347,10 +353,10 @@ def test_official_uses_are_exactly_the_current_table(record_property):
 
 
 def test_format_only_metadata_does_not_define_or_keep_a_keyword(workspace, monkeypatch):
-    from operon import form_info_help
+    from operonsi import form_info_help
 
     ops = analysis.discover(data=workspace.data)["operators"]
-    formats = [op for op in ops if op["operator_id"] in ("operon-seed.read_table", "operon-seed.to_csv")]
+    formats = [op for op in ops if op["operator_id"] in ("operonsi-seed.read_table", "operonsi-seed.to_csv")]
     assert len(formats) == 2
     for operator in formats:
         with pytest.raises(ValueError, match="Duplicate official operator"):

@@ -228,7 +228,7 @@ def copy_replicate_quality(rows: list[dict]) -> tuple[dict, list[str]]:
 
 
 class InterfaceAlanineScanStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "interface_alanine_scan.InterfaceAlanineScanStep.parameters.json"
 
     definition = {

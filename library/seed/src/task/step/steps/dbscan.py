@@ -8,7 +8,7 @@ from src.task.step.base import Step
 from ._matrix_common import matrix
 
 class DbscanStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Density-based spatial clustering (DBSCAN)."""
     parameters_file = 'dbscan.DbscanStep.parameters.json'
     definition = {

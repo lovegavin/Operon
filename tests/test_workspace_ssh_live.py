@@ -1,4 +1,4 @@
-"""Two local Operon roots connected through OpenSSH and the real Codex MCP client."""
+"""Two local OperonSI roots connected through OpenSSH and the real Codex MCP client."""
 
 from contextlib import contextmanager
 import hashlib
@@ -16,11 +16,11 @@ from xml.etree import ElementTree
 import httpx
 import pytest
 
-from operon import analysis, analysis_files, analysis_queue
-from operon.accounts import Accounts
-from operon.capsules import interpreter
-from operon.receipts import ReceiptStore
-from operon.root_state import root_fingerprint
+from operonsi import analysis, analysis_files, analysis_queue
+from operonsi.accounts import Accounts
+from operonsi.capsules import interpreter
+from operonsi.receipts import ReceiptStore
+from operonsi.root_state import root_fingerprint
 from test_codex_mcp_live import _codex, _payload, native_client
 from test_studio_ssh_live import HOST, ROOT, _public, ssh_peer
 
@@ -69,7 +69,7 @@ def enable_workspace(peer):
 
 
 def _environment():
-    return {k: v for k, v in os.environ.items() if not k.startswith("OPERON_") and k != "PYTHONPATH"}
+    return {k: v for k, v in os.environ.items() if not k.startswith("OPERONSI_") and k != "PYTHONPATH"}
 
 
 @contextmanager
@@ -79,7 +79,7 @@ def serve_root(root, cwd, *, entry=None, env=None, on_start=None):
         sock.bind((HOST, 0))
         port = sock.getsockname()[1]
     if entry is None:
-        entry = [sys.executable, "-B", "-m", "operon.entry", "--root", str(root)]
+        entry = [sys.executable, "-B", "-m", "operonsi.entry", "--root", str(root)]
     command = [*entry, "host", "serve", "--port", str(port)]
     with subprocess.Popen(command, cwd=cwd, env=_environment() if env is None else env,
                           stdin=subprocess.DEVNULL) as server:
@@ -105,12 +105,12 @@ def serve_root(root, cwd, *, entry=None, env=None, on_start=None):
             except subprocess.TimeoutExpired:
                 server.kill()
                 server.wait()
-                pytest.fail("Temporary Operon service did not shut down")
+                pytest.fail("Temporary OperonSI service did not shut down")
 
 
 def _save_on_peer(peer, path, data):
     """Prepare the file as its owner on the destination, outside the SSH link."""
-    base = [sys.executable, "-B", "-m", "operon.entry", "--root", str(peer.root), "--json"]
+    base = [sys.executable, "-B", "-m", "operonsi.entry", "--root", str(peer.root), "--json"]
 
     def local(*args, stdin=b""):
         command = subprocess.run([*base, *args], input=stdin, cwd=ROOT, env=_environment(),
@@ -137,12 +137,12 @@ def linked(ssh_peer, tmp_path):
     # The initiating installation has no operator library and cannot build this graph locally.
     root = tmp_path / "initiator root"
     cwd = tmp_path / "initiator install"
-    for package in ("operon", "operon_sdk", "src"):
+    for package in ("operonsi", "operonsi_sdk", "src"):
         shutil.copytree(ROOT / package, cwd / package, ignore=shutil.ignore_patterns("__pycache__"))
     accounts = Accounts(root / "data", root / "secrets")
     accounts.create("owner", "owner", password="Owner-Test-12345")
     accounts.create("alice", "agent", password="Alice-Test-12345")
-    base = [sys.executable, "-B", "-m", "operon.entry", "--root", str(root), "--json"]
+    base = [sys.executable, "-B", "-m", "operonsi.entry", "--root", str(root), "--json"]
 
     def cli(*args, stdin="", error=None):
         process = subprocess.run([*base, *args], input=stdin, cwd=cwd, env=_environment(),
@@ -372,8 +372,8 @@ def service(linked):
             scope = ",".join("workspace." + v for v in verbs)
             issued = manage("issue", account="alice", scope=scope, expires="1d")
             assert issued["scope"] == scope
-            config = issued["mcp_config"]["mcpServers"]["operon"]
-            assert config["type"] == "http" and config["url"] == str(client.base_url.join("/mcp"))
+            config = issued["mcp_config"]["mcpServers"]["operonsi"]
+            assert config["type"] == "http" and config["url"] == client.get("/api/status").raise_for_status().json()["listeners"]["mcp"]["url"]
             key_id = issued["key_id"]
             selected = client.post("/api/mcp-service", json={"key_id": key_id}).raise_for_status().json()
             assert selected["capability"]["effective_key_id"] == key_id
@@ -510,16 +510,16 @@ with tempfile.TemporaryDirectory() as temp:
 """
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_WINDOWS_PYTHON") or not os.getenv("OPERON_TEST_WINDOWS_CODEX"),
-                    reason="Set OPERON_TEST_WINDOWS_PYTHON and OPERON_TEST_WINDOWS_CODEX from WSL")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_WINDOWS_PYTHON") or not os.getenv("OPERONSI_TEST_WINDOWS_CODEX"),
+                    reason="Set OPERONSI_TEST_WINDOWS_PYTHON and OPERONSI_TEST_WINDOWS_CODEX from WSL")
 def test_windows_codex_submits_over_wsl_ssh_then_reopens_with_explicit_read_scope(linked, service, record_property):
     tests = subprocess.check_output(["wslpath", "-w", str(ROOT / "tests")], text=True).strip()
     graph = _json(analysis._group_graph("地区", "净额"))
 
     def windows(config, job=None):
         payload = json.dumps([config, linked.confirmed, PATH, graph, job])
-        process = subprocess.run([os.environ["OPERON_TEST_WINDOWS_PYTHON"], "-B", "-c", WINDOWS_CHECK,
-                                  tests, os.environ["OPERON_TEST_WINDOWS_CODEX"]], input=payload,
+        process = subprocess.run([os.environ["OPERONSI_TEST_WINDOWS_PYTHON"], "-B", "-c", WINDOWS_CHECK,
+                                  tests, os.environ["OPERONSI_TEST_WINDOWS_CODEX"]], input=payload,
                                  capture_output=True, encoding="utf-8", errors="replace", timeout=100)
         if process.returncode:
             pytest.fail("Windows Codex workspace operation failed: " + process.stderr[-400:], pytrace=False)

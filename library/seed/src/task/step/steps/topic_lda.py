@@ -14,7 +14,7 @@ from ._matrix_common import matrix, projection
 
 
 class TopicLdaStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'topic_lda.TopicLdaStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

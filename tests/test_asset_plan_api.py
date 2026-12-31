@@ -10,7 +10,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from operon.assets.plan import SCHEMA_ID, build_operator_plan, publish_plan
+from operonsi.assets.plan import SCHEMA_ID, build_operator_plan, publish_plan
 from src.web.asset_plan_api import mount_asset_plans
 from test_asset_resolver_plan_v0 import _resolved_plan
 from test_studio_capsule_history import _login, studio

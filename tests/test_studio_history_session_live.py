@@ -4,12 +4,12 @@ import json
 
 import pytest
 
-from operon import command_tasks
+from operonsi import command_tasks
 from test_studio_analysis_live import live_studio, studio_chrome
 
 
 READ = r"""
-  const phase = '__POINT__';
+  const phase = '__POINT__', [source, overlap] = phase.split('-');
   const win = doc.defaultView;
   const q = s => doc.querySelector(s);
   const send = win.fetch.bind(win);
@@ -23,7 +23,7 @@ READ = r"""
   await wait('initial task and receipt', () => oldTask() && oldReceipt() && summary());
   const id = oldTask().dataset.taskId;
   check(oldReceipt().dataset.receiptId === 'live:' + id, 'real live task receipt');
-  const expected = ['tasks','error'].includes(phase) ? tasks : receipts;
+  const expected = ['tasks','error'].includes(source) ? tasks : receipts;
   const current = () => ({
     task:!!oldTask(), receipt:!!oldReceipt(), recent:!!summary(),
     rows:doc.querySelectorAll('[data-task-id="' + id + '"], [data-receipt-id="live:' + id + '"]').length,
@@ -31,22 +31,35 @@ READ = r"""
   });
   let hold = false, release, delivered, tracking = false;
   const later = [];
-  let started = 0;
+  let started = 0, signingIn = false, resumeBob, reconciled = false;
   win.fetch = async (url, options) => {
+    const initial = signingIn && !tracking;
     if (tracking && (url === tasks || url === receipts)) later.push(url);
     const shouldHold = hold && url === expected;
     if (shouldHold) {started++; hold = false;}
     const reply = await send(url, options);
+    // Bob's history loads in the background. His receipt list is followed
+    // by a second task render. Observe that render before ending the check.
+    if (initial && url === receipts) {
+      const rendered = new win.MutationObserver(() => {
+        rendered.disconnect();
+        reconciled = true;
+      });
+      rendered.observe(q('#task-rows'), {childList:true});
+    }
+    if (initial && overlap && url === tasks && !resumeBob) {
+      await new Promise(resolve => { resumeBob = resolve; });
+    }
     if (!shouldHold) return reply;
     const snapshot = await reply.clone().json();
     check(JSON.stringify(snapshot).includes(id), 'delayed reply has original task');
     await new Promise(resolve => { release = resolve; });
     delivered = true;
-    if (phase === 'error') return new win.Response('{"error":{"code":"task_unknown"}}', {status:404});
+    if (source === 'error') return new win.Response('{"error":{"code":"task_unknown"}}', {status:404});
     return reply;
   };
-  q('#nav a[href="#/analysis"]').click();
-  await wait('leave page', () => !q('#page-analysis').hidden);
+  q('#nav a[href="#/canvas"]').click();
+  await wait('leave page', () => !q('#page-canvas').hidden);
   hold = true;
   routed();
   await wait('read held', () => release);
@@ -55,8 +68,10 @@ READ = r"""
   const uncleared = labels.filter(id => q('#'+id)?.textContent.trim());
   const loggedOut = phase === 'receipts';
   if (!loggedOut) {
-    win.location.hash = '#/analysis';
-    await login('Bob');
+    win.location.hash = '#/canvas';
+    signingIn = true;
+    await login('Bob', true);
+    await wait('Bob history ready or paused', () => overlap ? resumeBob : reconciled);
     check(!summary() && !oldTask() && !oldReceipt(), 'new account starts empty');
   }
   const previous = q('#task-rows').innerText;
@@ -71,12 +86,16 @@ READ = r"""
   await wait('restored network', () => delivered);
   await new Promise(done => setTimeout(done, 325));
   tracking = false;
+  const staleError = source === 'error' && q('#task-rows').innerText !== previous;
+  if (overlap) {
+    resumeBob();
+    await wait('Bob history reconciled', () => reconciled);
+  }
   watcher.disconnect();
-  const staleError = phase === 'error' && q('#task-rows').innerText !== previous;
   const report = {phase,id,started,uncleared,later,leaks:changes.length,staleError,...current()};
   if (loggedOut) {
-    win.location.hash = '#/analysis';
-    await login('Bob');
+    win.location.hash = '#/canvas';
+    await login('Bob', true);
   }
   q('#lang').value = 'en';
   q('#lang').dispatchEvent(new win.Event('change', {bubbles:true}));
@@ -86,8 +105,11 @@ READ = r"""
 """
 
 
-@pytest.mark.parametrize("live_studio", [READ.replace("__POINT__", name) for name in ("tasks", "receipts", "error")],
-                         indirect=True, ids=["tasks", "receipts", "error"])
+READ_PHASES = ("tasks", "receipts", "error", "tasks-overlap", "receipts-overlap", "error-overlap")
+
+
+@pytest.mark.parametrize("live_studio", [READ.replace("__POINT__", name) for name in READ_PHASES],
+                         indirect=True, ids=READ_PHASES)
 def test_delayed_history_never_replaces_the_next_session(live_studio, tmp_path, record_property):
     task = seed_task(live_studio, tmp_path / "data")
     seen = live_studio[0].get(timeout=45)
@@ -127,8 +149,8 @@ DETAIL = r"""
   await wait('delayed detail', () => release);
   check(!q(phase === 'task' ? '#task-detail' : '#receipt-detail').hidden, 'detail open');
   await logout();
-  win.location.hash = '#/analysis';
-  await login('Bob');
+  win.location.hash = '#/canvas';
+  await login('Bob', true);
   release();
   await wait('released', () => delivered);
   await new Promise(resolve => setTimeout(resolve, 175));

@@ -1,17 +1,17 @@
 """Bearer-token authentication and role gates for the v0 HTTP API.
 
 The HTTP adapter uses the root's account store and sessions. It checks
-command roles through operon.authorization.role_allows, as do CLI and MCP.
+command roles through operonsi.authorization.role_allows, as do CLI and MCP.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from operon.authorization import role_allows
+from operonsi.authorization import role_allows
 from typing import Any, Mapping
 
-from operon.accounts import Accounts, AccountsError
+from operonsi.accounts import Accounts, AccountsError
 
 from src.web.v0.errors import ApiError
 
@@ -40,7 +40,7 @@ class Principal:
 
     @property
     def is_operator(self) -> bool:
-        return self.role in ("owner", "admin")
+        return self.role == "admin"
 
 
 def bearer_token(header: str | None) -> str:
@@ -57,9 +57,9 @@ def authenticate(accounts: Accounts, header: str | None) -> Principal:
     """Verify a bearer token against the account store."""
     token = bearer_token(header)
     try:
-        account = accounts.verify(token)
+        account = accounts.verify_http(token)
     except AccountsError as error:
-        raise ApiError(str(error.code), str(error)) from error
+        raise ApiError("unauthorized", "The credential is invalid or expired", status=401) from error
     except Exception as error:  # pragma: no cover - defensive
         raise ApiError("unauthorized", "session is not valid") from error
     if not isinstance(account, Mapping):
@@ -86,10 +86,9 @@ def can_execute(principal: Principal, spec: Any) -> bool:
     account may use every command the catalog lists for its role.  Tickets,
     scope and per-command validation remain independent gates.
     """
-    return role_allows(
-        {"role": principal.role, "status": "active"},
-        getattr(spec, "roles", ()) or (),
-    )
+    from operonsi.url_operations import allowed
+
+    return allowed(principal.account or {"role": principal.role, "status": "active"}, spec)
 
 
 def logout(accounts: Accounts, token: str | None) -> None:

@@ -86,7 +86,7 @@ export function App({ api }: { api: StudioApi }) {
     <div className="v0-shell">
       <header className="v0-topbar">
         <div className="v0-brand">
-          <strong>Operon</strong>
+          <strong>OperonSI</strong>
           <span className="v0-muted">
             {boot ? `${boot.product.version} · build ${boot.product.build}` : "0.0.0"}
           </span>

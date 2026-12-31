@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "PPI network analysis",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/ppi_network_analysis",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/ppi_network_analysis",
     "nodes": [
       {
         "id": "edges",
@@ -36,7 +36,7 @@
         "id": "network_summary_1",
         "kind": "operator",
         "operator": "network_summary",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Network topology summary",
         "position": {
@@ -60,7 +60,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -85,7 +85,7 @@
         "id": "network_centrality_3",
         "kind": "operator",
         "operator": "network_centrality",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Network centrality",
         "position": {
@@ -109,7 +109,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -134,7 +134,7 @@
         "id": "network_communities_5",
         "kind": "operator",
         "operator": "network_communities",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Network communities",
         "position": {
@@ -159,7 +159,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

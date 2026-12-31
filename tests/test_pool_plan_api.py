@@ -12,11 +12,11 @@ from fastapi.testclient import TestClient
 import httpx
 import pytest
 
-from operon.accounts import Accounts
-from operon.assets.store import AssetStore
-from operon.gateway_app import create_gateway_app
-from operon.instruction import InstructionService
-from operon.plan_store import PlanStore
+from operonsi.accounts import Accounts
+from operonsi.assets.store import AssetStore
+from operonsi.gateway_app import create_gateway_app
+from operonsi.instruction import InstructionService
+from operonsi.plan_store import PlanStore
 from pool_history import history, snapshot, token_at
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,9 +44,9 @@ def test_verified_studio_owner_and_admin_only(tmp_path, monkeypatch):
     from src.web.api import create_app
     from src.web.service import Settings
 
-    monkeypatch.setenv("OPERON_ROOT", str(tmp_path))
-    monkeypatch.delenv("OPERON_FIXED_ROOT", raising=False)
-    monkeypatch.delenv("OPERON_TREE_FP", raising=False)
+    monkeypatch.setenv("OPERONSI_ROOT", str(tmp_path))
+    monkeypatch.delenv("OPERONSI_FIXED_ROOT", raising=False)
+    monkeypatch.delenv("OPERONSI_TREE_FP", raising=False)
     accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
     admission = tmp_path / "admission"
     item = history(admission, "tree-a", "asset", {})
@@ -84,9 +84,9 @@ def test_live_gateway_is_bound_to_explicit_pool_across_http_and_shutdown(tmp_pat
     AssetStore(root / "assets").save_index({"entries": {
         "x": {"id": "local", "sha256": "a" * 64, "path": "sensitive"}}})
     before = [snapshot(path) for path in (root / "pool", root / "assets", other)]
-    env = dict(os.environ, OPERON_ROOT=str(root), OPERON_ADMISSION_DIR=str(other),
-               OPERON_GATEWAY_ROOT=str(other / "managed-pool"))
-    cmd = [sys.executable, "-B", "-c", "from operon.gateway_serve import main; raise SystemExit(main())",
+    env = dict(os.environ, OPERONSI_ROOT=str(root), OPERONSI_ADMISSION_DIR=str(other),
+               OPERONSI_GATEWAY_ROOT=str(other / "managed-pool"))
+    cmd = [sys.executable, "-B", "-c", "from operonsi.gateway_serve import main; raise SystemExit(main())",
            "--root", str(directory),
            "--host", "127.0.0.1", "--port", "0"]
     with (tmp_path / "gateway.log").open("wb") as log:
@@ -279,12 +279,12 @@ def test_directory_links_are_not_followed(tmp_path, pool, target):
 
 
 def test_legacy_pool_cli_rejects_writes_ambiguous_and_unauthorized_requests(tmp_path, monkeypatch, pool):
-    from operon import cli
-    from operon.plan_store import PlanError
+    from operonsi import cli
+    from operonsi.plan_store import PlanError
 
     client, headers, item = pool
-    monkeypatch.setenv("OPERON_ADMISSION_DIR", str(tmp_path))
-    monkeypatch.delenv("OPERON_POOL_TOKEN", raising=False)
+    monkeypatch.setenv("OPERONSI_ADMISSION_DIR", str(tmp_path))
+    monkeypatch.delenv("OPERONSI_POOL_TOKEN", raising=False)
     parser = cli.parser()
 
     def run(*argv):
@@ -297,7 +297,7 @@ def test_legacy_pool_cli_rejects_writes_ambiguous_and_unauthorized_requests(tmp_
     for request in (["plans", "list"], command):
         with pytest.raises(PlanError, match="denied"):
             run(*request)
-    monkeypatch.setenv("OPERON_POOL_TOKEN", headers["x-pool-token"])
+    monkeypatch.setenv("OPERONSI_POOL_TOKEN", headers["x-pool-token"])
     expected = client.post(ISSUE, headers=headers, json=_body(item)).json()
     assert run(*command, "--payload-file", str(selector)) == expected
     assert run(*command, "--payload", '{"id":"sample"}', "--gateway", "current") == expected
@@ -320,7 +320,7 @@ def test_legacy_pool_cli_rejects_writes_ambiguous_and_unauthorized_requests(tmp_
 
 
 def test_refused_calls_do_not_touch_gateway_or_drain_it(tmp_path, monkeypatch, pool):
-    from operon import gateway
+    from operonsi import gateway
 
     client, headers, item = pool
     activity = []
@@ -336,7 +336,7 @@ def test_refused_calls_do_not_touch_gateway_or_drain_it(tmp_path, monkeypatch, p
 
 
 def test_current_http_and_mcp_do_not_register_the_old_pool(tmp_path):
-    from operon import mcp_server
+    from operonsi import mcp_server
     from src.web.v0 import create_app
 
     with TestClient(create_app(tmp_path)) as client:

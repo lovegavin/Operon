@@ -4,10 +4,10 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from operon.capsule.receipt import (
+from operonsi.capsule.receipt import (
     ReceiptError, executor_stream, owner_merge, sign_event,
 )
-from operon.pool_link import PoolLinkError, missing_for, prepare, status
+from operonsi.pool_link import PoolLinkError, missing_for, prepare, status
 
 
 def _key():

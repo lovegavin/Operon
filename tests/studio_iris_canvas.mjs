@@ -301,14 +301,14 @@ export async function runCanvas(send, inputs) {
     await click(load);
     await wait("loaded graph", rev => document.querySelector("#canvas-revision").textContent === rev &&
       !document.querySelector("#page-canvas").inert, inputs.revision);
-    await click('.workflow-node[data-node="input.csv1"]');
+    await click('.workflow-node[data-node="input.source1"]');
     const empty = await page(() => document.querySelector("[data-input-text]").value === "" &&
       document.querySelector("[data-input-name]").value === "iris.csv" &&
       document.querySelector("#canvas-build").disabled && document.querySelector("#canvas-submit").disabled);
     if (!empty) throw Error("Unexpected raw data or action after reopening");
     await click("#canvas-check");
     await wait("missing file", () => document.querySelector("#canvas-confirm-build")?.disabled &&
-      document.querySelector("#canvas-review-dialog").innerText.includes("csv1"));
+      document.querySelector("#canvas-review-dialog").innerText.includes("source1"));
     await shot("15-reopen");
     await click("#canvas-close-review");
     await chooseFile();
@@ -347,14 +347,16 @@ export async function runCanvas(send, inputs) {
   }
 
   await shot("01-workspace");
+  await click("#canvas-details");
   await edit("#canvas-graph-id", "iris_petal");
+  await click("#canvas-details");
   await edit("#canvas-name", "鸢尾花 · 花瓣长度");
   await click("[data-add-input]");
   await edit("[data-input-name]", "iris.csv");
   await chooseFile();
   await shot("02-input", inputs.file);
   await click(table("table.group"));
-  await edit('[data-connection="csv"]', "input.csv1");
+  await edit('[data-connection="csv"]', "input.source1");
   await edit('[data-param="group"]', "species");
   await edit('[data-param="value"]', "petal_length");
   if (await page(() => !!document.querySelector('[data-final="groups"]')))

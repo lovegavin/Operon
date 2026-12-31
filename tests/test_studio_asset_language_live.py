@@ -89,7 +89,7 @@ PLAN_PROGRESS = CHECK_VIEW + r"""
 @pytest.mark.parametrize("live_studio", [PLAN_PROGRESS], indirect=True, ids=["feedback"])
 def test_plan_feedback_and_picker_follow_active_language(published, live_studio, tmp_path, record_property):
     import re
-    from operon import command_tasks
+    from operonsi import command_tasks
 
     from runtime_assets import runtime_path
     owner = tmp_path / "data/workspaces/owner"

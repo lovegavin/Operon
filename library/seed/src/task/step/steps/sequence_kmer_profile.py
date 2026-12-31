@@ -58,7 +58,7 @@ def kmer_row(sequence: str, k: int) -> dict:
 
 
 class SequenceKmerProfileStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "sequence_kmer_profile.SequenceKmerProfileStep.parameters.json"
 
     definition = {

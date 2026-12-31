@@ -134,7 +134,7 @@ def _export_summary(form) -> dict:
 
 
 class RfamScanStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "rfam_scan.RfamScanStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

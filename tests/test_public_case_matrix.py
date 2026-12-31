@@ -8,29 +8,19 @@ import sys
 
 import pytest
 
-from operon import analysis
-from operon.capsules import exchange
-from operon.graphs import exchange as graphs
+from operonsi import analysis
+from operonsi.capsules import exchange
+from operonsi.graphs import exchange as graphs
+from public_table_pins import DATA_COMMIT, FILES
 from runtime_assets import supply_portable
 from test_analysis_exchange_flow import analysis_cli, check_reference, compare_cli
 from test_codex_library_graph_live import _application, _change
-from test_codex_portable_peer_live import Initiator
-from test_codex_sync_recovery_live import _tables
+from test_codex_portable_peer_live import Initiator, TABLE_WHEEL, _release_sums
 from test_iris_table_capsule import DATA, FIELDS, TABLE_RELEASE, _graph as iris_graph
 from test_official_form_formats import _node
 from test_spatial_factorial import _case, _hash, _inputs, _write, seed_library, spatial_library
 
-DATA_COMMIT = "1dcc2bf5f955cc1224a3e1307256e1fe86b68dae"
-FILES = {
-    "trees": (31, "7547a8a919872cf39d2e77db7a2945e1abe258e0c40e3f2482586103fa2f7948"),
-    "Loblolly": (84, "8f34b7d6e2c5f1a2d620ff38df0474b95248265da768e2c276cc266b26df4130"),
-    "Orange": (35, "ae9e475d82fffb74e9d1585644489e2d666b440828ca18b58b9476874c94fd38"),
-    "ToothGrowth": (60, "b35e084a98731429169eb9b216c9b904e8b9ea127707b741bb8fc146354c26fe"),
-    "ChickWeight": (578, "db0256706f76174732c06a29547ba3247debbbaacef488ccc255ba54fac2d703"),
-    "InsectSprays": (72, "d2957ac85b1cb22230d244e0cd06f41280cd7e918a0032c8c0d7578b9f53bfe8"),
-    "PlantGrowth": (30, "d1738e182d566ed045ce9a492671fc8f793ea33f42aaaa5b499b18e9438ee7fc"),
-    "chickwts": (71, "f723987867327408ac455c37041ad4fb0bab2c7f3f0f18ef2e9e6f49992b8016"),
-}
+
 GROUPS = {
     "growth": [("Loblolly", "age", "height"), ("Orange", "age", "circumference"), ("ChickWeight", "Time", "weight")],
     "treatment": [("ToothGrowth", "dose", "len"), ("InsectSprays", "spray", "count"),
@@ -86,7 +76,7 @@ def _raw(task):
         info = json.loads((DATA / "expected.json").read_bytes())["iris"]
         assert _hash(DATA / info["file"]) == info["sha256"]
         return {"iris": ",".join((*FIELDS, "species")) + "\n" + (DATA / info["file"]).read_bytes().decode()}
-    base = Path(os.environ["OPERON_PUBLIC_INPUTS"])
+    base = Path(os.environ["OPERONSI_PUBLIC_INPUTS"])
     result = {}
     for name in (["trees"] if task == "tree_traits" else [v[0] for v in GROUPS[task]]):
         path = base / (name + ".csv")
@@ -99,7 +89,7 @@ def _raw(task):
 
 
 def test_five_graphs_bind_ten_distinct_datasets(tmp_path):
-    from operon.graphs.bindings import normalize
+    from operonsi.graphs.bindings import normalize
     from test_delivered_operator_inventory import _contents, _wheels
 
     catalog = {}
@@ -182,7 +172,7 @@ def _receive(app, root, peer, task, g, raw):
     original = json.loads(ref)["record"]
     trail = json.loads((source / "proof.json").read_bytes())
     assert trail["package"]["platform"] == ("win32" if sys.platform == "linux" else "linux")
-    assert trail["package"]["archive_sha256"] == os.environ["OPERON_TEST_PUBLIC_PEER_SHA256"]
+    assert trail["package"]["archive_sha256"] == os.environ["OPERONSI_TEST_PUBLIC_PEER_SHA256"]
     checked = _verify(original, source, task, g, raw, source / (task + ".opgraph"))
     assert all(trail[k] == v for k, v in checked.items())
     cap = checked["capsule"]
@@ -209,24 +199,32 @@ def _receive(app, root, peer, task, g, raw):
     return result
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_PUBLIC_OUT"), reason="Requires public inputs and released packages")
+@pytest.mark.skipif(not os.getenv("OPERONSI_PUBLIC_OUT"), reason="Requires public inputs and released packages")
 def test_public_packaged_workflows(tmp_path, record_property):
-    out = Path(os.environ["OPERON_PUBLIC_OUT"])
-    peer = os.getenv("OPERON_PUBLIC_PEER")
+    out = Path(os.environ["OPERONSI_PUBLIC_OUT"])
+    peer = os.getenv("OPERONSI_PUBLIC_PEER")
     out.mkdir()
     _write(out / "parameters.json", dict(inputs=FILES, commit=DATA_COMMIT, tasks=TASKS, tolerances=TOLERANCE,
-                                         independent_repetitions=3, remote_delegations=0))
+                                         repetitions_per_peer_import=3, remote_delegations=0))
     if peer:
         app = Initiator(tmp_path, record_property)
     else:
         app = _application(tmp_path, record_property)
+        folder = Path(os.environ["OPERONSI_TEST_INITIATOR_ARCHIVE"]).resolve().parent
+        sums = _release_sums(folder)
+        assert _hash(folder / "SHA256SUMS.txt") == os.environ["OPERONSI_TEST_SUMS_SHA256"]
+        names = []
         for lib in (seed_library, spatial_library):
             built = lib.build(tmp_path / "wheel")
-            delivered = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"]).resolve().parent / built.name
-            assert built.read_bytes() == delivered.read_bytes()
-            assert _change(app, "install", "--file", str(delivered))["digest"] == _hash(delivered)
+            assert built.read_bytes() == (folder / built.name).read_bytes()
+            names.append(built.name)
+        app.proof["wheels"] = {}
+        for name in [*names, TABLE_WHEEL]:
+            delivered = folder / name
+            assert _hash(delivered) == sums[name]
+            assert _change(app, "install", "--file", str(delivered))["digest"] == sums[name]
+            app.proof["wheels"][name] = sums[name]
         app.call("logout")
-        _tables(app, "install")
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
     app.login("owner", app.owner)
     try:

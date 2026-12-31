@@ -18,7 +18,7 @@ import uvicorn
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from operon.accounts import Accounts
+from operonsi.accounts import Accounts
 from src.web.v0 import create_app
 from test_analysis_surfaces import provisioned
 
@@ -33,13 +33,13 @@ INPUTS = json.dumps({'csv': CSV}, ensure_ascii=False)
 @pytest.fixture
 def live_root(tmp_path, monkeypatch):
     for name in tuple(os.environ):
-        if name.startswith('OPERON_'):
+        if name.startswith('OPERONSI_'):
             monkeypatch.delenv(name, raising=False)
     accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
     accounts.create('owner', 'owner')
     password = 'Agent-Test-12345'
     accounts.create('agent1', 'agent', password=password)
-    base = ['-B', '-m', 'operon.entry', '--root', str(tmp_path)]
+    base = ['-B', '-m', 'operonsi.entry', '--root', str(tmp_path)]
 
     def command(*args, stdin=''):
         proc = subprocess.run([sys.executable, *base, '--json', *args], cwd=SOURCE,
@@ -86,12 +86,13 @@ def live_root(tmp_path, monkeypatch):
 @asynccontextmanager
 async def stdio(base, key):
     config = StdioServerParameters(command=sys.executable, cwd=str(SOURCE),
-                                   args=[*base, 'mcp', 'serve'], env={'OPERON_MCP_TOKEN': key})
+                                   args=[*base, 'mcp', 'serve'], env={'OPERONSI_MCP_TOKEN': key})
     async with stdio_client(config) as streams:
         async with ClientSession(*streams) as session:
             await session.initialize()
             tools = {tool.name for tool in (await session.list_tools()).tools}
-            assert {'analysis__' + verb for verb in 'discover group save show build preview run list result'.split()} <= tools
+            assert {'analysis__' + verb for verb in 'discover save show build preview run list result'.split()} <= tools
+            assert 'analysis__group' not in tools
             assert all(name.startswith('analysis__') for name in tools)
 
             async def call(verb, **args):
@@ -175,16 +176,29 @@ def test_stdio_reconnect_revision_handoff_and_live_revocation(live_root):
     asyncio.run(asyncio.wait_for(journey(), timeout=60))
 
 
-def test_single_call_group_and_reuse_across_clients(live_root):
+def _revision(api, group, value):
+    graph = api('discover')['example']['graph']
+    reader = next(n for n in graph['nodes'] if n['operator']['operator_id'] == 'table.group')
+    reader['params'] = {'group': group, 'value': value}
+    return api('save', graph=json.dumps(graph, ensure_ascii=False))['revision']
+
+
+def test_removed_group_shortcut_and_graph_reuse_across_clients(live_root):
     accounts, base, cli, api = live_root
     issued = accounts.issue_mcp_key('agent1', scope='analysis.*')
-    args = dict(csv=CSV, group='门店', value='收入')
+    rejected = subprocess.run([sys.executable, *base, '--json', 'analysis', 'group', '--csv-stdin',
+                               '--group', '门店', '--value', '收入'],
+                              cwd=SOURCE, input=CSV.encode(), capture_output=True, timeout=20)
+    assert rejected.returncode and not api('list')['graphs']
 
     async def journey():
         async with stdio(base, issued['key']) as (session, call):
-            spec = next(t for t in (await session.list_tools()).tools if t.name == 'analysis__group')
-            assert set(spec.inputSchema['required']) == set(args)
-            record = await call('group', **args)
+            reply = await session.call_tool('analysis__group', dict(csv=CSV, group='门店', value='收入'))
+            assert reply.isError
+            assert await call('list') == {'graphs': [], 'capsules': []}
+            revision = _revision(api, '门店', '收入')
+            plan = await call('build', revision=revision, inputs=INPUTS)
+            record = await call('run', capsule=plan['capsule_id'])
             assert record['status'] == 'succeeded'
             assert record['steps'][0]['outputs']['groups'] == [
                 {'group': '东,"一"', 'count': 2, 'sum': 10, 'mean': 5},
@@ -195,7 +209,8 @@ def test_single_call_group_and_reuse_across_clients(live_root):
             assert cli('list')['capsules'][0]['runs'] == [record['run_id']]
             ids = {record['run_id']}
             for invoke in (cli, api):
-                other = invoke('group', **args)
+                assert invoke('build', revision=revision, inputs=INPUTS) == plan
+                other = invoke('run', capsule=capsule)
                 assert other['capsule_id'] == capsule and other['revision'] == record['revision']
                 assert other['result'] == record['result']
                 ids.add(other['run_id'])
@@ -210,7 +225,8 @@ def test_single_call_group_and_reuse_across_clients(live_root):
 def test_csv_stdin_is_bounded_and_preserves_raw_input(live_root):
     accounts, base, cli, api = live_root
     raw = ('\ufeff' + CSV).encode('utf-8')
-    columns = ['--group', '门店', '--value', '收入']
+    revision = _revision(api, '门店', '收入')
+    args = ['--revision', revision]
 
     def pipe(verb, *args, data=raw):
         return subprocess.run([sys.executable, *base, '--json', 'analysis', verb, '--csv-stdin', *args],
@@ -218,20 +234,18 @@ def test_csv_stdin_is_bounded_and_preserves_raw_input(live_root):
 
     initial = api('list')
     for invalid in (b'', b'\xef\xbb\xbf \r\n', b'\xff', b'a\x00b', b'x' * 1048577, b'"' * 550000):
-        rejected = pipe('group', *columns, data=invalid)
+        rejected = pipe('build', *args, data=invalid)
         assert rejected.returncode and json.loads(rejected.stderr)['error']['code'] == 'invalid_inputs'
-    assert pipe('group', *columns, '--csv', CSV).returncode != 0
+    assert pipe('build', *args, '--inputs', INPUTS).returncode != 0
     assert api('list') == initial
 
-    proc = pipe('group', *columns)
+    proc = pipe('build', *args)
     assert proc.returncode == 0, proc.stderr
-    record = json.loads(proc.stdout)
-    capsule = record['capsule_id']
-    revision = record['revision']
+    capsule = json.loads(proc.stdout)['capsule_id']
+    record = api('run', capsule=capsule)
+    assert record['revision'] == revision
     assert api('preview', capsule=capsule)['input_bytes'] == len(raw)
     assert api('build', revision=revision, inputs=json.dumps({'csv': raw.decode()}))['capsule_id'] == capsule
-    assert json.loads(pipe('build', '--revision', revision).stdout)['capsule_id'] == capsule
-    assert pipe('build', '--revision', revision, '--inputs', INPUTS).returncode != 0
     assert api('result', capsule=capsule, run=record['run_id']) == record
 
     async def recover():
@@ -252,10 +266,13 @@ def test_csv_pipe_at_json_limit_with_large_rows(live_root):
     csv = '\ufeff店,收入,备注\r\n' + ('西,2,' + 'x' * 1000 + '\r\n') * 1000
     used = len(json.dumps({'csv': csv}, ensure_ascii=False, separators=(',', ':')).encode())
     raw = (csv + '西,2,' + 'x' * (limit - used - len('西,2,'.encode()))).encode()
-    cmd = [sys.executable, *base, '--json', 'analysis', 'group', '--csv-stdin', '--group', '店', '--value', '收入']
+    revision = _revision(api, '店', '收入')
+    cmd = [sys.executable, *base, '--json', 'analysis', 'build', '--csv-stdin', '--revision', revision]
     over = subprocess.run(cmd, cwd=SOURCE, input=raw + b'x', capture_output=True, timeout=20)
     assert over.returncode and json.loads(over.stderr)['error']['code'] == 'invalid_inputs'
-    assert api('list') == {'graphs': [], 'capsules': []}
-    record = json.loads(subprocess.check_output(cmd, cwd=SOURCE, input=raw, timeout=20))
+    assert not api('list')['capsules']
+    built = json.loads(subprocess.check_output(cmd, cwd=SOURCE, input=raw, timeout=20))
+    record = api('run', capsule=built['capsule_id'])
     assert record['steps'][0]['outputs']['groups'] == [{'group': '西', 'count': 1001, 'sum': 2002, 'mean': 2}]
-    assert api('group', csv=raw.decode(), group='店', value='收入')['capsule_id'] == record['capsule_id']
+    assert api('build', revision=revision, inputs=json.dumps(
+        {'csv': raw.decode()}, ensure_ascii=False, separators=(',', ':')))['capsule_id'] == record['capsule_id']

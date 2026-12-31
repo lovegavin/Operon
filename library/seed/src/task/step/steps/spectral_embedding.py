@@ -13,7 +13,7 @@ from ._matrix_common import matrix, projection
 
 
 class SpectralEmbeddingStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'spectral_embedding.SpectralEmbeddingStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

@@ -12,7 +12,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class AdfTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'adf_test.AdfTestStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

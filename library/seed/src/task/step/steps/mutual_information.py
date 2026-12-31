@@ -6,11 +6,14 @@ import numpy as np
 from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
-from ._matrix_common import matrix
+from ._ext_common import labels_in_order
+from ._matrix_common import _impute
+from ._metric_common import label_series
+from ._observed_values import missing_mask, observed_matrix
 
 
 class MutualInformationStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'mutual_information.MutualInformationStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -62,71 +65,59 @@ class MutualInformationStep(Step):
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         label_dim = ctx.step_params.get("label_dim", "label")
-        x, samples, features = matrix(inputs[0], sample_dim, feature_dim)
-        labels_form = inputs[1]
-        if labels_form.data.ndim != 2 or sample_dim not in labels_form.dims or label_dim not in labels_form.dims:
-            raise StepError(f"mutual_information: labels must have dims [{sample_dim!r}, {label_dim!r}], got {labels_form.dims}")
-        columns = labels_form.labels.get(label_dim, {})
-        target = ctx.step_params["target_label"]
-        if target not in columns:
-            raise StepError(f"mutual_information: target_label {target!r} not in {sorted(columns)}")
-        axis = labels_form.dims.index(label_dim)
-        y_raw = np.take(labels_form.data, list(range(len(labels_form.labels[sample_dim]))), axis=0)
-        y_raw = np.take(y_raw, columns[target], axis=axis).reshape(len(labels_form.labels[sample_dim]))
-        encoder = labels_form.info.get("encoders", {}).get(label_dim, {}).get(target)
-        label_samples = labels_form.labels[sample_dim]
-        sample_pos = {name: i for i, name in enumerate(samples)}
-        label_pos = {name: i for i, name in enumerate(label_samples)}
-        common = [name for name in samples if name in label_pos]
+        task = ctx.step_params.get("task", "classification")
+        seed = ctx.step_params.get("random_state", 0)
+        neighbors = ctx.step_params.get("n_neighbors", 3)
+        if task not in ("classification", "regression"):
+            raise StepError("mutual_information: unknown task")
+        if type(seed) is not int or not 0 <= seed <= 2**32 - 1:
+            raise StepError("mutual_information: random_state must be a nonnegative 32-bit integer")
+        if type(neighbors) is not int or neighbors < 1:
+            raise StepError("mutual_information: n_neighbors must be a positive integer")
+        x = observed_matrix(inputs[0], sample_dim, feature_dim, "mutual_information")
+        samples = labels_in_order(inputs[0], sample_dim)
+        features = labels_in_order(inputs[0], feature_dim)
+        target = ctx.step_params.get("target_label")
+        labels = inputs[1]
+        labels.validate()
+        if "missing_code" not in labels.info:
+            raise StepError("mutual_information: numeric labels require info.missing_code")
+        missing_mask(labels.data, labels.info)
+        if not isinstance(target, str) or target not in labels.labels.get(label_dim, {}):
+            raise StepError("mutual_information: target_label is missing or unknown")
+        names, values = label_series(labels, sample_dim, label_dim, target, "mutual_information")
+        lookup = dict(zip(names, values, strict=True))
+        common = [i for i, name in enumerate(samples) if name in lookup]
         if len(common) < 8:
             raise StepError(f"mutual_information: need at least 8 shared samples, got {len(common)}")
-        X = x[[sample_pos[name] for name in common]]
-        raw = np.array([y_raw[label_pos[name]] for name in common], dtype=np.float64)
-        task = ctx.step_params.get("task", "classification")
+        keep = [i for i in common if lookup[samples[i]] is not None]
+        if len(keep) < 8:
+            raise StepError("mutual_information: need at least 8 observed targets")
+        targets = [lookup[samples[i]] for i in keep]
         if task == "classification":
-            y = []
-            for value in raw:
-                if not np.isfinite(value):
-                    y.append(None)
-                elif encoder is not None:
-                    y.append(str(encoder.inverse.get(int(round(float(value))), "")))
-                else:
-                    y.append(str(int(round(float(value)))))
-            keep = np.array([v is not None and v != "" for v in y])
-            if keep.sum() < 8:
-                raise StepError(f"mutual_information: only {int(keep.sum())} labelled samples")
-            classes = sorted(set(v for v, k in zip(y, keep) if k))
-            if len(classes) < 2:
-                raise StepError(f"mutual_information: need >= 2 classes, got {classes}")
-            yy = np.array([classes.index(v) for v in y if v is not None and v != ""])
+            classes, yy, counts = np.unique(targets, return_inverse=True, return_counts=True)
+            if len(classes) < 2 or np.sum(counts > 1) < 2:
+                raise StepError("mutual_information: need at least two classes with repeated observations")
+            estimate = mutual_info_classif
         else:
-            if encoder is not None:
-                recovered = []
-                for value in raw:
-                    if not np.isfinite(value):
-                        recovered.append(np.nan)
-                        continue
-                    try:
-                        recovered.append(float(encoder.inverse.get(int(round(float(value))))))
-                    except (TypeError, ValueError):
-                        recovered.append(np.nan)
-                raw = np.asarray(recovered, dtype=np.float64)
-            keep = np.isfinite(raw)
-            if keep.sum() < 8:
-                raise StepError(f"mutual_information: only {int(keep.sum())} numeric targets")
-            yy = raw[keep]
-        X = X[keep]
-        X = np.where(np.isfinite(X), X, 0.0)
-        if task == "classification":
-            scores = mutual_info_classif(X, yy, n_neighbors=int(ctx.step_params.get("n_neighbors", 3)), random_state=int(ctx.step_params.get("random_state", 0)))
-        else:
-            scores = mutual_info_regression(X, yy, n_neighbors=int(ctx.step_params.get("n_neighbors", 3)), random_state=int(ctx.step_params.get("random_state", 0)))
+            try:
+                yy = np.asarray(targets, dtype=np.float64)
+            except (TypeError, ValueError) as exc:
+                raise StepError("mutual_information: expected numeric targets") from exc
+            if not np.isfinite(yy).all():
+                raise StepError("mutual_information: expected finite targets")
+            estimate = mutual_info_regression
+        X = x[keep]
+        if neighbors >= len(keep) or np.isnan(X).all(axis=0).any():
+            raise StepError("mutual_information: insufficient aligned observations for features or neighbors")
+        X = _impute(X)
+        scores = estimate(X, yy, n_neighbors=neighbors, random_state=seed)
         ctx[ctx.step_params.get("output", self.name)] = Form(
             data=np.asarray(scores, dtype=np.float32).reshape(-1, 1), dims=[feature_dim, "statistic"],
             labels={feature_dim: {name: i for i, name in enumerate(features)}, "statistic": {"score": 0}},
-            info={"task": task, "n_neighbors": int(ctx.step_params.get("n_neighbors", 3))},
+            info={"missing_code": np.nan, "task": task, "n_neighbors": neighbors},
         )
-        self._export = {"n_samples": int(keep.sum()), "n_features": len(features), "task": task}
+        self._export = {"n_samples": len(keep), "n_features": len(features), "task": task}
         print(f"[{self.name}] {self._export}")
 
     def export(self, ctx: Context) -> dict:

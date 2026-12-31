@@ -22,7 +22,7 @@ def _aligned(form, dim: str, dim_b: str, name: str):
 
 
 class MantelStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'mantel.MantelStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

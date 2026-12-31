@@ -8,9 +8,9 @@ import time
 import httpx
 import pytest
 
-from operon.analysis import _worker_lease
-from operon.analysis_queue import LocalQueue
-from operon.capsules import interpreter
+from operonsi.analysis import _worker_lease
+from operonsi.analysis_queue import LocalQueue
+from operonsi.capsules import interpreter
 from test_analysis_surfaces import provisioned
 from test_studio_analysis_live import live_studio, studio_chrome, verify_exports, wait_for_downloads
 

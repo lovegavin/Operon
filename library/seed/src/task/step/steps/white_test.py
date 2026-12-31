@@ -13,7 +13,7 @@ from ._stats21_common import design_matrix, numeric_column, table_frame
 
 
 class WhiteTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'white_test.WhiteTestStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

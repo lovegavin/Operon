@@ -70,7 +70,7 @@ export function StudioConsole({graph, onClose, onOpenGraph}: {
   </div>;
   return <div className="studio-console">
     <header className="sc-console-head">
-      <div><h1>Operon 控制台</h1><p>以对象为中心：身份、关系、内容、状态与操作分块展示。</p></div>
+      <div><h1>OperonSI 控制台</h1><p>以对象为中心：身份、关系、内容、状态与操作分块展示。</p></div>
       <div className="sc-actions">
         <span className="sc-muted" title={isAdmin ? '管理员：全部管理面板可见' : '普通用户：只读视图，管理面板仅管理员可用'}>
           {loading ? '读取身份…' : `${identity?.actor || '匿名'} · ${isAdmin ? '管理员' : '普通用户 · 只读'}`}

@@ -11,7 +11,7 @@ from ._metric_common import binary_truth, label_series, score_series
 
 
 class PrecisionRecallCurveStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'precision_recall_curve.PrecisionRecallCurveStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -64,10 +64,11 @@ class PrecisionRecallCurveStep(Step):
         label_samples, labels = label_series(
             label_form, sample_dim, label_dim, ctx.step_params["target_label"], self.name
         )
-        score_name = ctx.step_params.get("score_label") or next(iter(score_form.labels[score_dim]))
+        score_name = ctx.step_params.get("score_label") or min(score_form.labels[score_dim], key=score_form.labels[score_dim].get)
         score_samples, scores = score_series(score_form, sample_dim, score_dim, score_name)
         pos = {name: i for i, name in enumerate(score_samples)}
-        keep = [i for i, name in enumerate(label_samples) if name in pos]
+        keep = [i for i, name in enumerate(label_samples)
+                if labels[i] is not None and name in pos and np.isfinite(scores[pos[name]])]
         if len(keep) < 4:
             raise StepError("precision_recall_curve: fewer than four shared samples")
         y_labels = [labels[i] for i in keep]

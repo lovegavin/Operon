@@ -10,59 +10,88 @@ import sys
 
 import pytest
 
-from operon import table_wheel
-from operon.capsules import validation
-from operon.capsules.validation import canonical
-from operon.libraries.package import wheel_filename
+from operonsi import table_wheel
+from operonsi.capsules import validation
+from operonsi.capsules.validation import canonical
+from operonsi.libraries.package import wheel_filename
 from test_codex_portable_peer_live import _parse_sums, _release_sums
 from test_delivered_operator_inventory import _contents, _delivered
 
-SEED = ("operon-seed", "2.7.0")
-SPATIAL = ("operon-spatial", "1.4.0")
-TABLES = ("tables", "1.4.0")
-MATRIX = ("operon-matrix", "1.3.0")
-PARTITION = ("operon-partition", "1.1.0")
-CLASSIFICATION = ("operon-classification", "1.0.1")
-INFLUENCE = ("operon-influence", "1.0.0")
-TWO_SAMPLE = ("operon-twosample", "1.0.0")
-FORECAST = ("operon-forecast", "1.0.0")
-GLM = ("operon-glm", "1.0.0")
-ANNOTATION = ("operon-annotation", "1.0.0")
-ALIGNMENT = ("operon-alignment", "1.0.0")
-BINOMIAL = ("operon-binomial", "1.0.0")
-POSTHOC = ("operon-posthoc", "1.0.0")
-PROBABILITY = ("operon-probability", "1.0.0")
-PARTIAL = ("operon-partial", "1.0.0")
-SIMILARITY = ("operon-similarity", "1.0.0")
-GRAYSCALE = ("operon-grayscale", "1.0.0")
-CALIBRATION = ("operon-calibration", "1.0.0")
-AGREEMENT = ("operon-agreement", "1.0.0")
-ASSOCIATION = ("operon-association", "1.0.0")
-DIAGNOSTICS = ("operon-diagnostics", "1.0.0")
+SEED = ("operonsi-seed", "2.7.1")
+SPATIAL = ("operonsi-spatial", "1.4.1")
+TABLES = ("tables", "1.4.2")
+MATRIX = ("operonsi-matrix", "1.3.2")
+RENAMED_MATRIX = ("operonsi-matrix", "1.3.1")
+PARTITION = ("operonsi-partition", "1.1.1")
+CLASSIFICATION = ("operonsi-classification", "1.0.2")
+INFLUENCE = ("operonsi-influence", "1.0.1")
+TWO_SAMPLE = ("operonsi-twosample", "1.0.1")
+BIVARIATE = ("operonsi-bivariate", "1.0.0")
+FORECAST = ("operonsi-forecast", "1.0.0")
+GLM = ("operonsi-glm", "1.0.0")
+ANNOTATION = ("operonsi-annotation", "1.0.0")
+ALIGNMENT = ("operonsi-alignment", "1.0.0")
+BINOMIAL = ("operonsi-binomial", "1.0.0")
+POSTHOC = ("operonsi-posthoc", "1.0.0")
+PROBABILITY = ("operonsi-probability", "1.0.0")
+PARTIAL = ("operonsi-partial", "1.0.0")
+SIMILARITY = ("operonsi-similarity", "1.0.0")
+GRAYSCALE = ("operonsi-grayscale", "1.0.0")
+CALIBRATION = ("operonsi-calibration", "1.0.0")
+AGREEMENT = ("operonsi-agreement", "1.0.0")
+ASSOCIATION = ("operonsi-association", "1.0.1")
+DIAGNOSTICS = ("operonsi-diagnostics", "1.0.0")
 ADJUSTMENTS = ("operon-statistics", "1.0.0")
 STATISTICS = ("operon-statistics", "1.1.0")
 OBSERVATIONS = ("operon-statistics", "1.2.0")
 NORMALITY = ("operon-statistics", "1.3.0")
-CONTINGENCY = ("operon-statistics", "1.5.0")
+CONTINGENCY = ("operonsi-statistics", "1.5.1")
 STATISTICS_RELEASES = {ADJUSTMENTS: (4, 10), STATISTICS: (7, 17), OBSERVATIONS: (18, 42),
                        NORMALITY: (22, 50), CONTINGENCY: (24, 53)}
 MAPPING = "m49-regions.csv"
-TABLE_PACKAGE = "operon_table_library-1.4.0-py3-none-any.whl"
+TABLE_PACKAGE = f"operonsi_table_library-{TABLES[1]}-py3-none-any.whl"
 
 
-# A source-only asset plan update uses the same reference harness. Execution,
-# validation and all recorded identities still use the exact new declaration.
-REFERENCE_SERIES = {
-    (pair[0], version): pair for pair, version in (
-        (SEED, "2.7.1"), (SPATIAL, "1.4.1"), (TABLES, "1.4.1"), (MATRIX, "1.3.1"),
-        (PARTITION, "1.1.1"), (CLASSIFICATION, "1.0.2"), (INFLUENCE, "1.0.1"),
-        (TWO_SAMPLE, "1.0.1"), (ASSOCIATION, "1.0.1"), (CONTINGENCY, "1.5.1"),
-    )
+# Only the reference method is shared. Historical wheels, records and reviewed
+# evidence remain bound to their own complete identities.
+OFFICIAL_COMPONENTS = {
+    SEED, SPATIAL, MATRIX, PARTITION, CLASSIFICATION, INFLUENCE, TWO_SAMPLE, ASSOCIATION,
+    FORECAST, BIVARIATE, GLM, ANNOTATION, ALIGNMENT, BINOMIAL, POSTHOC, PROBABILITY, PARTIAL,
+    SIMILARITY, GRAYSCALE, CALIBRATION, AGREEMENT, DIAGNOSTICS, CONTINGENCY,
 }
+# Historical evidence includes the independently tested table identities.
+CURRENT_RELEASES = OFFICIAL_COMPONENTS | {TABLES}
+REFERENCE_SERIES = {
+    SEED: ("operon-seed", "2.7.0"), SPATIAL: ("operon-spatial", "1.4.0"), TABLES: ("tables", "1.4.0"),
+    MATRIX: ("operon-matrix", "1.3.0"), PARTITION: ("operon-partition", "1.1.0"),
+    CLASSIFICATION: ("operon-classification", "1.0.1"), INFLUENCE: ("operon-influence", "1.0.0"),
+    TWO_SAMPLE: ("operon-twosample", "1.0.0"), ASSOCIATION: ("operon-association", "1.0.0"),
+    CONTINGENCY: ("operon-statistics", "1.5.0"),
+}
+PRE_MIGRATION = {
+    (name, version): ("operon-" + name.removeprefix("operonsi-"), version)
+    for name, version in CURRENT_RELEASES if name.startswith("operonsi-")
+} | {TABLES: ("tables", "1.4.1"), MATRIX: ("operon-matrix", RENAMED_MATRIX[1])}
+OPERONAI_RELEASES = {
+    (name, version): ("operonai-" + name.removeprefix("operonsi-"), version)
+    for name, version in OFFICIAL_COMPONENTS
+} | {MATRIX: ("operonai-matrix", RENAMED_MATRIX[1])}
+PREVIOUS_RELEASES = {past: now for group in (REFERENCE_SERIES, PRE_MIGRATION, OPERONAI_RELEASES)
+                     for now, past in group.items()} | {RENAMED_MATRIX: MATRIX}
 
 
 def _series(key):
-    return REFERENCE_SERIES.get(key[:2], key[:2])
+    return PREVIOUS_RELEASES.get(key[:2], key[:2])
+
+
+def _reference_key(key, release):
+    # The seed library alone includes its library name in the operator ID.
+    name = key[2]
+    seed_names = {"operon-seed", "operonai-seed", "operonsi-seed"}
+    if key[0] in seed_names:
+        assert name.startswith(key[0] + ".") and release[0] in seed_names
+        name = release[0] + name.removeprefix(key[0])
+    return *release, name
 
 
 def _write(path, raw):
@@ -78,57 +107,24 @@ def _packages(folder, digest, tmp_path):
     pins = _parse_sums(raw.decode("ascii"))
     assert pins == _release_sums(folder)
     available = {name for name in pins if name.endswith(".whl")}
-    libs = {SEED, SPATIAL, TABLES}
-    if wheel_filename(*MATRIX) in available:
-        libs.add(MATRIX)
-    if wheel_filename(*PARTITION) in available:
-        libs.add(PARTITION)
-    if wheel_filename(*CLASSIFICATION) in available:
-        libs.add(CLASSIFICATION)
-    if wheel_filename(*INFLUENCE) in available:
-        libs.add(INFLUENCE)
-    if wheel_filename(*TWO_SAMPLE) in available:
-        libs.add(TWO_SAMPLE)
-    if wheel_filename(*ASSOCIATION) in available:
-        libs.add(ASSOCIATION)
-    if wheel_filename(*FORECAST) in available:
-        libs.add(FORECAST)
-    if wheel_filename(*GLM) in available:
-        libs.add(GLM)
-    if wheel_filename(*ANNOTATION) in available:
-        libs.add(ANNOTATION)
-    if wheel_filename(*ALIGNMENT) in available:
-        libs.add(ALIGNMENT)
-    if wheel_filename(*BINOMIAL) in available:
-        libs.add(BINOMIAL)
-    if wheel_filename(*POSTHOC) in available:
-        libs.add(POSTHOC)
-    if wheel_filename(*PROBABILITY) in available:
-        libs.add(PROBABILITY)
-    if wheel_filename(*PARTIAL) in available:
-        libs.add(PARTIAL)
-    if wheel_filename(*SIMILARITY) in available:
-        libs.add(SIMILARITY)
-    if wheel_filename(*GRAYSCALE) in available:
-        libs.add(GRAYSCALE)
-    if wheel_filename(*CALIBRATION) in available:
-        libs.add(CALIBRATION)
-    if wheel_filename(*AGREEMENT) in available:
-        libs.add(AGREEMENT)
-    if wheel_filename(*DIAGNOSTICS) in available:
-        libs.add(DIAGNOSTICS)
-    stats = {pair for pair in STATISTICS_RELEASES if wheel_filename(*pair) in available}
-    assert len(stats) <= 1, "Expected one statistics release in the delivery"
-    libs.update(stats)
-    expected = {TABLE_PACKAGE if pair == TABLES else wheel_filename(*pair) for pair in libs}
-    assert available == expected == {f.name for f in folder.glob("*.whl")}, "Unexpected library set"
+    # Match filenames to exact identities before using the common reference methods.
+    names = {wheel_filename(*pair): pair for pair in OFFICIAL_COMPONENTS}
+    with_tables = TABLE_PACKAGE in available
+    if with_tables:
+        names[TABLE_PACKAGE] = TABLES
+    expected = available & names.keys()
+    libs = {names[name] for name in expected}
+    assert (available == expected == {f.name for f in folder.glob("*.whl")}
+            and ({SEED, SPATIAL, TABLES} <= libs if with_tables else libs == OFFICIAL_COMPONENTS)
+            and (MAPPING in pins) == (folder / MAPPING).is_file() == with_tables
+            and len(libs) == len({lib for lib, _ in libs})), "Unexpected library set"
     # Only parse and execute a private snapshot of the bytes that were hashed.
     copies = {}
-    for name in sorted(expected | {MAPPING}):
+    for name in sorted(expected | ({MAPPING} if with_tables else set())):
         data = (folder / name).read_bytes()
         assert sha256(data).hexdigest() == pins[name], name
         copies[name] = _write(tmp_path / name, data)
-    mapping = copies.pop(MAPPING)
+    mapping = copies.pop(MAPPING, None)
     rows = _delivered(copies.values())
     assert rows.keys() == {key for key in validation._REVIEWED if key[:2] in libs}
     assert {key[:2] for key in rows} == libs
@@ -179,9 +175,12 @@ def _measure(key, parts, root, monkeypatch):
         else:
             import test_statistics_validation_evidence as statistics
         return [statistics.measurement(name, path / (name + ".py"))]
-    assert library == MATRIX[0] and key[:2] in validation.RELEASES
+    assert _series(key) == MATRIX and key[:2] in validation.RELEASES
     module = cpm if name == "cpm" else market if name in {"read_mtx", "to_mtx"} else matrix
     monkeypatch.setattr(module, "SOURCES", path)
+    if module is market:
+        # Only the current reader and writer declare support for additional TSV columns.
+        return [market.measurement(name, wide_columns=key[:2] == MATRIX)]
     return [cpm.measurement() if module is cpm else module.measurement(name)]
 
 
@@ -190,7 +189,7 @@ def _runtime_measure(key, parts, root, data, monkeypatch):
     import runpy
     import tempfile
 
-    from operon.capsules import interpreter, python_runtime
+    from operonsi.capsules import interpreter, python_runtime
 
     metadata = json.loads(parts["operator.json"])
     source = parts["operator.py"].decode()
@@ -216,7 +215,11 @@ def _runtime_measure(key, parts, root, data, monkeypatch):
             return {"run": isolated, "OUTPUTS": metadata["outputs"]}
 
         patch.setattr(runpy, "run_path", load_entry)
-        if _series(key) == FORECAST:
+        if _series(key) == BIVARIATE:
+            import test_bivariate_evidence as bivariate
+
+            measured = [bivariate.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
+        elif _series(key) == FORECAST:
             import test_forecast_evidence as forecast
 
             measured = [forecast.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
@@ -296,6 +299,8 @@ def _count_positions(metadata, saved):
     # An integer-valued measurement need not be a count (e.g. a score or a probability).
     pair = _series((metadata["library_id"], metadata.get("library_version")))
     name, source = metadata["operator_id"], saved["input"]
+    if pair == BIVARIATE:
+        return {(0, 0)}
     if pair == FORECAST:
         return {(i,) for i in source["layout"]["discrete"]}
     if pair == GLM:
@@ -319,7 +324,7 @@ def _count_positions(metadata, saved):
         return {(1, source["summary_fields"].index(k)) for k in ("pixels", "foreground_pixels")}
     if pair == PARTITION and name == "partition.pair_confusion_matrix":
         return {(i,) for i in range(4)}
-    if pair == SEED and name == "operon-seed.describe":
+    if pair == SEED and name == metadata["library_id"] + ".describe":
         return {(0, 4), (0, 5)}
     if pair == INFLUENCE and name == "influence.press":
         return {(0, 2), (0, 3)}
@@ -412,25 +417,26 @@ def _compare(metadata, saved, actual):
                 numerical_errors=_value_errors(metadata, saved, live))
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_SCIENTIFIC_OUT"), reason="Requires a pinned delivery to replay")
+@pytest.mark.skipif(not os.getenv("OPERONSI_SCIENTIFIC_OUT"), reason="Requires a pinned delivery to replay")
 def test_packaged_scientific_replay(tmp_path, monkeypatch, record_property):
-    out = Path(os.environ["OPERON_SCIENTIFIC_OUT"]).resolve()
-    digest = os.environ["OPERON_TEST_SUMS_SHA256"]
-    folder = Path(os.environ["OPERON_TEST_LIBRARY_DIR"]).resolve()
+    out = Path(os.environ["OPERONSI_SCIENTIFIC_OUT"]).resolve()
+    digest = os.environ["OPERONSI_TEST_SUMS_SHA256"]
+    folder = Path(os.environ["OPERONSI_TEST_LIBRARY_DIR"]).resolve()
     rows, packages, mapping = _packages(folder, digest, tmp_path)
-    from operon.assets import blob_store
+    from operonsi.assets import blob_store
     from scripts.build_operator_runtime import FILENAME, SHA256
 
     runtime = folder / FILENAME
     assert _release_sums(folder)[FILENAME] == SHA256 == sha256(runtime.read_bytes()).hexdigest()
     data = tmp_path / "data"
     data.mkdir()
-    for asset in (mapping, runtime):
-        blob_store.add_asset(data, str(asset))
+    blob_store.add_asset(data, str(runtime))
+    if mapping is not None:
+        blob_store.add_asset(data, str(mapping))
     monkeypatch.chdir(tmp_path)
     results = []
     for key, row in sorted(rows.items()):
-        name = key[2] if key[:2] == TABLES else key[2].split(".", 1)[1]
+        name = key[2] if _series(key) == TABLES else key[2].split(".", 1)[1]
         files = packages[row["wheel"]]
         parts = {k: files[f"{name}/{k}"] for k in row["files"]}
         assert {k: sha256(v).hexdigest() for k, v in parts.items()} == row["files"]
@@ -446,7 +452,7 @@ def test_packaged_scientific_replay(tmp_path, monkeypatch, record_property):
         cases = [_compare(metadata, old, new) for old, new in zip(evidence["cases"], live, strict=True)]
         results.append(dict(row, replay=cases, execution=execution))
     count = sum(len(row["replay"]) for row in results)
-    modules = {k[:2] for k in rows}
+    modules = {_series(k) for k in rows}
     extra, cases = next((pair for lib, pair in STATISTICS_RELEASES.items() if lib in modules), (0, 0))
     if PARTITION in modules:
         extra += 8
@@ -457,6 +463,9 @@ def test_packaged_scientific_replay(tmp_path, monkeypatch, record_property):
     if INFLUENCE in modules:
         extra += 8
         cases += 32
+    if BIVARIATE in modules:
+        extra += 6
+        cases += 48
     if FORECAST in modules:
         extra += 5
         cases += 60
@@ -502,16 +511,23 @@ def test_packaged_scientific_replay(tmp_path, monkeypatch, record_property):
     if TWO_SAMPLE in modules:
         extra += 4
         cases += 24
-    assert (len(rows), count) == (24 + 5 * (MATRIX in modules) + extra, 28 + 7 * (MATRIX in modules) + cases)
+    assert (TABLES in modules) == (mapping is not None)
+    if TABLES in modules:
+        extra += 4
+        cases += 6
+    assert (len(rows), count) == (20 + 5 * (MATRIX in modules) + extra, 22 + 9 * (MATRIX in modules) + cases)
     summary = dict(acceptance=False, platform=sys.platform, sums_sha256=digest, runtime_sha256=SHA256,
-                   mapping_sha256=sha256(mapping.read_bytes()).hexdigest(), operators=len(rows), cases=count,
+                   scope="test_set_with_tables" if mapping is not None else "official_components",
+                   mapping_sha256=sha256(mapping.read_bytes()).hexdigest() if mapping is not None else None,
+                   operators=len(rows), cases=count,
                    roles=Counter(row["role"] for row in results))
     report = canonical(dict(summary, results=results))
     _write(out, report)
     record_property("packaged_science", canonical(dict(summary, sha256=sha256(report).hexdigest())).decode())
 
 
-@pytest.mark.parametrize("fault", ["untrusted", "missing", "extra", "substituted", "incomplete"])
+@pytest.mark.parametrize("fault", ["untrusted", "missing", "extra", "substituted", "incomplete",
+                                  "missing_mapping", "missing_table", "incomplete_official"])
 def test_reject_inconsistent_package_set_before_import(tmp_path, fault):
     folder = tmp_path / "delivery"
     names = [TABLE_PACKAGE, wheel_filename(*SEED), wheel_filename(*SPATIAL), wheel_filename(*MATRIX), MAPPING]
@@ -524,13 +540,16 @@ def test_reject_inconsistent_package_set_before_import(tmp_path, fault):
         _write(folder / "extra.whl", raw)
     elif fault == "substituted":
         (folder / names[1]).write_bytes(b"different bytes")
-    elif fault == "incomplete":
-        (folder / names[2]).unlink()
-        names.remove(names[2])
+    elif fault in ("incomplete", "missing_mapping", "missing_table", "incomplete_official"):
+        removed = {"incomplete": [names[2]], "missing_mapping": [MAPPING], "missing_table": [TABLE_PACKAGE],
+                   "incomplete_official": [TABLE_PACKAGE, MAPPING]}
+        for name in removed[fault]:
+            (folder / name).unlink()
+            names.remove(name)
     manifest = "".join(f"{sha256(raw).hexdigest()}  {name}\n" for name in names).encode()
     _write(folder / "SHA256SUMS.txt", manifest)
     digest = "0" * 64 if fault == "untrusted" else sha256(manifest).hexdigest()
-    error = {"untrusted": "Unpinned", "substituted": "operon-seed"}.get(fault, "Unexpected library set")
+    error = {"untrusted": "Unpinned", "substituted": "operonsi-seed"}.get(fault, "Unexpected library set")
     with pytest.raises(AssertionError, match=error):
         _packages(folder, digest, tmp_path / "copy")
 

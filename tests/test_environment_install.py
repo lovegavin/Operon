@@ -6,12 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from operon import environment_install, environments
+from operonsi import environment_install, environments
 
 
 def manifest(root: Path, entries: dict) -> Path:
-    (root / 'operon').mkdir(parents=True, exist_ok=True)
-    (root / 'operon' / 'environments.json').write_text(
+    (root / 'operonsi').mkdir(parents=True, exist_ok=True)
+    (root / 'operonsi' / 'environments.json').write_text(
         json.dumps({'version': 1, 'environments': entries}), encoding='utf-8')
     return root
 
@@ -20,7 +20,7 @@ def manifest(root: Path, entries: dict) -> Path:
 def test_a_quiet_download_is_not_judged_a_stall():
     import os
 
-    from operon import environment_install
+    from operonsi import environment_install
 
     assert environment_install.PIP_STARTUP_SECONDS >= 3600.0
     mine = environment_install._process_io(os.getpid())
@@ -130,7 +130,7 @@ def test_prepare_stops_early_without_recording_a_failure(tmp_path):
     progress = environment_install.read_progress('demo', tmp_path / 'external')
     assert progress['phase'] == 'cancelled'
     assert 'error' not in progress
-    assert not (tmp_path / 'external' / '.operon-environment-errors' / 'demo.json').exists()
+    assert not (tmp_path / 'external' / '.operonsi-environment-errors' / 'demo.json').exists()
 
 def test_mark_cancelled_reports_a_stalled_preparation(tmp_path, monkeypatch):
     monkeypatch.setattr(environment_install.environments, 'root', lambda: tmp_path)
@@ -179,7 +179,7 @@ def test_a_worker_failure_does_not_overwrite_a_recorded_cancellation(tmp_path, m
 
 
 def test_cpu_fallback_drops_cuda_torch_pins() -> None:
-    from operon.environment_install import _cpu_entry
+    from operonsi.environment_install import _cpu_entry
 
     entry = {'requirements': ['torch==2.6.0', 'esm==3.2.0', 'torchvision==0.21.0'],
              'pip_wheels': ['torchaudio==2.6.0'], 'torch_cuda': True}
@@ -227,7 +227,7 @@ def test_run_aborts_when_the_command_never_starts_talking(tmp_path, monkeypatch)
 
 
 def test_probe_announces_each_import_and_gets_the_full_timeout_as_grace(tmp_path, monkeypatch):
-    from operon import environment_install
+    from operonsi import environment_install
 
     calls = []
 
@@ -284,10 +284,10 @@ def test_prepare_keeps_an_unsupported_platform_missing(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match='linux'):
         environment_install.prepare('gated', root, source)
     assert environment_install.state('gated', root, source)['status'] == 'missing'
-    assert (root / '.operon-environment-errors' / 'gated.json').is_file()
+    assert (root / '.operonsi-environment-errors' / 'gated.json').is_file()
 
 def test_repair_rewrites_stale_staging_shebangs(tmp_path, monkeypatch):
-    from operon import environment_install
+    from operonsi import environment_install
 
     root = tmp_path / 'environments'
     target = root / 'demo'
@@ -310,7 +310,7 @@ def test_repair_rewrites_stale_staging_shebangs(tmp_path, monkeypatch):
 
 
 def test_repair_rejects_an_unknown_environment(tmp_path, monkeypatch):
-    from operon import environment_install
+    from operonsi import environment_install
 
     monkeypatch.setattr(environment_install.environments, 'root', lambda: tmp_path)
     try:
@@ -322,7 +322,7 @@ def test_repair_rejects_an_unknown_environment(tmp_path, monkeypatch):
 def test_one_optional_binding_does_not_stop_the_best_effort_batch():
     """vina has no cp311 wheel, and a batch install let it cancel pyarrow too."""
 
-    from operon import environment_install
+    from operonsi import environment_install
 
     attempted = []
     logged = []
@@ -355,7 +355,7 @@ def test_a_build_without_isolation_uses_the_declared_dependencies(tmp_path, monk
 
 
 def test_a_bare_requirement_may_build_without_isolation():
-    from operon import environment_install
+    from operonsi import environment_install
 
     environment_install._validate({'no_build_isolation': ['cooltools>=0.6']})
     environment_install._validate({'no_build_isolation': ['pkg @ https://example.test/pkg.whl']})
@@ -364,7 +364,7 @@ def test_a_bare_requirement_may_build_without_isolation():
 
 
 def test_a_failed_preparation_records_why(tmp_path):
-    from operon import environment_install
+    from operonsi import environment_install
 
     environment_install._write_progress('demo', tmp_path, {'name': 'demo', 'phase': 'installing'})
     assert environment_install.mark_failed('demo', tmp_path, ValueError('boom'))
@@ -378,7 +378,7 @@ def test_a_failed_preparation_records_why(tmp_path):
 
 
 def test_a_promoted_environment_forgets_its_staging_prefix(tmp_path):
-    from operon.environment_install import _relocate
+    from operonsi.environment_install import _relocate
 
     root = tmp_path / 'genomics'
     root.mkdir()
@@ -433,7 +433,7 @@ def test_a_valid_metadata_version_is_left_alone(tmp_path):
 
 
 def test_a_long_temp_root_is_replaced_for_worker_steps(tmp_path):
-    from operon.environments import TEMP_LIMIT, short_temp_root
+    from operonsi.environments import TEMP_LIMIT, short_temp_root
 
     long_root = str(tmp_path / ('deep/' * 20))
     assert short_temp_root({'TMPDIR': long_root}) in (None, '/tmp', '/var/tmp')
@@ -443,7 +443,7 @@ def test_a_long_temp_root_is_replaced_for_worker_steps(tmp_path):
 
 
 def test_a_short_temp_root_is_left_alone():
-    from operon.environments import short_temp_root
+    from operonsi.environments import short_temp_root
 
     assert short_temp_root({'TMPDIR': '/tmp'}) is None
 
@@ -453,7 +453,7 @@ def test_a_venv_is_rebound_to_the_running_interpreter(tmp_path):
     import pathlib
     import sys
 
-    from operon import environment_install
+    from operonsi import environment_install
 
     root = tmp_path / 'envs'
     environment = root / 'openmm81'
@@ -478,7 +478,7 @@ def test_a_venv_is_rebound_to_the_running_interpreter(tmp_path):
 
 def test_a_successful_preparation_forgets_the_previous_failure(tmp_path):
     """A ready environment must not keep showing an error from an older attempt."""
-    from operon import environment_install
+    from operonsi import environment_install
 
     root = tmp_path / 'envs'
     root.mkdir()
@@ -503,7 +503,7 @@ def test_transfers_are_bounded_by_progress_not_wall_clock():
 
 
 def test_remote_rpc_has_no_wall_clock_ceiling_by_default():
-    from operon.remote import client
+    from operonsi.remote import client
     assert client.RPC_HARD_SECONDS == 0
 
 
@@ -511,8 +511,8 @@ def test_a_transfer_never_ends_on_a_clock():
     """Downloads and builds wait for bytes; only local probes keep a cap."""
     import inspect
 
-    from operon import plugins
-    from operon.engine.fs import FileLock
+    from operonsi import plugins
+    from operonsi.engine.fs import FileLock
 
     import pathlib
 
@@ -520,10 +520,10 @@ def test_a_transfer_never_ends_on_a_clock():
     assert inspect.signature(FileLock.__init__).parameters['timeout'].default is None
 
     acquisition = (pathlib.Path(__file__).resolve().parents[1]
-                   / 'operon/environment_store/acquisition.py').read_text()
+                   / 'operonsi/environment_store/acquisition.py').read_text()
     for capped in ('timeout=900', 'timeout=1200', 'timeout=1800'):
         assert capped not in acquisition, capped
-import operon.environment_install as install
+import operonsi.environment_install as install
 
 
 def test_a_dead_torch_mirror_falls_back_to_the_interpreter_index(monkeypatch):
@@ -572,7 +572,7 @@ def test_the_torch_fallback_stops_at_the_first_success(monkeypatch):
 
 
 def test_apply_patches_is_idempotent_and_scoped(tmp_path):
-    from operon import environment_install
+    from operonsi import environment_install
 
     site = tmp_path / 'lib' / 'python3.11' / 'site-packages' / 'simtk' / 'openmm' / 'app'
     site.mkdir(parents=True)
@@ -592,7 +592,7 @@ def test_apply_patches_is_idempotent_and_scoped(tmp_path):
 
 
 def test_apply_patches_supports_write_mode(tmp_path):
-    from operon import environment_install
+    from operonsi import environment_install
 
     root = tmp_path / 'Lib' / 'site-packages' / 'pkg'
     root.mkdir(parents=True)
@@ -604,7 +604,7 @@ def test_apply_patches_supports_write_mode(tmp_path):
 def test_validate_rejects_patch_paths_outside_site_packages():
     import pytest
 
-    from operon import environment_install
+    from operonsi import environment_install
 
     with pytest.raises(ValueError):
         environment_install._validate({'python': '3.11', 'patches': [{'path': '../escape.py', 'content': 'x\n'}]})

@@ -15,7 +15,7 @@ _FIELDS = ('start', 'end', 'length', 'summit', 'count', 'score', 'fold_enrichmen
 
 class AtacPeakCallStep(Step):
     """Call peaks from fragment pileup with a local Poisson model."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'atac_peak_call.parameters.json'
     definition = {
         'protocol_revision': '1.0',

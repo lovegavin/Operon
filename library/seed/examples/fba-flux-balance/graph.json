@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Metabolic flux balance analysis",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/fba_flux_balance",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/fba_flux_balance",
     "nodes": [
       {
         "id": "model",
@@ -30,7 +30,7 @@
         "id": "fba_flux_distribution_1",
         "kind": "operator",
         "operator": "fba_flux_distribution",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "FBA flux distribution",
         "position": {
@@ -49,7 +49,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -74,7 +74,7 @@
         "id": "fba_gene_knockout_3",
         "kind": "operator",
         "operator": "fba_gene_knockout",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "FBA gene knockout",
         "position": {
@@ -95,7 +95,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -120,7 +120,7 @@
         "id": "fba_flux_variability_5",
         "kind": "operator",
         "operator": "fba_flux_variability",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "FBA flux variability",
         "position": {
@@ -140,7 +140,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

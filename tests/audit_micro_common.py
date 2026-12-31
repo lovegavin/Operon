@@ -1,7 +1,7 @@
 """Shared fixtures for the audit-523 regression tests.
 
 The tables used here are the real task inputs of the audit workspace
-(``D:/Operon Studio/Operon/workspace``): T51-microbiome-diversity and
+(``D:/OperonSI Studio/OperonSI/workspace``): T51-microbiome-diversity and
 T71-microbiome-phylo-network.  When that workspace is not mounted the tests
 skip; nothing is synthesised in its place.
 """
@@ -15,7 +15,7 @@ import numpy as np
 from src.core import Form
 from src.core.encoding import LabelEncoder
 
-WORKSPACE = Path("D:/Operon Studio/Operon/workspace")
+WORKSPACE = Path("D:/OperonSI Studio/OperonSI/workspace")
 T51 = WORKSPACE / "T51-microbiome-diversity" / "input"
 T71 = WORKSPACE / "T71-microbiome-phylo-network" / "input"
 

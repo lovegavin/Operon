@@ -6,13 +6,13 @@ import json
 
 import pytest
 
-from operon import analysis, analysis_queue
-from operon.capsules import interpreter
-from operon.graphs import bindings
+from operonsi import analysis, analysis_queue
+from operonsi.capsules import exchange, interpreter
+from operonsi.graphs import bindings
 from historical_capsule import current_two_writers, prior_form_pair, without_port_digests
 from test_analysis_checkpoints import _fail_at
 from test_analysis_queue import failure, local, stored
-from test_analysis_surfaces import analysts, provisioned
+from test_analysis_surfaces import _build, analysts, provisioned
 from scripts.build_operator_runtime import runtime_declaration
 
 
@@ -72,7 +72,7 @@ def test_cli_http_mcp_for_unnamed_or_no_writer(analysts, keep_writers, record_pr
     if not keep_writers:
         graph["nodes"] = graph["nodes"][:1]
     revision = alice.cli("save", graph=json.dumps(graph))["revision"]
-    cap = alice.mcp("build", revision=revision, inputs=json.dumps({"csv": "id,v\n001,3\n1,6\n"}))["capsule_id"]
+    cap = _build(alice.mcp, revision=revision, inputs=json.dumps({"csv": "id,v\n001,3\n1,6\n"}))["capsule_id"]
     names = {"chart.svg", "summary.report"} if keep_writers else set()
     preview = alice.http("preview", capsule=cap, expanded=True)
     assert preview["writer_outputs"] == {name: name for name in names}
@@ -200,7 +200,7 @@ def test_new_audit_cannot_downgrade_to_legacy_record(local, named):
     graph = analysis._group_graph("id", "v")
     if not named:
         graph["outputs"] = {}
-    saved = ws.save(json.dumps(graph))
+    saved = ws.save(json.dumps(graph), base_revision=ws._current_revision(graph["graph_id"]))
     cap = ws.build(saved["revision"], json.dumps({"csv": "id,v\nA,1\n"}))["capsule_id"]
     record = ws.run(cap, retain_forms=True)
     run = record["run_id"]
@@ -221,7 +221,7 @@ def test_restore_rejects_mixed_prefix_and_missing_audit_values(local, monkeypatc
     for suffix in "abc":
         graph["nodes"].append(dict(reader, id="read_" + suffix))
         graph["nodes"].append(dict(writer, id="write_" + suffix, inputs={"groups": "read_" + suffix + ".form"}))
-    saved = ws.save(json.dumps(graph))
+    saved = ws.save(json.dumps(graph), base_revision=ws._current_revision(graph["graph_id"]))
     cap = ws.build(saved["revision"], json.dumps({"csv": "id,v\nA,1\n"}))["capsule_id"]
     full = ws.run(cap, retain_forms=True)
     with monkeypatch.context() as patch:
@@ -269,11 +269,11 @@ def test_prior_form_only_capsule_is_read_only(local, request_id, monkeypatch, re
     original = json.loads(old)["record"]
     cap, prior = original["capsule_id"], original["run_id"]
     parent = ws.capsules / cap
-    preview = ws.inspect_capsule(plan.decode())
+    preview = ws.inspect_capsule(exchange.pack(plan))
     assert preview["run_supported"] is False
     assert preview["missing_python_runtime"] == sorted(
         [original["steps"][i]["operator"] for i in (0, 1)], key=lambda op: op["operator_id"])
-    failure("invalid_plan", ws.import_capsule, plan.decode(), cap)
+    failure("invalid_plan", ws.import_capsule, exchange.pack(plan), cap)
     assert not parent.exists()
     directory = parent / "runs"
     directory.mkdir(parents=True)
@@ -286,7 +286,7 @@ def test_prior_form_only_capsule_is_read_only(local, request_id, monkeypatch, re
     assert original["result"]["x"] == original["steps"][2]["outputs"]["csv"] == expected
     assert original["steps"][1]["outputs"]["csv"] == expected
     files = ws.export_capsule(cap, prior)["files"]
-    assert files["plan.json"]["content"].encode() == plan
+    assert files[exchange.NAME] == exchange.attachment(plan)
     assert files["record.json"]["content"].encode() == old
     with monkeypatch.context() as guard:
         guard.setattr(interpreter, "_prepare", lambda *a, **kw: pytest.fail("prepared an archived plan"))

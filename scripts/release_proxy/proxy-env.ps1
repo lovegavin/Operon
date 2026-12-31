@@ -7,14 +7,14 @@ Dot-source this script so the variables stay in your shell:
 
     . .\scripts\release_proxy\proxy-env.ps1
 
-It reads %USERPROFILE%\.operon\github_proxy.json, which proxy.ps1 writes during
+It reads %USERPROFILE%\.operonsi\github_proxy.json, which proxy.ps1 writes during
 deploy, and sets the variables honoured by pip, huggingface-cli/hf, conda, npm
 and HTTPS git. The supervised SSH tunnel must be running; proxy.ps1 -Action
 status reports that state.
 #>
 [CmdletBinding()]
 param(
-    [string]$ConfigPath = (Join-Path $env:USERPROFILE '.operon\github_proxy.json')
+    [string]$ConfigPath = (Join-Path $env:USERPROFILE '.operonsi\github_proxy.json')
 )
 
 if (-not (Test-Path -LiteralPath $ConfigPath)) {

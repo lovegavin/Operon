@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from operon.capsules import interpreter, python_runtime
+from operonsi.capsules import interpreter, python_runtime
 from runtime_assets import install, runtime_path
 
 
@@ -22,9 +22,9 @@ def runtime_root(tmp_path_factory):
 
 @pytest.fixture
 def plan():
-    from operon.analysis import _catalog
+    from operonsi.analysis import _catalog
     operators = _catalog()
-    del operators["tables", "1.4.1", "table.m49_region"]
+    del operators["tables", "1.4.2", "table.m49_region"]
     graph = {
         "graph_id": "sales",
         "inputs": {"sales": {"type": "text", "file": "monthly.csv"}},
@@ -42,7 +42,7 @@ def plan():
 
 
 def _table(operator):
-    return {"library_id": "tables", "library_version": "1.4.1", "operator_id": operator}
+    return {"library_id": "tables", "library_version": "1.4.2", "operator_id": operator}
 
 
 def _digest(data):
@@ -114,7 +114,7 @@ def test_real_fanout_isolated_reruns_and_digests(plan, monkeypatch, tmp_path, ru
         assert step["status"] == "succeeded"
         name = ("table.group", "chart.bar", "report.summary")[index]
         assert step["operator"] == _table(name)
-        metadata, source = operators["tables", "1.4.1", name]
+        metadata, source = operators["tables", "1.4.2", name]
         assert calls[index][1]["source"] == source
         if index:
             assert calls[index][1]["inputs"] == {"groups": form}
@@ -133,7 +133,7 @@ def test_real_fanout_isolated_reruns_and_digests(plan, monkeypatch, tmp_path, ru
 @pytest.mark.parametrize("change", ["metadata", "source", "identity", "library", "operator", "assets", "environment"])
 def test_reject_before_assembly(plan, change, tmp_path):
     _, _, operators = plan
-    key = ("tables", "1.4.1", "chart.bar")
+    key = ("tables", "1.4.2", "chart.bar")
     metadata, source = operators[key]
     if change == "metadata":
         metadata["outputs"]["svg"] = "json"
@@ -267,8 +267,8 @@ def test_timeout_cleans_run_cache(plan, tmp_path, monkeypatch, runtime_root):
 @pytest.mark.parametrize("completed", [0, 1, 2])
 @pytest.mark.parametrize("failure", ["io", "timeout"])
 def test_failed_cancellation_check_keeps_a_readable_prefix(plan, completed, failure, tmp_path):
-    from operon.analysis import AnalysisError, Workspace, _publish
-    from operon.capsules.frozen import freeze, verify
+    from operonsi.analysis import AnalysisError, Workspace, _publish
+    from operonsi.capsules.frozen import freeze, verify
 
     workspace = Workspace(tmp_path, {"username": "user", "created_at": "fixture"})
     frozen = freeze(*plan)
@@ -300,7 +300,7 @@ def test_failed_cancellation_check_keeps_a_readable_prefix(plan, completed, fail
 
 
 def test_recover_after_cache_error_without_the_operator_library(plan, tmp_path, monkeypatch):
-    from operon import analysis
+    from operonsi import analysis
 
     graph, inputs, _ = plan
     workspace = analysis.Workspace(tmp_path, {"username": "user", "created_at": "fixture"})

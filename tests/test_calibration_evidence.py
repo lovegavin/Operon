@@ -10,8 +10,8 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import pytest
 
-from operon.capsules import interpreter, validation
-from operon.libraries.manifest import operator_declaration
+from operonsi.capsules import interpreter, validation
+from operonsi.libraries.manifest import operator_declaration
 from runtime_assets import install
 from scripts import build_calibration_library as library
 from scripts.check_form_info import check_writes
@@ -284,7 +284,7 @@ def calibrated(name, tmp_path):
         source = (stage / name / "operator.py").read_bytes()
         assert source == library.source(name)
         pair = meta, source.decode()
-        interpreter.check_trusted({("operon-calibration", "1.0.0", "calibration." + name): pair})
+        interpreter.check_trusted({("operonsi-calibration", "1.0.0", "calibration." + name): pair})
         receipt = install(data)
         assert meta["environment"] == [meta["python_runtime"]["asset"]] and len(meta["assets"]) == 1
         assert meta["assets"][0]["selector"]["sha256"] == receipt["sha256"]

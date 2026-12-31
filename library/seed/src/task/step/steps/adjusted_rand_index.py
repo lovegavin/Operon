@@ -11,7 +11,7 @@ from ._cluster_agreement import paired_labels
 
 
 class AdjustedRandIndexStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Adjusted Rand index between two partitions of the same samples."""
     parameters_file = 'adjusted_rand_index.AdjustedRandIndexStep.parameters.json'
     definition = {

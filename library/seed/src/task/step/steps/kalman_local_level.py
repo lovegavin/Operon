@@ -7,10 +7,9 @@ import math
 import numpy as np
 
 from src.core.errors import StepError
-from src.core.forms.form import Form
 from src.task.step.base import Step
 
-from ._b82_common import column, row_names, table
+from ._b82_common import data_table, table
 
 
 class KalmanLocalLevelStep(Step):
@@ -26,26 +25,28 @@ class KalmanLocalLevelStep(Step):
         params = ctx.step_params
         q = float(params.get("process_variance", 1.0))
         r = float(params.get("observation_variance", 1.0))
-        if q <= 0 or r <= 0:
+        if not math.isfinite(q) or not math.isfinite(r) or q <= 0 or r <= 0:
             raise StepError("variances must be positive")
-        form = inputs[0]
-        y = column(form, form.data.shape[1] - 1)
-        if y.size == 0:
-            raise StepError("empty series")
+        data, names, _ = data_table(inputs[0], params)
+        y = data[:, -1]
+        if not np.isfinite(y[0]) or np.isinf(y).any():
+            raise StepError("finite initial observation required and infinities forbidden")
         mean = float(y[0])
         variance = 1.0
-        loglik = 0.0
         rows = []
         entry = []
-        names = row_names(form)
         for t, value in enumerate(y):
             predicted_var = variance + q
-            innovation = float(value) - mean
-            gain = predicted_var / (predicted_var + r)
-            mean = mean + gain * innovation
-            variance = (1.0 - gain) * predicted_var
-            loglik += -0.5 * (math.log(2.0 * math.pi * (predicted_var + r)) + innovation * innovation / (predicted_var + r))
-            entry.append(names[t] if t < len(names) else "t{}".format(t))
+            if np.isnan(value):
+                innovation = np.nan
+                gain = 0.0
+                variance = predicted_var
+            else:
+                innovation = float(value) - mean
+                gain = predicted_var / (predicted_var + r)
+                mean += gain * innovation
+                variance = r * gain
+            entry.append(names[t])
             rows.append([float(t), float(value), mean, variance, innovation, gain])
         ctx[str(params.get("output", "output"))] = table(
             entry, rows, ["time", "observed", "filtered_mean", "filtered_variance", "innovation", "gain"]

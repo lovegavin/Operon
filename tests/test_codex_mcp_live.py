@@ -1,4 +1,4 @@
-"""Opt-in real Codex CLI conversations against a temporary Operon HTTP MCP service."""
+"""Opt-in real Codex CLI conversations against a temporary OperonSI HTTP MCP service."""
 
 import hashlib
 import json
@@ -20,16 +20,16 @@ import pytest
 from test_analysis_http_mcp import gateway
 
 
-CODEX = os.environ.get("OPERON_TEST_CODEX")
-WINDOWS_CODEX = os.environ.get("OPERON_TEST_WINDOWS_CODEX")
-native_client = pytest.mark.skipif(not CODEX, reason="Set OPERON_TEST_CODEX to the Codex executable")
+CODEX = os.environ.get("OPERONSI_TEST_CODEX")
+WINDOWS_CODEX = os.environ.get("OPERONSI_TEST_WINDOWS_CODEX")
+native_client = pytest.mark.skipif(not CODEX, reason="Set OPERONSI_TEST_CODEX to the Codex executable")
 CSV = "门店,实收,应收\n杭州,19,20\n苏州,33,33\n杭州,25,30\n苏州,,16"
 
 
 def _settings(config):
-    return ["--disable", "apps", "-c", "mcp_servers.operon.url=" + json.dumps(config["url"]),
-            "-c", 'mcp_servers.operon.bearer_token_env_var="OPERON_TEST_BEARER"',
-            "-c", "mcp_servers.operon.required=true"]
+    return ["--disable", "apps", "-c", "mcp_servers.operonsi.url=" + json.dumps(config["url"]),
+            "-c", 'mcp_servers.operonsi.bearer_token_env_var="OPERONSI_TEST_BEARER"',
+            "-c", "mcp_servers.operonsi.required=true"]
 
 
 @contextmanager
@@ -41,7 +41,7 @@ def _codex(config, directory, *, family="analysis"):
     # Plugin refresh can outlive app-server and keep its pipe and temporary
     # home open on Windows. The test connects directly to the configured MCP.
     cmd = [CODEX, "app-server", "--stdio", "--disable", "plugins", *_settings(config)]
-    env = {**os.environ, "CODEX_HOME": str(home), "OPERON_TEST_BEARER": token}
+    env = {**os.environ, "CODEX_HOME": str(home), "OPERONSI_TEST_BEARER": token}
     with subprocess.Popen(cmd, cwd=directory, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, encoding="utf-8") as process:
         incoming = queue.Queue()
@@ -84,18 +84,18 @@ def _codex(config, directory, *, family="analysis"):
                 return reply["result"]
 
         try:
-            request("initialize", {"clientInfo": {"name": "operon_test", "version": "1"},
+            request("initialize", {"clientInfo": {"name": "operonsi_test", "version": "1"},
                                    "capabilities": {"experimentalApi": True}})
             request("initialized", {}, notify=True)
             thread = request("thread/start", {"ephemeral": True, "cwd": str(directory), "sandbox": "read-only"})
             context = {"threadId": thread["thread"]["id"]}
-            inventory = request("mcpServerStatus/list", {**context, "serverName": "operon"})
-            server, = [item for item in inventory["data"] if item["name"] == "operon"]
+            inventory = request("mcpServerStatus/list", {**context, "serverName": "operonsi"})
+            server, = [item for item in inventory["data"] if item["name"] == "operonsi"]
             assert server["httpUrl"] == config["url"]
             tools = {spec["name"]: spec for spec in server["tools"].values()}
 
             def call(verb, **args):
-                return request("mcpServer/tool/call", {**context, "server": "operon",
+                return request("mcpServer/tool/call", {**context, "server": "operonsi",
                                                         "tool": family + "__" + verb, "arguments": args})
 
             yield tools, call
@@ -149,8 +149,8 @@ def _failed(reply):
     return error["details"]
 
 
-@pytest.mark.skipif(not WINDOWS_CODEX or not os.environ.get("OPERON_TEST_WINDOWS_PYTHON"),
-                    reason="Set OPERON_TEST_WINDOWS_PYTHON and OPERON_TEST_WINDOWS_CODEX from WSL")
+@pytest.mark.skipif(not WINDOWS_CODEX or not os.environ.get("OPERONSI_TEST_WINDOWS_PYTHON"),
+                    reason="Set OPERONSI_TEST_WINDOWS_PYTHON and OPERONSI_TEST_WINDOWS_CODEX from WSL")
 @pytest.mark.parametrize("gateway", [("@analysis", False)], indirect=True)
 def test_windows_codex_works_in_wsl_workspace(gateway):
     config, admin, cli, key_id = gateway
@@ -159,7 +159,7 @@ def test_windows_codex_works_in_wsl_workspace(gateway):
 
     def windows(settings, action):
         # Only the temporary connection crosses stdin. Each session starts in an empty directory.
-        proc = subprocess.run([os.environ["OPERON_TEST_WINDOWS_PYTHON"], "-B", script, WINDOWS_CODEX, action],
+        proc = subprocess.run([os.environ["OPERONSI_TEST_WINDOWS_PYTHON"], "-B", script, WINDOWS_CODEX, action],
                               input=json.dumps(settings), encoding="utf-8", errors="replace",
                               capture_output=True, timeout=90)
         if proc.returncode:
@@ -171,7 +171,7 @@ def test_windows_codex_works_in_wsl_workspace(gateway):
     issued = cli("mcp-token", "issue", "--account", "alice", "--scope", "@results")
     admin.post("/api/mcp-service", json={"key_id": issued["key_id"]}).raise_for_status()
     cli("mcp-token", "revoke", key_id)
-    readonly = issued["mcp_config"]["mcpServers"]["operon"]
+    readonly = issued["mcp_config"]["mcpServers"]["operonsi"]
     recovered = windows(readonly, "recover")
     assert recovered["record"] == created
     cli("mcp-token", "revoke", issued["key_id"])
@@ -185,7 +185,7 @@ def test_windows_codex_works_in_wsl_workspace(gateway):
 
 @native_client
 @pytest.mark.parametrize("gateway", [("@analysis", False)], indirect=True)
-def test_codex_client_calls_live_operon(gateway, tmp_path, tmp_path_factory, record_property):
+def test_codex_client_calls_live_operonsi(gateway, tmp_path, tmp_path_factory, record_property):
     from runtime_assets import install
 
     install(tmp_path / "data")
@@ -214,7 +214,7 @@ def test_codex_client_calls_live_operon(gateway, tmp_path, tmp_path_factory, rec
         assert len(history["capsules"]) == 3
         assert sum(len(row["runs"]) for row in history["capsules"]) == 4
 
-    with httpx.Client(base_url=config["url"].removesuffix("/mcp"), trust_env=False) as web:
+    with httpx.Client(base_url=admin.base_url, trust_env=False) as web:
         login = web.post("/api/auth/login", json={"account": "alice", "password": "Alice-Test-12345"})
         web.headers["Authorization"] = "Bearer " + login.raise_for_status().json()["token"]
         read = web.post("/api/execute", json={"command": "analysis.result", "args": ids})
@@ -225,7 +225,7 @@ def test_codex_client_calls_live_operon(gateway, tmp_path, tmp_path_factory, rec
             "result"] == {"graphs": [], "capsules": []}
 
     issued = cli("mcp-token", "issue", "--account", "alice", "--scope", "@results")
-    readonly = issued["mcp_config"]["mcpServers"]["operon"]
+    readonly = issued["mcp_config"]["mcpServers"]["operonsi"]
     admin.post("/api/mcp-service", json={"key_id": issued["key_id"]}).raise_for_status()
     assert admin.post("/mcp", headers=config["headers"], json={}).status_code == 401
     cli("mcp-token", "revoke", key_id)
@@ -271,11 +271,11 @@ def test_codex_builds_then_recovers_after_admin_supplies_asset(gateway, tmp_path
     with _codex(config, directory / "建图") as (tools, call):
         assert {"analysis__assets", "analysis__save", "analysis__build", "analysis__run"} <= tools.keys()
         assert not {"analysis__link", "analysis__review", "asset__add"}.intersection(tools)
-        catalog = _payload(call("discover", library_id="tables", library_version="1.4.1", operator_id="table.m49_region"))
+        catalog = _payload(call("discover", library_id="tables", library_version="1.4.2", operator_id="table.m49_region"))
         graph = catalog["example"]["graph"]
         graph["nodes"][0]["params"] = {"column": "大区", "value": "实收"}
         saved = _payload(call("save", graph=json.dumps(graph, ensure_ascii=False)))
-        with httpx.Client(base_url=config["url"].removesuffix("/mcp"), trust_env=False) as web:
+        with httpx.Client(base_url=admin.base_url, trust_env=False) as web:
             login = web.post("/api/auth/login", json={"account": "alice", "password": "Alice-Test-12345"})
             web.headers["Authorization"] = "Bearer " + login.raise_for_status().json()["token"]
             concurrent = web.post("/api/execute", json={"command": "analysis.save", "args": {
@@ -340,7 +340,7 @@ def test_codex_builds_then_recovers_after_admin_supplies_asset(gateway, tmp_path
 def _ask(config, directory, prompt, record_property, *, verify_plans=False):
     directory.mkdir()
     token = config["headers"]["Authorization"].removeprefix("Bearer ")
-    model = os.environ["OPERON_TEST_CODEX_MODEL"]
+    model = os.environ["OPERONSI_TEST_CODEX_MODEL"]
     # Only the temporary loopback gateway with synthetic data may run unattended.
     if not re.fullmatch(r"http://127\.0\.0\.1:\d+/mcp", config["url"]):
         pytest.fail("Model tests require the temporary loopback gateway", pytrace=False)
@@ -351,11 +351,11 @@ def _ask(config, directory, prompt, record_property, *, verify_plans=False):
            "--disable", "memories", "--disable", "plugins", "--disable", "shell_tool", "--no-subagents",
            "-c", 'web_search="disabled"',
            "--sandbox", "read-only", "--skip-git-repo-check",
-           *_settings(config), "-c", "mcp_servers.operon.enabled_tools=" + json.dumps(tools),
-           "-c", 'mcp_servers.operon.default_tools_approval_mode="approve"', "-"]
+           *_settings(config), "-c", "mcp_servers.operonsi.enabled_tools=" + json.dumps(tools),
+           "-c", 'mcp_servers.operonsi.default_tools_approval_mode="approve"', "-"]
     started = time.monotonic()
-    result = subprocess.run(cmd, cwd=directory, env={**os.environ, "OPERON_TEST_BEARER": token},
-                            input="请只使用 Operon MCP 服务，禁止读取文件、执行命令、联网搜索或调用其他服务。\n" + prompt,
+    result = subprocess.run(cmd, cwd=directory, env={**os.environ, "OPERONSI_TEST_BEARER": token},
+                            input="请只使用 OperonSI MCP 服务，禁止读取文件、执行命令、联网搜索或调用其他服务。\n" + prompt,
                             capture_output=True, encoding="utf-8", errors="replace", timeout=180)
     if token in result.stdout or token in result.stderr:
         pytest.fail("Codex output contained a test credential", pytrace=False)
@@ -376,15 +376,15 @@ def _ask(config, directory, prompt, record_property, *, verify_plans=False):
     if result.returncode:
         pytest.fail("Codex exit %d: %s" % (result.returncode, result.stderr[-800:]), pytrace=False)
     assert not any(i["type"] in ("command_execution", "file_change", "web_search") for i in items)
-    assert all(i["server"] == "operon" and i["status"] == "completed" for i in calls)
+    assert all(i["server"] == "operonsi" and i["status"] == "completed" for i in calls)
     answer = [item["text"] for item in items if item["type"] == "agent_message"][-1]
     record_property(directory.name + "_answer", answer)
     return calls, answer
 
 
 @pytest.mark.parametrize("gateway", [("@analysis", False)], indirect=True)
-@pytest.mark.skipif(not os.environ.get("OPERON_TEST_CODEX_MODEL"),
-                    reason="Set OPERON_TEST_CODEX_MODEL for signed-in model calls on synthetic CSV")
+@pytest.mark.skipif(not os.environ.get("OPERONSI_TEST_CODEX_MODEL"),
+                    reason="Set OPERONSI_TEST_CODEX_MODEL for signed-in model calls on synthetic CSV")
 @native_client
 def test_codex_asks_before_ambiguous_analysis(gateway, tmp_path, record_property):
     config, _, cli, key_id = gateway
@@ -402,8 +402,8 @@ def test_codex_asks_before_ambiguous_analysis(gateway, tmp_path, record_property
 
 
 @pytest.mark.parametrize("gateway", [("@analysis", False)], indirect=True)
-@pytest.mark.skipif(not os.environ.get("OPERON_TEST_CODEX_MODEL"),
-                    reason="Set OPERON_TEST_CODEX_MODEL for signed-in model calls on synthetic CSV")
+@pytest.mark.skipif(not os.environ.get("OPERONSI_TEST_CODEX_MODEL"),
+                    reason="Set OPERONSI_TEST_CODEX_MODEL for signed-in model calls on synthetic CSV")
 @native_client
 def test_codex_groups_and_recovers(gateway, tmp_path_factory, record_property):
     config, admin, cli, key_id = gateway
@@ -414,7 +414,7 @@ def test_codex_groups_and_recovers(gateway, tmp_path_factory, record_property):
     assert [(i["tool"], i["arguments"]) for i in calls if i["tool"] != "analysis__discover"] == [
         ("analysis__group", {"csv": CSV, **columns})]
     issued = cli("mcp-token", "issue", "--account", "alice", "--scope", "@results")
-    readonly = issued["mcp_config"]["mcpServers"]["operon"]
+    readonly = issued["mcp_config"]["mcpServers"]["operonsi"]
     admin.post("/api/mcp-service", json={"key_id": issued["key_id"]}).raise_for_status()
     cli("mcp-token", "revoke", key_id)
     assert admin.post("/mcp", headers=config["headers"], json={}).status_code == 401
@@ -452,15 +452,15 @@ def test_codex_groups_and_recovers(gateway, tmp_path_factory, record_property):
 def test_codex_signout_matches_the_selected_account_and_keeps_other_sessions(
         gateway, tmp_path, record_property):
     import shlex
-    from operon.accounts import Accounts
-    from operon.root_remote import RemoteAdapter
+    from operonsi.accounts import Accounts
+    from operonsi.root_remote import RemoteAdapter
 
     config, web, cli, key_id = gateway
     peer = tmp_path / "独立 工作根"
     remote = Accounts(peer / "data", peer / "secrets")
     remote.create("manager", "owner")
     remote.create("worker", "agent", password="Worker-Test-12345")
-    entry = shlex.join([sys.executable, "-B", "-m", "operon.entry", "--root", str(peer), "__remote-exec"])
+    entry = shlex.join([sys.executable, "-B", "-m", "operonsi.entry", "--root", str(peer), "__remote-exec"])
     pin = RemoteAdapter(tmp_path, tmp_path / "data", actor="owner").add(
         "lab", "loopback", exec=entry, created_by="owner",
     )["root_id"]
@@ -577,7 +577,7 @@ def test_codex_opens_verified_run_despite_incomplete_search(gateway, tmp_path, r
     issued = cli("mcp-token", "issue", "--account", "alice", "--scope", "analysis.list")
     admin.post("/api/mcp-service", json={"key_id": issued["key_id"]}).raise_for_status()
     cli("mcp-token", "revoke", key_id)
-    with _codex(issued["mcp_config"]["mcpServers"]["operon"], tmp_path / "仅清单") as (tools, call):
+    with _codex(issued["mcp_config"]["mcpServers"]["operonsi"], tmp_path / "仅清单") as (tools, call):
         assert set(tools) == {"analysis__list"}
         assert "run IDs only" in tools["analysis__list"]["description"]
         inventory = _payload(call("list"))
@@ -588,8 +588,8 @@ def test_codex_opens_verified_run_despite_incomplete_search(gateway, tmp_path, r
 
 
 @native_client
-@pytest.mark.skipif(not os.environ.get("OPERON_TEST_CODEX_MODEL"),
-                    reason="Set OPERON_TEST_CODEX_MODEL for signed-in model calls on synthetic CSV")
+@pytest.mark.skipif(not os.environ.get("OPERONSI_TEST_CODEX_MODEL"),
+                    reason="Set OPERONSI_TEST_CODEX_MODEL for signed-in model calls on synthetic CSV")
 @pytest.mark.parametrize("gateway", [("@results", False)], indirect=True)
 def test_codex_does_not_guess_a_unique_result_from_incomplete_history(gateway, tmp_path, record_property):
     config, _, cli, key_id = gateway

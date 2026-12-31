@@ -8,9 +8,9 @@ from xml.etree import ElementTree
 
 import pytest
 
-from operon.accounts import Accounts
-from operon.analysis import Workspace
-from operon.capsules.exchange import pack
+from operonsi.accounts import Accounts
+from operonsi.analysis import Workspace
+from operonsi.capsules.exchange import pack
 from test_studio_analysis_live import live_studio, studio_chrome
 from test_studio_canvas_exchange_live import FILES
 from test_studio_canvas_validation_live import DRIVER
@@ -80,9 +80,8 @@ VIEWS = r"""
 
 VALUES = {' A': 2**53, 'A': 2**53 + 1, 'A ': -(2**53 + 1), 'A  B': 2**60 + 1, 'A B': 2**60, 'X  <em> ': 2}
 CSV = 'id,value\n' + ''.join(f'"{k}",{v}\n' for k, v in VALUES.items())
-CURRENT = DRIVER + VIEWS + '  edit(raw(), ' + json.dumps(CSV) + r""");
-  op('table.group').click();
-  edit(port('csv'), 'input.csv1', 'change');
+CURRENT = DRIVER + VIEWS + "  op('table.group').click();\n  enterText('csv', " + json.dumps(CSV) + r""");
+  edit(port('csv'), 'input.source1', 'change');
   edit(param('group'), 'id');
   edit(param('value'), 'value');
   check(!output('groups'), 'groups belong to the log');
@@ -187,7 +186,7 @@ def _historical(request):
 """
 
 
-@pytest.mark.skipif(not os.getenv('OPERON_TEST_TABLES_102_PEER'), reason='Requires archived 1.0.2 exports')
+@pytest.mark.skipif(not os.getenv('OPERONSI_TEST_TABLES_102_PEER'), reason='Requires archived 1.0.2 exports')
 @pytest.mark.parametrize('live_studio', [_historical], indirect=True, ids=['tables-102'])
 def test_studio_inspects_frozen_groups_without_import_or_execution(live_studio, tmp_path, record_property):
     from test_tables_102_replay import _references

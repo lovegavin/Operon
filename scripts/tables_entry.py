@@ -23,7 +23,7 @@ def _file(path: Path) -> Path:
 def _record(path: Path) -> dict:
     record = json.loads(_file(path).read_bytes(), object_pairs_hook=_unique)
     if (not isinstance(record, dict) or record.get("schema") != "installation/1"
-            or record.get("product") != "operon" or type(record.get("build")) is not int
+            or record.get("product") != "operonsi" or type(record.get("build")) is not int
             or record["build"] < 0):
         raise ValueError("invalid installation record")
     return record
@@ -38,8 +38,8 @@ def _current(installation: Path) -> Path:
     release = installation / "releases" / str(build)
     if (Path(state["install_root"]) != installation or release.resolve(strict=True) != release
             or state["version"] != current["version"]
-            or _file(release / "operon/_version.txt").read_text(encoding="utf-8").strip() != current["version"]
-            or _file(release / "operon/__build__.py").read_text(encoding="utf-8").strip() != f"BUILD = {build}"):
+            or _file(release / "operonsi/_version.txt").read_text(encoding="utf-8").strip() != current["version"]
+            or _file(release / "operonsi/__build__.py").read_text(encoding="utf-8").strip() != f"BUILD = {build}"):
         raise ValueError("installation and active build disagree")
     return release
 
@@ -51,9 +51,9 @@ def main() -> int:
         release = _current(root)
         manager = _file(release / "scripts/portable_tables.py")
         for required in ("__init__.py", "analysis.py", "table_wheel.py", "capsules/interpreter.py"):
-            _file(release / "operon" / required)
+            _file(release / "operonsi" / required)
         sys.path.insert(0, str(release))
-        from operon.analysis import TABLES
+        from operonsi.analysis import TABLES
 
         if TABLES != release / "library/tables" or _current(root) != release:
             raise ValueError("active release changed")

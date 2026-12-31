@@ -11,8 +11,8 @@ import subprocess
 
 import pytest
 
-from operon.capsules import interpreter, validation
-from operon.libraries.manifest import operator_declaration
+from operonsi.capsules import interpreter, validation
+from operonsi.libraries.manifest import operator_declaration
 from runtime_assets import install
 from scripts import build_classification_library as library
 from scripts.check_form_info import check_writes

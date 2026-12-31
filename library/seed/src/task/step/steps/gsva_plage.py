@@ -24,7 +24,7 @@ from ._ext_common import labels_in_order, make_form, reorder, require_dims
 
 
 class GsvaPlageStep(Step):
-    provider = 'operon-expression'
+    provider = 'operonsi-expression'
     parameters_file = 'gsva_plage.GsvaPlageStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

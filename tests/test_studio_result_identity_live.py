@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from operon.analysis import Workspace
+from operonsi.analysis import Workspace
 from test_studio_analysis_live import live_studio, studio_chrome
 from test_studio_named_outputs_live import named_run
 

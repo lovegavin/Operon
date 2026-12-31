@@ -15,7 +15,7 @@ import pytest
 from asset_payloads import install_zips, pinned_zip
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from operon.assets.canonical import canonical_bytes
+from operonsi.assets.canonical import canonical_bytes
 
 REPO = Path(__file__).resolve().parents[1]
 NOW = datetime.now(timezone.utc)
@@ -69,7 +69,7 @@ def _write_manifest(path: Path, entries, seq=7, key=None, key_id=KEY_ID):
 
 @pytest.fixture(autouse=True)
 def _isolated_root(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPERON_ROOT", str(tmp_path / "root"))
+    monkeypatch.setenv("OPERONSI_ROOT", str(tmp_path / "root"))
     monkeypatch.setenv("PYTHONIOENCODING", "utf-8")
 
 
@@ -77,7 +77,7 @@ def _run(*args, cwd=None):
     env = dict(os.environ)
     env["PYTHONPATH"] = str(REPO)
     return subprocess.run(
-        [sys.executable, "-B", "-c", "from operon.cli import main; main()", *args],
+        [sys.executable, "-B", "-c", "from operonsi.cli import main; main()", *args],
         cwd=cwd or REPO,
         env=env,
         capture_output=True,
@@ -129,7 +129,7 @@ def test_cli_build_publish_list_show_prepare_remove(tmp_path):
     assert pending.returncode == 3, pending.stderr
     assert json.loads(pending.stdout)["status"] == "plan_missing"
 
-    from operon.assets.store import AssetStore
+    from operonsi.assets.store import AssetStore
 
     store_view = AssetStore(store)
     for entry in plan["entries"]:
@@ -207,7 +207,7 @@ def test_cli_verify_catalog_reports_legacy_drift(tmp_path):
 
 
 def test_cli_imports_capsule_operator_plans_and_prepares_without_manifest(tmp_path):
-    from operon.assets.plan import build_operator_plan
+    from operonsi.assets.plan import build_operator_plan
 
     plan = build_operator_plan("pkg.demo", [pinned_zip(_entry("resource", "weights-a"))])
     capsule = tmp_path / "capsule"
@@ -230,7 +230,7 @@ def test_cli_imports_capsule_operator_plans_and_prepares_without_manifest(tmp_pa
     assert report["entries"][0]["state"] == "plan_missing"
     assert report["hint"].startswith("install the missing bytes")
 
-    from operon.assets.store import AssetStore
+    from operonsi.assets.store import AssetStore
 
     entry_dir = AssetStore(store).entry_path(
         {"kind": "resource", "id": "weights-a", "version": "1.0.0"})
@@ -239,7 +239,7 @@ def test_cli_imports_capsule_operator_plans_and_prepares_without_manifest(tmp_pa
     assert still_pending.returncode == 3, still_pending.stderr
     assert json.loads(still_pending.stdout)["status"] == "plan_missing"
     (entry_dir / "payload.bin").write_bytes(b"x")
-    from operon.assets.materialize import tree_sha256
+    from operonsi.assets.materialize import tree_sha256
 
     AssetStore(store).register(plan["entries"][0], tree_sha256(entry_dir))
     bogus = _run("assets", "plan", "prepare", plan_id, "--store", str(store), "--check")
@@ -322,7 +322,7 @@ def test_cli_verify_catalog_checks_environments_json(tmp_path):
 
 
 def test_cli_import_plan_file_marks_external_and_is_idempotent(tmp_path):
-    from operon.assets.plan import build_operator_plan
+    from operonsi.assets.plan import build_operator_plan
 
     plan = build_operator_plan("pkg.demo", [])
     source = tmp_path / "incoming.json"

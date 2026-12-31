@@ -3,7 +3,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from operon import environment_install
+from operonsi import environment_install
 from src.web.api import create_app
 from src.web.service import Settings
 

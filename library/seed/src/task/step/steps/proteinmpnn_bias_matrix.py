@@ -110,7 +110,7 @@ def run_bias_designer(
     timeout = int(params.get("timeout_seconds", 1800) or 1800)
     device = resolve_device(params.get("device"), "proteinmpnn_bias_matrix", python=str(params.get("python_executable") or ""))
     executable = str(params.get("python_executable", "")).strip() or environment_python("proteinmpnn") or sys.executable
-    with tempfile.TemporaryDirectory(prefix="operon_bias_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="operonsi_bias_") as tmp:
         out_dir = Path(tmp) / "designs"
         out_dir.mkdir()
         bias_path = Path(tmp) / "bias.jsonl"
@@ -170,7 +170,7 @@ def run_bias_designer(
 class ProteinmpnnBiasMatrixStep(Step):
     """Bias selected positions towards (or away from) amino acids."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = (
         "proteinmpnn_bias_matrix.ProteinmpnnBiasMatrixStep.parameters.json"
     )

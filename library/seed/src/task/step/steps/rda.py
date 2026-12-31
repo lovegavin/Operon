@@ -10,7 +10,7 @@ from src.task.step.steps._ext_common import reorder, require_dims
 
 
 class RdaStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'rda.RdaStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

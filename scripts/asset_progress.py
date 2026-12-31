@@ -10,7 +10,7 @@ import re
 import subprocess
 from pathlib import Path
 
-BASE = Path("D:/OperonAssets")
+BASE = Path("D:/OperonSIAssets")
 PLAN = json.loads((Path(__file__).resolve().parent.parent
                    / "library/seed/asset-plan.json").read_text())
 NULL_128 = "00" * 128

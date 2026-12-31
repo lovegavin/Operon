@@ -11,7 +11,7 @@ from ._metric_common import binary_truth, label_series, score_series
 
 
 class DeLongAucStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """AUC with the DeLong variance and normal confidence interval."""
     parameters_file = 'delong_auc.DeLongAucStep.parameters.json'
     definition = {
@@ -69,23 +69,19 @@ class DeLongAucStep(Step):
             ctx.step_params["target_label"],
             "delong_auc",
         )
-        score_name = ctx.step_params.get("score_label") or next(iter(score_form.labels[score_dim]))
+        score_name = ctx.step_params.get("score_label") or min(score_form.labels[score_dim], key=score_form.labels[score_dim].get)
         score_samples, scores = score_series(
             score_form, sample_dim, score_dim, score_name
         )
         pos = {name: i for i, name in enumerate(score_samples)}
-        keep = [i for i, name in enumerate(label_samples) if name in pos]
+        keep = [i for i, name in enumerate(label_samples)
+                if labels[i] is not None and name in pos and np.isfinite(scores[pos[name]])]
         if len(keep) < 4:
             raise StepError("delong_auc: fewer than four shared samples")
         y_labels = [labels[i] for i in keep]
         y_scores = np.asarray(
             [scores[pos[label_samples[i]]] for i in keep], dtype=np.float64
         )
-        valid = np.isfinite(y_scores)
-        y_labels = [v for v, ok in zip(y_labels, valid) if ok]
-        y_scores = y_scores[valid]
-        if len(y_scores) < 4:
-            raise StepError("delong_auc: fewer than four finite scores")
         classes, positive, y_true = binary_truth(
             label_samples, y_labels, ctx.step_params.get("positive_label")
         )
@@ -138,7 +134,7 @@ class DeLongAucStep(Step):
                 [float(m)],
                 [float(n)],
             ],
-            dtype=np.float32,
+            dtype=np.float64,
         )
         ctx[ctx.step_params.get("output", self.name)] = Form(
             data=values,

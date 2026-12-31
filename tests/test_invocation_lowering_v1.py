@@ -5,12 +5,12 @@ import json
 
 import pytest
 
-from operon.contracts.base import ContractError, sha256_hex
-from operon.contracts.run_plan import EnvironmentRequirement, TargetSpec
-from operon.execution.unit_executor import unit_dependencies
-from operon.planning import WorkflowCompiler
-from operon.planning.authoring_v2 import export_mapping, export_workflow, load_workflow, normalize
-from operon.planning.invocation_lowering import NormalizedForeignWorkflow
+from operonsi.contracts.base import ContractError, sha256_hex
+from operonsi.contracts.run_plan import EnvironmentRequirement, TargetSpec
+from operonsi.execution.unit_executor import unit_dependencies
+from operonsi.planning import WorkflowCompiler
+from operonsi.planning.authoring_v2 import export_mapping, export_workflow, load_workflow, normalize
+from operonsi.planning.invocation_lowering import NormalizedForeignWorkflow
 
 
 def script(language, name, inputs=('data',), outputs=('result',), output_format='txt'):
@@ -30,7 +30,7 @@ def document():
         return {'runner': runner, 'environment': env, 'script': snapshot,
                 'input': {name: {'type': 'path', 'format': port['format']} for name, port in snapshot['inputs'].items()},
                 'output': {name: {'type': 'path', 'format': port['format']} for name, port in snapshot['outputs'].items()}}
-    return {'format': 'operon.workflow', 'schema_version': 2, 'params_file': 'parameters.json',
+    return {'format': 'operonsi.workflow', 'schema_version': 2, 'params_file': 'parameters.json',
             'inputs_file': 'inputs.json', 'environments_file': 'environments.json',
             'processes': {
                 'Prepare': process('python_script', 'python', script('python', 'prepare')),
@@ -129,7 +129,7 @@ def test_environment_refs_name_exact_requirements_and_distinct_runtimes(tmp_path
 def test_foreign_canonical_export_replay_preserves_identity_and_values(tmp_path):
     value = imported(tmp_path)
     files = export_mapping(value)
-    assert files['parameters.json']['format'] == 'operon.frozen-parameters'
+    assert files['parameters.json']['format'] == 'operonsi.frozen-parameters'
     assert set(files['parameters.json']['steps']) == set(value.document.workflow.steps)
     assert all('parameters' not in process for process in files['workflow.yaml']['processes'].values())
     assert all('params' not in step for step in files['workflow.yaml']['workflow']['steps'].values())
@@ -295,7 +295,7 @@ def mixed_import(tmp_path, value=None, **options):
 
 
 def test_python_r_native_python_branches_use_shared_compiler_and_invocation_dag(tmp_path):
-    from operon.planning.invocation_lowering import NormalizedMixedWorkflow
+    from operonsi.planning.invocation_lowering import NormalizedMixedWorkflow
     value = mixed_import(tmp_path)
     assert isinstance(value, NormalizedMixedWorkflow)
     plan = value.compile(native_catalog())
@@ -318,7 +318,7 @@ def test_python_r_native_python_branches_use_shared_compiler_and_invocation_dag(
     assert native.payload['task_manifest']['runtime']['memory']['auto_spill'] is True
     assert native.payload['task_manifest']['runtime']['memory']['chunk_mb'] == 2
     assert 'synthetic_transform' in plan.implementations
-    assert not (tmp_path / '.operon-boundaries').exists()
+    assert not (tmp_path / '.operonsi-boundaries').exists()
 
 
 def test_mixed_snapshot_export_replay_preserves_frozen_values_and_profile(tmp_path):
@@ -326,7 +326,7 @@ def test_mixed_snapshot_export_replay_preserves_frozen_values_and_profile(tmp_pa
     value['profiles']['large'] = {'resources': {'memory': '64MiB', 'cpus': 3}}
     initial = mixed_import(tmp_path, value, profile='large', overrides={'resources': {'cpus': 2}})
     files = export_mapping(initial)
-    assert files['parameters.json']['format'] == 'operon.workflow-parameters'
+    assert files['parameters.json']['format'] == 'operonsi.workflow-parameters'
     assert files['parameters.json']['steps']['tool']['params'] == {'threshold': 0, 'flag': False}
     assert files['workflow.yaml']['workflow']['defaults']['resources']['cpus'] == 2
     files['workflow.yaml']['processes']['Tool']['parameters'] = {'threshold': 98, 'new_default': 123}

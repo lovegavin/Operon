@@ -49,7 +49,7 @@ from src.reader.readers._labels import unique_labels
 
 class H5adReader(Reader):
     """Reader for .h5ad files."""
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'h5ad_reader.parameters.json'
     definition = {
         'protocol_revision': '1.0',

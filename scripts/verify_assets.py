@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from operon.assets.fetch import CHUNK, _chunk_count, _entry_files, _load_chunk_progress  # noqa: E402
+from operonsi.assets.fetch import CHUNK, _chunk_count, _entry_files, _load_chunk_progress  # noqa: E402
 
 def _parse_dest(argv: list[str]) -> str:
     for index, arg in enumerate(argv):
@@ -21,7 +21,7 @@ def _parse_dest(argv: list[str]) -> str:
     for arg in argv:
         if not arg.startswith("-"):
             return arg
-    return "D:/OperonAssets"
+    return "D:/OperonSIAssets"
 
 
 DEST = Path(_parse_dest(sys.argv[1:]))

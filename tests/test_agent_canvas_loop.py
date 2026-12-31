@@ -17,7 +17,7 @@ from src.task.runner import run
 from src.web.api import create_app
 from src.web.service import Settings
 
-from operon.environments import resolve
+from operonsi.environments import resolve
 
 requires_core_environment = pytest.mark.skipif(
     resolve("core") is None, reason="core environment is not installed")

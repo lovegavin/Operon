@@ -28,7 +28,7 @@ def _read(path):
 
 
 class VcfConcatStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'vcf_concat.parameters.json'
     definition = {
         'protocol_revision': '1.0',

@@ -22,7 +22,7 @@ _FIELDS = [
 class ProteinDigestStep(Step):
     """Digest proteins with trypsin/Lys-C/Arg-C and report peptide masses."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "protein_digest.parameters.json"
     definition = {
         'protocol_revision': '1.0',

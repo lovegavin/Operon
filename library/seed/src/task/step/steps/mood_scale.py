@@ -13,7 +13,7 @@ from ._ext_common import labels_in_order
 
 
 class MoodScaleStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Mood's two-sample rank test for equality of scale."""
     parameters_file = 'mood_scale.MoodScaleStep.parameters.json'
     definition = {
@@ -144,10 +144,10 @@ def _mood(x: np.ndarray, y: np.ndarray, alternative: str):
         tail = np.cumsum((np.arange(1, N + 1) - (N + 1) / 2.0) ** 2)
         positions = np.cumsum(counts) - 1
         increments = np.diff(np.r_[0.0, tail[positions]])
-        statistic = float(np.sum(x_counts * increments / counts))
-        variance -= m * n / (180.0 * N * (N - 1.0)) * np.sum(
-            counts * (counts ** 2 - 1.0) * (counts ** 2 - 4.0 + 15.0 * (N - counts) ** 2)
-        )
+        scores = increments / counts
+        statistic = float(np.dot(x_counts, scores))
+        # Sampling without replacement from the pooled tied rank scores.
+        variance = m * n * np.dot(counts, (scores - expected / m) ** 2) / (N * (N - 1))
     if variance <= 0:
         return None
     z = (statistic - expected) / np.sqrt(variance)

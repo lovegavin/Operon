@@ -17,7 +17,7 @@ from ._sequence_common import encode_sequences
 
 
 class MsaConsensusStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "msa_consensus.parameters.json"
     definition = {
         'protocol_revision': '1.0',

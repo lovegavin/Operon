@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 
-from operon import root_modules
-from operon.accounts import Accounts
-from operon.capsules import build as capsule_build
+from operonsi import root_modules
+from operonsi.accounts import Accounts
+from operonsi.capsules import build as capsule_build
 from legacy_graph_fixture import seed_graph
 from test_capsules_v0 import graph_document, resolver
 

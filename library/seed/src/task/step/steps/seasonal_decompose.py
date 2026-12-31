@@ -23,7 +23,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class SeasonalDecomposeStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'seasonal_decompose.SeasonalDecomposeStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -64,9 +64,11 @@ class SeasonalDecomposeStep(Step):
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         value_label = ctx.step_params["value_label"]
-        period = int(ctx.step_params["period"])
-        model = str(ctx.step_params.get("model", "additive"))
-        two_sided = bool(ctx.step_params.get("two_sided", True))
+        period = ctx.step_params["period"]
+        model = ctx.step_params.get("model", "additive")
+        two_sided = ctx.step_params.get("two_sided", True)
+        if type(period) is not int or not isinstance(two_sided, bool):
+            raise StepError("seasonal_decompose: expected an integer period and boolean two_sided")
         out_name = ctx.step_params.get("output", self.name)
 
         if period < 2:

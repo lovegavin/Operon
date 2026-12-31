@@ -165,15 +165,15 @@ def _check_trial(data, item, record, output):
                           partition_ari=1.0, run=record["run_id"], capsule=record["capsule_id"])
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_SPATIAL_REFERENCE_OUT"), reason="Requires paired 151673 series")
+@pytest.mark.skipif(not os.getenv("OPERONSI_SPATIAL_REFERENCE_OUT"), reason="Requires paired 151673 series")
 def test_independent_spatial_series(record_property):
     import numpy as np
     import pandas as pd
     import scipy
     import sklearn
 
-    roots = [Path(os.environ[key]) for key in ("OPERON_SPATIAL_LINUX", "OPERON_SPATIAL_WINDOWS")]
-    output = Path(os.environ["OPERON_SPATIAL_REFERENCE_OUT"])
+    roots = [Path(os.environ[key]) for key in ("OPERONSI_SPATIAL_LINUX", "OPERONSI_SPATIAL_WINDOWS")]
+    output = Path(os.environ["OPERONSI_SPATIAL_REFERENCE_OUT"])
     design = _design()
     assert all(json.loads((p / "design.json").read_bytes()) == design for p in roots)
     raw = _inputs()

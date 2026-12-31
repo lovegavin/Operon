@@ -7,11 +7,11 @@ from scipy import stats
 from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
-from ._matrix_common import grouped
+from ._matrix_common import observed_feature, observed_groups
 
 
 class CramerVonMisesStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Per-feature two-sample Cramer-von Mises test."""
     parameters_file = 'cramer_von_mises.CramerVonMisesStep.parameters.json'
     definition = {
@@ -62,15 +62,14 @@ class CramerVonMisesStep(Step):
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         group_dim = ctx.step_params.get("group_dim", "sample")
-        columns, features, groups = grouped(
+        columns, features, groups = observed_groups(
             data, meta, sample_dim, feature_dim, group_dim, ctx.step_params["group_label"]
         )
         if len(groups) != 2:
             raise StepError("cramer_von_mises needs exactly two groups")
         rows = []
         for i in range(len(features)):
-            a = columns[0][:, i]
-            b = columns[1][:, i]
+            a, b = observed_feature(columns, i)
             try:
                 result = stats.cramervonmises_2samp(a, b)
                 rows.append([float(result.statistic), float(result.pvalue)])

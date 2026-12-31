@@ -1,12 +1,12 @@
 {
-  "schema": "operon.example/1",
+  "schema": "operonsi.example/1",
   "id": "codon-usage-bias",
   "title": "Codon usage bias of Escherichia coli K-12",
   "description": "ENC, GC3s, CAI and RSCU for 4,313 E. coli CDS against a 54-gene ribosomal reference.",
   "tags": [],
   "version": 1,
   "source": "route:codon_usage_bias",
-  "graph_format": "operon.graph/1",
+  "graph_format": "operonsi.graph/1",
   "graph_sha256": "df3d269fe309e1476782e6970b3d9cef9daa61e357b5a04149de0d10692867e1",
   "plan_id": "dc57e78af3152b2b2cb5fa3d32c25863eacce41fe091813777f536565125fd76",
   "plan_scope": "example",
@@ -19,7 +19,7 @@
   "requires": [
     {
       "kind": "library",
-      "name": "operon-core",
+      "name": "operonsi-core",
       "version": "1.0.0"
     },
     {

@@ -100,7 +100,7 @@ class Browser:
     def __init__(self, out: Path, port: int = 9333):
         self.out = out
         self.out.mkdir(parents=True, exist_ok=True)
-        self.profile = Path(tempfile.mkdtemp(prefix="operon-edge-"))
+        self.profile = Path(tempfile.mkdtemp(prefix="operonsi-edge-"))
         self.proc = subprocess.Popen(
             [
                 find_edge(),

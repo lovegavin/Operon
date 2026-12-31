@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 if __name__ == "__main__":
     here = Path(__file__).resolve().parent
-    driver = Path(os.environ.get("OPERON_EXCHANGE_DRIVER", here.parent))
+    driver = Path(os.environ.get("OPERONSI_EXCHANGE_DRIVER", here.parent))
     sys.path[:0] = [str(here), str(driver / "tests"), str(driver / "deps"), str(driver)]
 
 from runtime_assets import supply_portable
@@ -41,9 +41,9 @@ def _plan():
 def _run(root, nonce, peer):
     assert __debug__ and re.fullmatch("[0-9a-f]{32}", nonce)
     platform = {"linux": "linux", "win32": "windows"}[sys.platform]
-    archive = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"])
-    digest = os.environ["OPERON_TEST_INITIATOR_SHA256"]
-    build = int(os.environ["OPERON_TEST_CANVAS_BUILD"])
+    archive = Path(os.environ["OPERONSI_TEST_INITIATOR_ARCHIVE"])
+    digest = os.environ["OPERONSI_TEST_INITIATOR_SHA256"]
+    build = int(os.environ["OPERONSI_TEST_CANVAS_BUILD"])
     assert _hash(archive) == digest
     name = "replay-" + platform if peer else platform
     dest = root / name
@@ -66,7 +66,7 @@ def _run(root, nonce, peer):
         if not peer:
             sums = _release_sums(archive.parent)
             for name in ("seed", "spatial"):
-                wheel, = archive.parent.glob(f"operon_library-operon-{name}-*.whl")
+                wheel, = archive.parent.glob(f"operonsi_library-operonsi-{name}-*.whl")
                 assert _hash(wheel) == sums[wheel.name]
                 assert _change(app, "install", "--file", str(wheel))["digest"] == sums[wheel.name]
                 evidence["installed"][wheel.name] = sums[wheel.name]

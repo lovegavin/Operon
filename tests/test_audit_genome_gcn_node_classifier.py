@@ -9,7 +9,7 @@ from src.core import Form
 from src.task.step.steps.gcn_node_classifier import GcnNodeClassifierStep
 
 
-WORKSPACE = Path(os.environ.get("OPERON_WORKSPACE", r"D:/Operon Studio/Operon/workspace"))
+WORKSPACE = Path(os.environ.get("OPERONSI_WORKSPACE", r"D:/OperonSI Studio/OperonSI/workspace"))
 NODES = WORKSPACE / "T47-ml-anomaly-attribution/input/derived/wine_gcn_nodes.csv"
 EDGES = WORKSPACE / "T47-ml-anomaly-attribution/input/derived/wine_gcn_edges.csv"
 

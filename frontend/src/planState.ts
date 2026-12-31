@@ -27,9 +27,9 @@ export function bindingProblems(plan: RunPlan, binding: PlanBinding): string[] {
 export function parsePlanFile(text: string): {plan?: RunPlan; binding?: PlanBinding; compile?: PlanCompile} {
   const value = JSON.parse(text);
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error(t('请选择执行计划或编译清单 JSON。'));
-  const plan = value.format === 'operon.run-plan' ? value : value.plan;
+  const plan = value.format === 'operonsi.run-plan' ? value : value.plan;
   if (plan) {
-    if (plan.format !== 'operon.run-plan' || plan.schema_version !== 1 || typeof plan.plan_id !== 'string' || typeof plan.parameters_digest !== 'string'
+    if (plan.format !== 'operonsi.run-plan' || plan.schema_version !== 1 || typeof plan.plan_id !== 'string' || typeof plan.parameters_digest !== 'string'
       || !Array.isArray(plan.units) || !plan.units.length || !Array.isArray(plan.storage_bindings)
       || plan.units.some((unit: RunPlan['units'][number]) => !unit || typeof unit.unit_id !== 'string' || !unit.invocation || !unit.placement?.target || !unit.resource_request || !unit.input_bindings)
       || plan.storage_bindings.some((item: RunPlan['storage_bindings'][number]) => !item || typeof item.storage_id !== 'string')) throw Error(t('执行计划格式不受支持。'));

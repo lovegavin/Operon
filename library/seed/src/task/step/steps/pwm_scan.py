@@ -14,7 +14,7 @@ from src.task.step.steps._pwm_utils import BASES, read_pwm, scan_pwm
 class PwmScanStep(Step):
     """Report PWM hits above a score threshold on one or both strands."""
 
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'pwm_scan.parameters.json'
     definition = {
         'protocol_revision': '1.0',

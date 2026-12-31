@@ -9,7 +9,7 @@ from src.core import Form
 from src.task.step.steps.sarimax_forecast import SarimaxForecastStep
 
 
-WORKSPACE = Path(os.environ.get("OPERON_WORKSPACE", r"D:/Operon Studio/Operon/workspace"))
+WORKSPACE = Path(os.environ.get("OPERONSI_WORKSPACE", r"D:/OperonSI Studio/OperonSI/workspace"))
 ANNUAL = WORKSPACE / "T41-climate-timeseries/input/derived/t41_annual_co2.csv"
 
 

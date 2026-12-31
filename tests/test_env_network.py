@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 from packaging.requirements import Requirement
 
-from operon import environment_install as ei
+from operonsi import environment_install as ei
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -40,7 +40,7 @@ class TestPackageHostsBypassTheProxy:
         assert env['no_proxy'] == env['NO_PROXY']
 
     def test_an_explicit_environment_proxy_replaces_the_inherited_one(self, monkeypatch):
-        monkeypatch.setenv('OPERON_ENV_PROXY', 'http://internal:8080')
+        monkeypatch.setenv('OPERONSI_ENV_PROXY', 'http://internal:8080')
         env = {'HTTPS_PROXY': 'http://desktop-proxy:99', 'NO_PROXY': 'localhost'}
         ei._package_no_proxy(env)
         assert env['HTTPS_PROXY'] == 'http://internal:8080'
@@ -58,7 +58,7 @@ class TestTheJaxEnvironmentsDeclareALinuxJaxlib:
 
     @pytest.mark.parametrize('name', ('alphafold2', 'colabfold'))
     def test_linux_requirements_pin_jaxlib_before_the_cuda_wheel(self, name):
-        spec = json.loads((ROOT / 'library' / 'seed' / 'operon' / 'environments.json')
+        spec = json.loads((ROOT / 'library' / 'seed' / 'operonsi' / 'environments.json')
                           .read_text(encoding='utf-8'))
         environments = spec.get('environments') or spec
         entry = environments[name]
@@ -99,7 +99,7 @@ def test_the_cuda_redirect_host_bypasses_the_proxy():
 
 def test_pyg_wheel_host_is_reachable_without_the_proxy():
     """torch-scatter/torch-sparse wheels come from data.pyg.org (B24)."""
-    from operon.environment_install import _package_no_proxy
+    from operonsi.environment_install import _package_no_proxy
 
     env = {'HTTP_PROXY': 'http://127.0.0.1:18080', 'HTTPS_PROXY': 'http://127.0.0.1:18080'}
     _package_no_proxy(env)

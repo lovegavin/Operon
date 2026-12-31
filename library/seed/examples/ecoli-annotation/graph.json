@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "E. coli K-12 gene density, intergenic regions, promoters and CDS checks",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/ecoli_annotation",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/ecoli_annotation",
     "nodes": [
       {
         "id": "annotation",
@@ -53,7 +53,7 @@
         "id": "genome_gene_density_1",
         "kind": "operator",
         "operator": "genome_gene_density",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Windowed gene density",
         "position": {
@@ -74,7 +74,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -99,7 +99,7 @@
         "id": "genome_intergenic_regions_3",
         "kind": "operator",
         "operator": "genome_intergenic_regions",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Intergenic regions",
         "position": {
@@ -120,7 +120,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -145,7 +145,7 @@
         "id": "genome_promoter_extract_5",
         "kind": "operator",
         "operator": "genome_promoter_extract",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Promoter window extraction",
         "position": {
@@ -170,7 +170,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -195,7 +195,7 @@
         "id": "genome_cds_check_7",
         "kind": "operator",
         "operator": "genome_cds_check",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "CDS translation check",
         "position": {
@@ -217,7 +217,7 @@
         "id": "export_results_8",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

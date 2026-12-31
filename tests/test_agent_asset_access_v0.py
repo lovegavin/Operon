@@ -6,7 +6,7 @@ import json
 
 from fastapi.testclient import TestClient
 
-from operon.accounts import Accounts
+from operonsi.accounts import Accounts
 from test_asset_resolver_plan_v0 import _historical, _place_history
 from runtime_assets import install
 from src.web.v0 import create_app
@@ -54,7 +54,7 @@ def test_saved_graph_cannot_start_historical_http_commands(tmp_path):
     _accounts(tmp_path)
     client = TestClient(create_app(tmp_path))
     alice = _headers(client, "alice", "alice-pass-1")
-    from operon.analysis import discover
+    from operonsi.analysis import discover
 
     graph = discover()["example"]["graph"]
     graph["graph_id"] = "analyst_graph"

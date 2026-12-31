@@ -17,7 +17,7 @@ _ALIASES = {"fa": "fasta", "faa": "fasta", "fna": "fasta", "fas": "fasta", "mmci
 
 
 class FileReader(Reader):
-    provider = "operon-readers"
+    provider = "operonsi-readers"
     parameters_file = "file.parameters.json"
     definition = {
         "protocol_revision": "1.0",

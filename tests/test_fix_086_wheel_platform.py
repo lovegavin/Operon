@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from operon import environment_install as install
+from operonsi import environment_install as install
 
 
 LINUX = 'https://data.pyg.org/whl/torch-2.3.0%2Bcpu/torch_scatter-2.1.2%2Bpt23cpu-cp311-cp311-linux_x86_64.whl'

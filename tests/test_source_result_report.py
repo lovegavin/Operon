@@ -22,6 +22,8 @@ NOTES = {
     "comma": "东,西",
     "quotes": '"quoted"',
     "newline": "上\n下",
+    "carriage_return": "上\r下",
+    "crlf": "上\r\n下",
     "combined": '甲, "A"\n乙',
     "matrix": "mm",
     "transpose": "kg",
@@ -29,8 +31,6 @@ NOTES = {
     "large": "整数",
     "long": "a" * 121,
 }
-# Every report row represents a key and ONE value. Compare decoded cells, not file spelling.
-BROKEN = {"comma", "quotes", "newline", "combined", "matrix", "transpose", "missing"}
 
 
 def _example(case):
@@ -102,21 +102,11 @@ def test_result_report_readback(case, fmt, isolated_runtime, tmp_path, record_pr
         assert list(csv.reader(control, strict=True)) == expected
     else:
         observed = json.loads(text)
-    issue = None
-    if fmt == "csv" and case in BROKEN:
-        assert observed != expected
-        if case == "quotes":
-            assert ["info[note]", "quoted"] in observed
-            issue = "literal_quotes_removed"
-        else:
-            assert any(len(row) != 2 for row in observed)
-            issue = "split_record" if "\n" in NOTES[case] else "split_column"
-    else:
-        assert observed == expected
+    assert observed == expected
     _record(record_property, proof, isolated_runtime, case=case, parameters=params, input=before,
             expected=expected, observed=observed, text=text, file_sha256=sha256(payload).hexdigest(),
             bytes=len(payload), truncated_note=fmt == "csv" and len(NOTES[case]) > 120,
-            conclusion="discrepancy" if issue else "pass", issue=issue, deviation=int(observed != expected))
+            conclusion="pass", issue=None, deviation=int(observed != expected))
 
 
 @pytest.mark.parametrize("fault", ["format", "input"])

@@ -12,7 +12,7 @@ from ._metric_common import binary_truth, label_series, score_series
 
 
 class RocComparisonStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Compare two AUCs measured on the same samples (DeLong)."""
     parameters_file = 'roc_comparison.RocComparisonStep.parameters.json'
     definition = {
@@ -90,7 +90,7 @@ class RocComparisonStep(Step):
         keep = [
             i
             for i, name in enumerate(label_samples)
-            if name in a_map and name in b_map
+            if labels[i] is not None and name in a_map and name in b_map
         ]
         if len(keep) < 4:
             raise StepError("roc_comparison: fewer than four shared samples")

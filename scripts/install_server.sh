@@ -22,7 +22,7 @@ fi
 if [[ -n "$python" ]]; then exec "$python" -I "$installer" "${args[@]}"; fi
 for arg in "${args[@]}"; do
   if [[ "$arg" == --help || "$arg" == -h ]]; then
-    printf '%s\n' 'Operon server installation' \
+    printf '%s\n' 'OperonSI server installation' \
       'bash install_server.sh [--prefix DIR] [--workspace DIR] [--version VERSION]' \
       '  --source CHECKOUT | --app-wheel APP.whl [--library-wheel LIBRARY.whl]' \
       '  --python PYTHON3.11+  --wheel-dir OFFLINE_WHEELS  --result FILE.json' \
@@ -35,12 +35,12 @@ if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
   exit 2
 fi
 test -f "$installer" || { echo 'Keep install_server.sh and install_server.py together.' >&2; exit 2; }
-work=$(mktemp -d "${TMPDIR:-/tmp}/operon-setup.XXXXXXXX")
-touch "$work/.operon-bootstrap-owned"
-cleanup() { if [[ -f "$work/.operon-bootstrap-owned" ]]; then rm -rf -- "$work"; fi; }
+work=$(mktemp -d "${TMPDIR:-/tmp}/operonsi-setup.XXXXXXXX")
+touch "$work/.operonsi-bootstrap-owned"
+cleanup() { if [[ -f "$work/.operonsi-bootstrap-owned" ]]; then rm -rf -- "$work"; fi; }
 trap cleanup EXIT
 umask 077
-# Same pinned static manager used by operon.remote.provision.
+# Same pinned static manager used by operonsi.remote.provision.
 url='https://conda.anaconda.org/conda-forge/linux-64/micromamba-2.10.0-0.tar.bz2'
 archive_sha='9a97976244929bbae28fb1fae504e74a3e7e6d1932870e3a03321f01b7fbd07b'
 binary_sha='701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd'

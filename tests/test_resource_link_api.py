@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class Resource:
     """Stand-in for the library's frozen Resource dataclass."""
 
-    def __init__(self, *, env: str | None = "OPERON_ESMFOLD_PATH",
+    def __init__(self, *, env: str | None = "OPERONSI_ESMFOLD_PATH",
                  files=("model.pt", "tokenizer.json")) -> None:
         self.id = "esmfold"
         self.title = "ESMFold weights"
@@ -114,10 +114,10 @@ def library(tmp_path, monkeypatch):
     root.mkdir()
     (root / "resources.json").write_text("{}\n", encoding="utf-8")
     (root / "esmfold_predict.EsmfoldPredictStep.md").write_text(
-        "Set OPERON_ESMFOLD_PATH to the weights directory.\n", encoding="utf-8")
+        "Set OPERONSI_ESMFOLD_PATH to the weights directory.\n", encoding="utf-8")
     (root / "unrelated.py").write_text("esmfold = 1\n", encoding="utf-8")
-    (root / "resources.json").write_text('{"env": "OPERON_ESMFOLD_PATH"}\n', encoding="utf-8")
-    (root / "huge.py").write_text("OPERON_ESMFOLD_PATH\n" + "x" * (300 * 1024), encoding="utf-8")
+    (root / "resources.json").write_text('{"env": "OPERONSI_ESMFOLD_PATH"}\n', encoding="utf-8")
+    (root / "huge.py").write_text("OPERONSI_ESMFOLD_PATH\n" + "x" * (300 * 1024), encoding="utf-8")
     (root / "model.pt").write_bytes(b"0123456789")
 
     resource = Resource()
@@ -273,11 +273,11 @@ def test_capabilities_include_large_resource_link(tmp_path):
 
 
 def test_mcp_registers_link_tools():
-    from operon.mcp_server import create_server
+    from operonsi.mcp_server import create_server
 
     server = create_server(SimpleNamespace())
     names = {tool.name for tool in asyncio.run(server.list_tools())}
-    assert {"operon_resource_link", "operon_resource_unlink"} <= names
+    assert {"operonsi_resource_link", "operonsi_resource_unlink"} <= names
 
 
 def test_link_and_unlink_payloads_are_normalized(library):

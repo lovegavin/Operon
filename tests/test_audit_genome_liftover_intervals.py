@@ -20,7 +20,7 @@ from src.core.forms import Form
 from src.task.step.steps.liftover_intervals import LiftoverIntervalsStep
 from src.task.step.steps._liftover_utils import ChainIndex, coverage_rows, load_chain
 
-T55 = Path(r"D:/Operon Studio/Operon/workspace/T55-genome-annotation-variants")
+T55 = Path(r"D:/OperonSI Studio/OperonSI/workspace/T55-genome-annotation-variants")
 CHAIN = T55 / "input" / "derived" / "hg19ToHg38.over.chain.gz"
 PEAKS = T55 / "input" / "peaks_chr22.csv"
 

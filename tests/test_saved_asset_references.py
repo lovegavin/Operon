@@ -6,9 +6,9 @@ import os
 
 import pytest
 
-from operon import analysis, root_modules
-from operon.assets import blob_store, plan, saved
-from operon.libraries import deploy_assets
+from operonsi import analysis, root_modules
+from operonsi.assets import blob_store, plan, saved
+from operonsi.libraries import deploy_assets
 from test_asset_file_selection import NAME, SOURCE, selection
 from test_stage_table_file import RAW, DIGEST
 
@@ -158,7 +158,7 @@ def test_only_administrators_see_global_reference_counts(selection):
 
 
 def test_prior_observations_are_ignored_and_admin_lists_scan_only_once(selection, monkeypatch):
-    from operon.assets import inspection
+    from operonsi.assets import inspection
 
     data, owner, _, _, document = selection
     anchor = plan.publish_plan(data, document)
@@ -306,8 +306,8 @@ def test_removal_waits_for_pending_publication(selection, monkeypatch, publicati
 
 @pytest.mark.parametrize("command", ["asset.list", "asset.status"])
 def test_revoked_mcp_session_gets_no_inventory_after_a_long_read(selection, tmp_path, monkeypatch, command):
-    from operon import mcp_server
-    from operon.accounts import Accounts
+    from operonsi import mcp_server
+    from operonsi.accounts import Accounts
 
     data, owner, _, _, document = selection
     target = plan.publish_plan(data, document)
@@ -331,9 +331,9 @@ def test_revoked_mcp_session_gets_no_inventory_after_a_long_read(selection, tmp_
 
 
 def test_asset_list_and_removal_keep_filesystem_paths_local(selection, tmp_path):
-    from operon import mcp_server
-    from operon.accounts import Accounts
-    from operon.assets.index import AssetIndex
+    from operonsi import mcp_server
+    from operonsi.accounts import Accounts
+    from operonsi.assets.index import AssetIndex
 
     data, owner, _, _, document = selection
     target = plan.publish_plan(data, document)
@@ -359,7 +359,7 @@ def test_asset_list_and_removal_keep_filesystem_paths_local(selection, tmp_path)
 
 
 def test_capsule_reference_check_only_reads_declarations(selection, monkeypatch):
-    from operon.capsules import frozen, interpreter
+    from operonsi.capsules import frozen, interpreter
 
     data, owner, workspace, access, doc = selection
     saved_path = plan.publish_plan(data, doc)

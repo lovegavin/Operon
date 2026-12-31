@@ -4,10 +4,11 @@ import json
 
 import pytest
 
-from operon import analysis
-from operon.analysis_queue import LocalQueue
-from operon.accounts import Accounts
-from operon.workspace_actions import perform, validate_result
+from operonsi import analysis
+from operonsi.analysis_queue import LocalQueue
+from operonsi.accounts import Accounts
+from operonsi.capsules import exchange
+from operonsi.workspace_actions import perform, validate_result
 from runtime_assets import install
 from test_analysis_queue import failure, snapshot
 from test_analysis_surfaces import analysts
@@ -18,12 +19,19 @@ COLUMNS = {'group': '店', 'value': '金额'}
 PRIVATE = 'private-invalid-9071'
 
 
+def _group(ws, text, group, value, *, base_revision=None):
+    graph = analysis._group_graph(group, value)
+    revision = ws.save(json.dumps(graph), base_revision=base_revision, _keep_current=True)['revision']
+    capsule = ws.build(revision, json.dumps({'csv': text}))['capsule_id']
+    return ws.run(capsule)
+
+
 def _prepare(ws):
     install(ws.data)
-    first, second = [ws.group(f'店,金额\n{label},{number}', **COLUMNS)
+    first, second = [_group(ws, f'店,金额\n{label},{number}', **COLUMNS)
                      for number, label in enumerate(('甲', '乙'), 1)]
     # Quick analyses share a graph ID and preserve its first current revision.
-    other = ws.group('月份,数量\n六月,6', '月份', '数量')
+    other = _group(ws, '月份,数量\n六月,6', '月份', '数量', base_revision=first['revision'])
     assert [g['revision'] for g in ws.list()['graphs'] if g['current']] == [first['revision']]
     old = ws.show(first['revision'])['graph']
     newer = ws.save(json.dumps({**old, 'name': '再编辑'}), base_revision=first['revision'])
@@ -82,8 +90,8 @@ def test_history_survives_individual_damage_without_auto_repair_or_replay(tmp_pa
     assert ws.export(second['capsule_id'], second['run_id']) == healthy
     folder = ws.capsules / second['capsule_id']
     downloads = ws.export_capsule(second['capsule_id'], second['run_id'])['files']
-    assert set(downloads) == {'plan.json', 'record.json'}
-    assert downloads['plan.json']['content'].encode() == (folder / 'plan.json').read_bytes()
+    assert set(downloads) == {exchange.NAME, 'record.json'}
+    assert downloads[exchange.NAME] == exchange.attachment((folder / 'plan.json').read_bytes())
     assert downloads['record.json']['content'].encode() == (folder / 'runs' / (second['run_id'] + '.json')).read_bytes()
     if defect in ('plan', 'missing', 'run'):
         assert by_columns == {**COLUMNS, 'matches': [_match(second)], 'unavailable_count': 1}
@@ -91,7 +99,7 @@ def test_history_survives_individual_damage_without_auto_repair_or_replay(tmp_pa
             failure({'missing': 'not_found', 'plan': 'invalid_plan', 'run': 'integrity_error'}[defect],
                     export, first['capsule_id'], first['run_id'])
         if defect == 'run':
-            assert set(ws.export_capsule(first['capsule_id'])['files']) == {'plan.json'}
+            assert set(ws.export_capsule(first['capsule_id'])['files']) == {exchange.NAME}
     else:
         assert by_columns == {**COLUMNS, 'matches': sorted([_match(first), _match(second)], key=lambda r: r['capsule_id'])}
     unrelated = ws.list(group='月份', value='数量')
@@ -214,7 +222,7 @@ def test_linked_storage_never_opens_a_foreign_history(tmp_path, monkeypatch, bad
 def test_one_invalid_run_preserves_verified_siblings_and_inventory_never_opens_runs(tmp_path, monkeypatch, kind):
     ws = analysis.Workspace(tmp_path, {'username': 'alice', 'created_at': 'test'})
     install(ws.data)
-    first = ws.group('店,金额\n甲,1', **COLUMNS)
+    first = _group(ws, '店,金额\n甲,1', **COLUMNS)
     other = ws.run(first['capsule_id'])
     folder = ws.capsules / first['capsule_id'] / 'runs'
     path = folder / (first['run_id'] + '.json')

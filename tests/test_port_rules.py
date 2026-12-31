@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from operon.port_rules import check_descriptor
+from operonsi.port_rules import check_descriptor
 
 FORM_OUTPUT = [{"logical_type": "form", "representations": ["form"]}]
 FILE_OUTPUT = [{"logical_type": "file_artifact", "representations": ["file_artifact"]}]
@@ -90,7 +90,7 @@ def test_an_unclassified_path_is_rejected():
 
 
 def test_the_shipped_catalog_passes_every_rule():
-    index = Path(__file__).resolve().parents[1] / "library" / "seed" / "operon" / "builtin_packages.json"
+    index = Path(__file__).resolve().parents[1] / "library" / "seed" / "operonsi" / "builtin_packages.json"
     payload = json.loads(index.read_text(encoding="utf-8"))
     problems = [
         issue

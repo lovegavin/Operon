@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Polygenic score harmonisation on 1000 Genomes chr22",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/prs_harmonize_qc",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/prs_harmonize_qc",
     "nodes": [
       {
         "id": "genotypes",
@@ -73,7 +73,7 @@
         "id": "prs_harmonize_1",
         "kind": "operator",
         "operator": "prs_harmonize",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "prs_harmonize",
         "position": {
@@ -92,7 +92,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -117,7 +117,7 @@
         "id": "prs_af_filter_3",
         "kind": "operator",
         "operator": "prs_af_filter",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "prs_af_filter",
         "position": {
@@ -139,7 +139,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -164,7 +164,7 @@
         "id": "prs_ld_clump_5",
         "kind": "operator",
         "operator": "prs_ld_clump",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "prs_ld_clump",
         "position": {
@@ -187,7 +187,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -212,7 +212,7 @@
         "id": "prs_7",
         "kind": "operator",
         "operator": "prs",
-        "library": "operon-genetics",
+        "library": "operonsi-genetics",
         "library_version": "1.0.0",
         "title": "Polygenic risk score",
         "position": {
@@ -233,7 +233,7 @@
         "id": "export_results_8",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

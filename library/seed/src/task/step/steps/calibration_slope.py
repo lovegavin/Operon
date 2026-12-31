@@ -14,7 +14,7 @@ from ._ext_common import make_form
 
 
 class CalibrationSlopeStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'calibration_slope.CalibrationSlopeStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -55,12 +55,23 @@ class CalibrationSlopeStep(Step):
         outcome_label = ctx.step_params["outcome_label"]
         risk_label = ctx.step_params["risk_label"]
         out_name = ctx.step_params.get("output", self.name)
+        if outcome_label == risk_label:
+            raise StepError("calibration_slope: outcome_label and risk_label must differ")
         outcome, (risk,) = binary_prediction_table(
             inputs[0], sample_dim, feature_dim, outcome_label, risk_label, label=self.name
         )
-        probability = np.clip(risk, 1e-12, 1.0 - 1e-12)
-        linear = np.log(probability / (1.0 - probability))
+        if np.any((risk <= 0) | (risk >= 1)):
+            raise StepError("calibration_slope: probabilities must lie strictly between 0 and 1")
+        linear = np.log(risk) - np.log1p(-risk)
+        if np.ptp(linear) == 0:
+            raise StepError("calibration_slope: a constant prediction does not identify a slope")
+        cases, controls = linear[outcome == 1], linear[outcome == 0]
+        if cases.min() >= controls.max() or cases.max() <= controls.min():
+            raise StepError("calibration_slope: complete or quasi-complete separation")
         n = int(outcome.size)
+        design = np.column_stack([np.ones(n), linear])
+        if np.linalg.matrix_rank(design) < 2:
+            raise StepError("calibration_slope: rank-deficient design")
 
         # Calibration-in-the-large: observed outcome on an offset of the
         # predicted linear predictor.  Calibration slope: coefficient of lp in
@@ -69,7 +80,7 @@ class CalibrationSlopeStep(Step):
             outcome, np.ones((n, 1)), family=Binomial(), offset=linear
         ).fit()
         slope_fit = sm.GLM(
-            outcome, np.column_stack([np.ones(n), linear]), family=Binomial()
+            outcome, design, family=Binomial()
         ).fit()
         intercept = float(intercept_fit.params[0])
         intercept_se = float(intercept_fit.bse[0])
@@ -79,7 +90,9 @@ class CalibrationSlopeStep(Step):
         slope_se = float(slope_fit.bse[1])
         slope_z = float(slope_fit.tvalues[1])
         slope_p = float(slope_fit.pvalues[1])
-        if not np.all(np.isfinite([intercept, intercept_se, slope, slope_se])):
+        if (not intercept_fit.converged or not slope_fit.converged
+                or not np.isfinite([intercept, intercept_se, intercept_z, intercept_p,
+                                    slope, slope_se, slope_z, slope_p]).all()):
             raise StepError("calibration_slope: model did not converge")
 
         rows = [
@@ -101,6 +114,7 @@ class CalibrationSlopeStep(Step):
                 "statistic": {name: i for i, (name, _) in enumerate(rows)},
                 "value": {"value": 0},
             },
+            dtype=np.float64,
         )
         self._export = {
             "calibration_intercept": intercept,

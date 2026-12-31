@@ -31,7 +31,7 @@ _LABELS = (
 
 class AlignmentCoverageStep(Step):
     """Summarise depth of coverage like ``samtools coverage``."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'alignment_coverage.parameters.json'
     definition = {
         'protocol_revision': '1.0',

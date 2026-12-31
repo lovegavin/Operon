@@ -3,7 +3,7 @@ from copy import deepcopy
 
 import pytest
 
-from operon_sdk import protocol
+from operonsi_sdk import protocol
 
 
 @pytest.fixture(autouse=True)

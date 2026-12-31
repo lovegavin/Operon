@@ -4,7 +4,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from operon.library_install import restore_library
+from operonsi.library_install import restore_library
 
 
 class FakePlugins:

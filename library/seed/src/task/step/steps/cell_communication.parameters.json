@@ -4,7 +4,7 @@
     "pairs_table": {
       "type": "string",
       "default": "",
-      "x-operon-path": "workflow",
+      "x-operonsi-path": "workflow",
       "description": "CSV table with ligand and receptor columns."
     },
     "min_mean": {

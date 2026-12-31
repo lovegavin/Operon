@@ -13,7 +13,7 @@ from ._stats21_common import table_frame
 
 
 class CochranQStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Test equality of binary responses across three or more conditions."""
     parameters_file = 'cochran_q.CochranQStep.parameters.json'
     definition = {
@@ -61,6 +61,8 @@ class CochranQStep(Step):
         if not conditions:
             conditions = [name for name in frame.columns if name != "__sample__"]
         conditions = [str(name) for name in conditions]
+        if len(conditions) != len(set(conditions)):
+            raise StepError("cochran_q: duplicate conditions")
         if len(conditions) < 2:
             raise StepError("cochran_q: at least two condition columns are required")
         missing = [name for name in conditions if name not in frame.columns]

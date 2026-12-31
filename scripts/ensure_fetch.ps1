@@ -1,9 +1,9 @@
 # Watchdog: keep exactly one asset fetch running, restart it when stalled.
 $ErrorActionPreference = "SilentlyContinue"
-$root = "C:/OperonTrial/root-gw54"
-$dest = "D:/OperonAssets"
-$log  = "D:/OperonAssets/fetch.log"
-$repo = "\\wsl.localhost\Ubuntu-24.04\home\gavin\Operon"
+$root = "C:/OperonSITrial/root-gw54"
+$dest = "D:/OperonSIAssets"
+$log  = "D:/OperonSIAssets/fetch.log"
+$repo = "\\wsl.localhost\Ubuntu-24.04\home\gavin\OperonSI"
 $state = Join-Path $dest ".fetch-state.json"
 $samples = Join-Path $dest ".fetch-samples.jsonl"
 
@@ -24,6 +24,6 @@ if ($fetchers.Count -gt 0) {
     }
 }
 
-$cmd = "set PYTHONPATH=$repo&& cd /d C:\OperonTrial && python -m operon.root_cli --root $root library-installer fetch-assets --dest $dest --concurrency 32 >> `"$log`" 2>&1"
+$cmd = "set PYTHONPATH=$repo&& cd /d C:\OperonSITrial && python -m operonsi.root_cli --root $root library-installer fetch-assets --dest $dest --concurrency 32 >> `"$log`" 2>&1"
 Start-Process -FilePath "cmd.exe" -ArgumentList "/c", $cmd -WindowStyle Hidden
 exit 0

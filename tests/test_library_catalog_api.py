@@ -8,13 +8,13 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from operon import library_catalog
+from operonsi import library_catalog
 from src.web.library_api import mount_library
 
 INDEX = {
-    'format': 'operon-library-index/1',
+    'format': 'operonsi-library-index/1',
     'generated_at': '2026-12-04T00:00:00Z',
-    'repository': 'lovegavin/Operon',
+    'repository': 'lovegavin/OperonSI',
     'libraries': [
         {
             'name': 'main',
@@ -25,20 +25,20 @@ INDEX = {
             'operator_count': 1079,
             'reader_count': 111,
             'environment_count': 20,
-            'packages': [{'name': 'operon-core', 'version': '2.6.15'}],
+            'packages': [{'name': 'operonsi-core', 'version': '2.6.15'}],
             'annotations': {
-                'display_name': 'Operon Builtin Library',
+                'display_name': 'OperonSI Builtin Library',
                 'summary': 'The bundled operator library.',
                 'tags': ['core', 'chemistry'],
                 'categories': ['general'],
             },
             'description_path': 'library/README.md',
-            'description_markdown': '# Operon Builtin Library',
+            'description_markdown': '# OperonSI Builtin Library',
             'assets': [
                 {
                     'platform': 'any',
-                    'name': 'Operon-Library-v2.6.15.operon-library.zip',
-                    'url': 'https://github.com/lovegavin/Operon/releases/download/library-v2.6.15/a.zip',
+                    'name': 'OperonSI-Library-v2.6.15.operon-library.zip',
+                    'url': 'https://github.com/lovegavin/OperonSI/releases/download/library-v2.6.15/a.zip',
                     'sha256': 'b' * 64,
                     'size_bytes': 10,
                 },
@@ -76,7 +76,7 @@ def service(tmp_path):
 @pytest.fixture()
 def client(service, monkeypatch):
     monkeypatch.setattr(library_catalog, 'fetch_index', lambda **kwargs: dict(INDEX))
-    monkeypatch.setattr('operon.library_install.libraries_view',
+    monkeypatch.setattr('operonsi.library_install.libraries_view',
                         lambda plugins: {'libraries': [{'name': 'main', 'version': '2.6.15'}]})
     app = FastAPI()
     mount_library(app, service)
@@ -105,7 +105,7 @@ def test_list_filters_by_tag(client):
 def test_entry_carries_the_description(client):
     body = client.get('/api/library/catalog/main').json()
     assert body['name'] == 'main'
-    assert body['description_markdown'].startswith('# Operon Builtin')
+    assert body['description_markdown'].startswith('# OperonSI Builtin')
 
 
 def test_unknown_entry_is_a_404(client):
@@ -131,7 +131,7 @@ def test_offline_without_cache_explains_itself(service, monkeypatch):
 def test_disabled_catalogue_is_a_explained_refusal(service, monkeypatch):
     def refuse(**kwargs):
         raise library_catalog.CatalogDisabled(
-            'The operator catalogue is switched off by OPERON_CATALOG.')
+            'The operator catalogue is switched off by OPERONSI_CATALOG.')
     monkeypatch.setattr(library_catalog, 'fetch_index', refuse)
     app = FastAPI()
     mount_library(app, service)

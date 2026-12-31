@@ -6,12 +6,12 @@ import sys
 
 import pytest
 
-from operon import analysis, analysis_files, analysis_queue, mcp_server, workspace_actions
-from operon.accounts import Accounts
+from operonsi import analysis, analysis_files, analysis_queue, mcp_server, workspace_actions
+from operonsi.accounts import Accounts
 from test_analysis_surfaces import analysts
 
 
-@pytest.mark.parametrize("module", ["operon.slot_select", "operon.gateway_transport"])
+@pytest.mark.parametrize("module", ["operonsi.slot_select", "operonsi.gateway_transport"])
 def test_routing_modules_are_absent(module):
     assert find_spec(module) is None
 
@@ -19,7 +19,7 @@ def test_routing_modules_are_absent(module):
 def test_current_analysis_and_workspace_execution_do_not_import_retired_routing(analysts, tmp_path, monkeypatch):
     class Blocked:
         def find_spec(self, name, *args):
-            if name in ("operon.slot_select", "operon.gateway_transport"):
+            if name in ("operonsi.slot_select", "operonsi.gateway_transport"):
                 pytest.fail("A current analysis attempted to import an obsolete router")
 
     monkeypatch.setattr(sys, "meta_path", [Blocked(), *sys.meta_path])

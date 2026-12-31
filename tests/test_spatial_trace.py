@@ -8,21 +8,21 @@ from pathlib import Path
 
 import pytest
 
-from operon import analysis, analysis_trace
-from operon.capsules import exchange
+from operonsi import analysis, analysis_trace
+from operonsi.capsules import exchange
 from test_spatial_factorial import CONDITIONS, _design, _hash, _write
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TRACE_GRID_OUT"), reason="Needs both stored grids and paired comparisons")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TRACE_GRID_OUT"), reason="Needs both stored grids and paired comparisons")
 def test_trace_matches_seventy_independent_pairs_without_importing_records(record_property):
-    path = Path(os.environ["OPERON_TRACE_REFERENCE"])
+    path = Path(os.environ["OPERONSI_TRACE_REFERENCE"])
     reference = json.loads(path.read_bytes())
     expected = _design()
     assert reference["baseline"] == expected["baseline"] and reference["input_sha256"] == expected["input_sha256"]
     snapshots = {}
     for index, trial in enumerate(expected["variants"]):
         platform = ("LINUX", "WINDOWS")[index % 2]
-        root = Path(os.environ["OPERON_SPATIAL_" + platform]) / trial["case"]
+        root = Path(os.environ["OPERONSI_SPATIAL_" + platform]) / trial["case"]
         proof = json.loads((root / "proof.json").read_bytes())
         assert all(proof[k] == v for k, v in trial.items())
         assert proof["files"]["record.json"] == _hash(root / "record.json")
@@ -64,7 +64,7 @@ def test_trace_matches_seventy_independent_pairs_without_importing_records(recor
                            comparison=report)
     assert pairs.keys() == {(a, b) for a, b in combinations(CONDITIONS, 2) if a[0] == b[0] or a[1] == b[1]}
     assert len(pairs) == 70
-    out = Path(os.environ["OPERON_TRACE_GRID_OUT"])
+    out = Path(os.environ["OPERONSI_TRACE_GRID_OUT"])
     _write(out, dict(pairs=list(pairs.values()), reference_sha256=_hash(path), reference_methods=reference["methods"],
                      imported_records=0, additional_runs=0, acceptance=False))
     record_property("audit_pairs", json.dumps(dict(count=len(pairs), sha256=_hash(out))))

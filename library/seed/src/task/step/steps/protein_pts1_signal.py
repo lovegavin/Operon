@@ -15,7 +15,7 @@ from ._sequence_common import decode_sequences
 
 
 class ProteinPts1SignalStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'protein_pts1_signal.ProteinPts1SignalStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

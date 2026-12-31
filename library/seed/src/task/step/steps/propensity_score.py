@@ -15,7 +15,7 @@ _DEFAULT_COVARIATES = "age,educ,black,hispan,married,nodegree,re74,re75"
 class PropensityScoreStep(Step):
     """Estimate propensity scores and report model fit."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "propensity_score.parameters.json"
     definition = {
         'protocol_revision': '1.0',

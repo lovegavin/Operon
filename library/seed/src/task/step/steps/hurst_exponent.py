@@ -1,6 +1,8 @@
 """Simple rescaled-range (R/S) Hurst exponent."""
 from __future__ import annotations
 
+from math import isqrt
+
 import numpy as np
 
 from src.core import StepError
@@ -12,13 +14,8 @@ from ._stats20_common import scalar_form
 
 
 class HurstExponentStep(Step):
-    provider = 'operon-core'
-    """Simple R/S Hurst exponent, matching R pracma::hurstexp(x)$Hs.
-
-    ``hurstexp`` pads an odd-length series with the mean of its last two
-    observations before computing the simple R/S estimate.  The operator
-    follows that convention so its result is exactly comparable.
-    """
+    provider = 'operonsi-core'
+    """Simple R/S, with the default pracma window search for series of at least 100 values."""
     parameters_file = 'hurst_exponent.HurstExponentStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -67,6 +64,15 @@ class HurstExponentStep(Step):
         if padded:
             values = np.append(values, 0.5 * (values[-2] + values[-1]))
         n = int(values.size)
+        # pracma::hurstexp(d=50) selects the earliest prefix with the most usable divisors.
+        if n >= 100:
+            def divisions(size):
+                # Each factor pair supplies up to two admissible block lengths.
+                return sum((d >= 50) + (size // d >= 50 and size // d != d)
+                           for d in range(2, isqrt(size) + 1) if size % d == 0)
+
+            n = max(range(99 * n // 100, n + 1), key=divisions)
+            values = values[:n]
         sd = float(np.std(values, ddof=1))
         if not np.isfinite(sd) or sd <= 0:
             raise StepError("hurst_exponent: values have zero variance")

@@ -22,7 +22,7 @@ _BASES = "ACGT"
 
 class PileupVariantsStep(Step):
     """Call simple majority-allele variants from a BAM + reference FASTA."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'pileup_variants.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -108,7 +108,7 @@ class PileupVariantsStep(Step):
         except ValueError as exc:
             raise StepError(f'pileup_variants: {exc}') from exc
 
-        header = ['##fileformat=VCFv4.2', '##source=operon:pileup_variants']
+        header = ['##fileformat=VCFv4.2', '##source=operonsi:pileup_variants']
         for name, length in references:
             header.append(f'##contig=<ID={name},length={length}>')
         header.append('#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO')

@@ -52,7 +52,7 @@ def contact_pairs(
 class InterfaceContactMapStep(Step):
     """Binder-by-target residue contact map from heavy-atom distances."""
 
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'interface_contact_map.InterfaceContactMapStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

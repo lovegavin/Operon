@@ -9,10 +9,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
-from operon import instruction
-from operon.assets.store import AssetStore
-from operon.instruction import InstructionError, InstructionService
-from operon.plan_store import PlanStore, canonical_bytes
+from operonsi import instruction
+from operonsi.assets.store import AssetStore
+from operonsi.instruction import InstructionError, InstructionService
+from operonsi.plan_store import PlanStore, canonical_bytes
 from src.web.pool_plan_api import mount_pool_plans
 
 from pool_history import history, snapshot as _snapshot, token_at

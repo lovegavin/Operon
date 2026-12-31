@@ -2,9 +2,9 @@
 
 import pytest
 
-from operon import cli
-from operon.documents import CommandError
-from operon.user_config import UserConfig
+from operonsi import cli
+from operonsi.documents import CommandError
+from operonsi.user_config import UserConfig
 from test_studio_capsule_history import _login, _snapshot, archive, studio
 
 
@@ -16,7 +16,7 @@ POSTS = ("/api/jobs", SESSION, *READ_SCOPED, *RUN_SCOPED)
 
 
 def _agent(client, *scopes):
-    result = client.post("/api/agent/connect", headers={"x-operon-bridge": client.app.state.bridge.secret},
+    result = client.post("/api/agent/connect", headers={"x-operonsi-bridge": client.app.state.bridge.secret},
                          json={"name": "history", "scopes": list(scopes)})
     assert result.status_code == 200
     return {"authorization": "Bearer " + result.json()["token"]}
@@ -61,7 +61,7 @@ def test_disabled_job_writes_authenticate_without_parsing_or_dispatch(studio, ar
 
 
 def test_no_graph_submission_in_openapi(studio):
-    from operon.action_registry import ACTIONS, route_owner, scanned_routes
+    from operonsi.action_registry import ACTIONS, route_owner, scanned_routes
 
     hidden = {route.path for route in studio.app.routes if "POST" in getattr(route, "methods", ())
               and not route.include_in_schema}

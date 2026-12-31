@@ -11,7 +11,7 @@ from src.task.step.steps._causal_utils import column, treatment_vector
 class PsmMatchStep(Step):
     """Match treated units to controls on the estimated propensity score."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "psm_match.parameters.json"
     definition = {
         'protocol_revision': '1.0',

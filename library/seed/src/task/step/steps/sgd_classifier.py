@@ -5,7 +5,7 @@ from ._ml_common import _ClassificationBase
 
 
 class SgdClassifierStep(_ClassificationBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'sgd_classifier.SgdClassifierStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

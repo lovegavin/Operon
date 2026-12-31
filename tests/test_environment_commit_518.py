@@ -6,14 +6,14 @@ non-OpenMM names to prove the shared code path is generic.
 """
 import sys
 
-from operon import dependencies, environment_install
+from operonsi import dependencies, environment_install
 
 
 def test_probe_blocks_while_any_environment_is_installing(monkeypatch):
     calls = []
     monkeypatch.setattr(environment_install, 'state', lambda name, root=None, source=None: {'status': 'installing'})
     monkeypatch.setattr(dependencies.subprocess, 'run', lambda *a, **k: calls.append(a))
-    monkeypatch.setattr('operon.environments.resolve', lambda name: sys.executable)
+    monkeypatch.setattr('operonsi.environments.resolve', lambda name: sys.executable)
 
     for name in ('esm3', 'boltz', 'antifold', 'openmm81'):
         result = dependencies.probe_environment('operator', name, ['json'])

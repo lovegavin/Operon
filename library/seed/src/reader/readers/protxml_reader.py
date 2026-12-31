@@ -10,7 +10,7 @@ from ._xml20_common import attributes, descendants, frame_form, numeric
 
 
 class ProtxmlReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'protxml_reader.ProtxmlReader.parameters.json'
     definition = {
         'protocol_revision': '1.0',

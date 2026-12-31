@@ -106,7 +106,7 @@ def pca_modes(matrix: np.ndarray, n_modes: int) -> tuple[np.ndarray, np.ndarray]
 
 
 class StructureMdPcaStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_md_pca.StructureMdPcaStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

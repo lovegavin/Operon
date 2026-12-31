@@ -12,7 +12,7 @@ from ._metric_common import binary_truth, label_series, score_series
 
 
 class YoudenIndexStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'youden_index.YoudenIndexStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -67,10 +67,11 @@ class YoudenIndexStep(Step):
             score_form,
             sample_dim,
             score_dim,
-            ctx.step_params.get("score_label") or next(iter(score_form.labels[score_dim])),
+            ctx.step_params.get("score_label") or min(score_form.labels[score_dim], key=score_form.labels[score_dim].get),
         )
         positions = {name: i for i, name in enumerate(score_samples)}
-        keep = [i for i, name in enumerate(label_samples) if name in positions]
+        keep = [i for i, name in enumerate(label_samples)
+                if labels[i] is not None and name in positions and np.isfinite(scores[positions[name]])]
         if len(keep) < 4:
             raise StepError("youden_index: fewer than four shared samples")
         y_labels = [labels[i] for i in keep]

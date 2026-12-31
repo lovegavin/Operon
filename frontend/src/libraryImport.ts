@@ -1,7 +1,7 @@
 import type {LibraryInstallResult, PluginOperation, PluginState} from './types';
 
 /**
- * Operon Studio 5.0.0 rejects the pre-5.0 library ZIPs. The backend returns
+ * OperonSI Studio 5.0.0 rejects the pre-5.0 library ZIPs. The backend returns
  * HTTP 400 with `detail` set to the literal two-line message; keep the match
  * narrow so ordinary failures still use the generic error path.
  */
@@ -35,10 +35,11 @@ export function isLibraryBundleFile(name: string) {
   return !name.trim().toLowerCase().endsWith('.whl');
 }
 
-/** `operon-routes-<name>-v<version>.zip`, and the legacy `operon-routes-v<version>.zip`. */
+/** Imported route collections retain the filename used by their publisher. */
 export function isRouteLibraryFile(name: string) {
   const lower = name.trim().toLowerCase();
-  return lower.startsWith('operon-routes-') && lower.endsWith('.zip') && !lower.endsWith('.operon.zip');
+  return (lower.startsWith('operonsi-routes-') || lower.startsWith('operon-routes-'))
+    && isRouteArchiveFile(lower);
 }
 
 /** A plain container ZIP (route archive), as opposed to a single `.operon.zip` bundle. */

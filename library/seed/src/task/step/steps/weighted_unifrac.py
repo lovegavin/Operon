@@ -19,7 +19,7 @@ from src.task.step.steps._phylo_common import (
 class WeightedUnifracStep(Step):
     """Weighted UniFrac: branch-length distance weighted by abundance proportions."""
 
-    provider = 'operon-microbiome'
+    provider = 'operonsi-microbiome'
     parameters_file = 'weighted_unifrac.WeightedUnifracStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

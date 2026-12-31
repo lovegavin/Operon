@@ -11,10 +11,10 @@ from tempfile import TemporaryDirectory
 
 import pytest
 
-from operon import analysis
-from operon.capsules import interpreter, python_runtime, validation
-from operon.libraries import install_library
-from operon.libraries.package import read_library_wheel
+from operonsi import analysis
+from operonsi.capsules import interpreter, python_runtime, validation
+from operonsi.libraries import install_library
+from operonsi.libraries.package import read_library_wheel
 from runtime_assets import install
 from scripts import build_alignment_library as library
 from scripts.build_operator_runtime import SHA256
@@ -147,7 +147,7 @@ def test_numeric_annotations_keep_their_encoders(tmp_path, record_property):
                                              "asset-plan.json", "validation.json")}
     meta = json.loads(parts["operator.json"])
     pair = meta, parts["operator.py"].decode()
-    key = ("operon-alignment", "1.0.0", "alignment.join")
+    key = ("operonsi-alignment", "1.0.0", "alignment.join")
     interpreter.check_trusted({key: pair})
     validation.check_files(key, pair, parts, definitions={})
     data = tmp_path / "data"

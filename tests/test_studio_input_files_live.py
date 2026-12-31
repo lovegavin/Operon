@@ -7,8 +7,8 @@ import socket
 
 import pytest
 
-from operon import analysis, analysis_files
-from operon.serve import create_gateway
+from operonsi import analysis, analysis_files
+from operonsi.serve import create_gateway
 from test_codex_mcp_live import _codex, _payload, native_client
 from test_studio_analysis_live import _serve_studio, live_studio, operator_runtime, studio_chrome
 
@@ -20,7 +20,7 @@ CSV = f"\ufeff门店,净额,备注\r\n北,5,{MARK}\r\n北,9,\r\n南,-2,\r\n".enc
 
 def _workspace(accounts, username="alice"):
     actor, = accounts.list(only=username)
-    assert actor["role"] == "agent"
+    assert actor["role"] == "user"
     return analysis.Workspace(accounts.data_root, actor)
 
 

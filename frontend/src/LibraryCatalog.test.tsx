@@ -33,7 +33,7 @@ function mount() {const tree = render(); for (const effect of hooks.effects.spli
 function button(label: string) {return elements(render()).find(e => e.type === 'button' && text(e.props.children as ReactNode).startsWith(label))!;}
 function input() {return elements(render()).find(e => e.type === 'input')!;}
 
-const row: CatalogRow = {name: 'operon-extended', display_name: 'Extended Chemistry', summary: '小分子与化学算子补充',
+const row: CatalogRow = {name: 'operonsi-extended', display_name: 'Extended Chemistry', summary: '小分子与化学算子补充',
   library_version: '2.7.0', minimum_application: '5.11.4', operator_count: 12, reader_count: 3, environment_count: 2,
   tags: ['化学', '小分子'], categories: ['small-molecule'], compatible: true, installed: null};
 
@@ -62,7 +62,7 @@ describe('library catalogue', () => {
     await vi.waitFor(() => expect(text(render())).toContain('Extended Chemistry'));
     trigger(button('安装'), 'onClick');
     await vi.waitFor(() => expect(text(render())).toContain('已安装算子库 Extended Chemistry（v2.7.0）。'));
-    expect(catalogue.install).toHaveBeenCalledExactlyOnceWith('operon-extended');
+    expect(catalogue.install).toHaveBeenCalledExactlyOnceWith('operonsi-extended');
     expect(onInstalled).toHaveBeenCalledOnce();
     expect(catalogue.list).toHaveBeenLastCalledWith('', {refresh: false, compatible: false});
   });

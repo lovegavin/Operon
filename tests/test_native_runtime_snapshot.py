@@ -6,19 +6,19 @@ import sys
 
 import pytest
 
-from operon.contracts.base import ContractError, sha256_hex
-from operon.contracts.run_plan import EnvironmentRequirement, TargetSpec
-from operon.execution.adapters.native import NativeInvocationAdapter
-from operon.execution.invocation import InvocationContext
-from operon.execution.native_bootstrap import NativeRuntimeSnapshot, register_native_runtime, validate_native_descriptors
-from operon.planning import WorkflowCompiler
-from operon.planning.authoring_v2 import normalize
-from operon.planning.descriptor_snapshot import execution_descriptor, execution_schema
+from operonsi.contracts.base import ContractError, sha256_hex
+from operonsi.contracts.run_plan import EnvironmentRequirement, TargetSpec
+from operonsi.execution.adapters.native import NativeInvocationAdapter
+from operonsi.execution.invocation import InvocationContext
+from operonsi.execution.native_bootstrap import NativeRuntimeSnapshot, register_native_runtime, validate_native_descriptors
+from operonsi.planning import WorkflowCompiler
+from operonsi.planning.authoring_v2 import normalize
+from operonsi.planning.descriptor_snapshot import execution_descriptor, execution_schema
 
 
 @pytest.fixture
 def provider(tmp_path, monkeypatch):
-    monkeypatch.setenv('OPERON_REGISTRY_MAINTENANCE', '1')
+    monkeypatch.setenv('OPERONSI_REGISTRY_MAINTENANCE', '1')
     from src.task.step import STEPS
     from src.reader import READERS
     registry_before = (dict(STEPS.factories), dict(STEPS.loaded), dict(STEPS.declarations), list(READERS))
@@ -42,7 +42,7 @@ class Identity(Step):
     def export(self, ctx):
         return {'values': self.values}
 ''', encoding='utf-8')
-    from operon_sdk.declarations import compile_declaration
+    from operonsi_sdk.declarations import compile_declaration
     common = {'protocol_version': 1, 'version': '1.0.0', 'title': 'Fixture',
               'parameters_schema': {'type': 'object', 'properties': {}, 'additionalProperties': False},
               'resources': {'memory_modes': ['full'], 'supports_cuda': False}}
@@ -63,7 +63,7 @@ class Identity(Step):
     from src.web.operator_catalog import catalog_from_descriptors
     catalog = catalog_from_descriptors(descriptors)
     monkeypatch.syspath_prepend(str(tmp_path))
-    monkeypatch.setenv('OPERON_BASE_PATHS', json.dumps([str(tmp_path)]))
+    monkeypatch.setenv('OPERONSI_BASE_PATHS', json.dumps([str(tmp_path)]))
     yield tmp_path, catalog
     STEPS.clear()
     READERS.clear()
@@ -96,7 +96,7 @@ def snapshot(plan):
 
 def test_frozen_script_plan_uses_json_wire_validation_without_mutation():
     from pathlib import Path
-    from operon.workflow_spec import load_workflow
+    from operonsi.workflow_spec import load_workflow
     root = Path(__file__).resolve().parents[1] / 'examples/workflows/script_pipeline'
     plan = WorkflowCompiler().compile(load_workflow(root / 'workflow.yaml'), None, {}, root=root)
     unit = plan.units[0]
@@ -106,14 +106,14 @@ def test_frozen_script_plan_uses_json_wire_validation_without_mutation():
     validate_native_descriptors(unit.payload['native_descriptors'], plan.implementations,
                                 unit.payload['task_manifest'])
     assert plan.model_dump(mode='json') == before
-    from operon.script_operators import validate_script
+    from operonsi.script_operators import validate_script
     with pytest.raises(ValueError, match='dependencies must be a list'):
         validate_script({**before['units'][0]['payload']['task_manifest']['steps'][0]['params']['script'],
                          'dependencies': 'numpy'})
 
 
 def test_only_an_operator_is_wrapped_for_a_declared_environment():
-    from operon.execution.native_bootstrap import environment_binding
+    from operonsi.execution.native_bootstrap import environment_binding
     reader = {'kind': 'reader', 'id': 'CsvReader',
               'resources': {'environment': 'core', 'memory_modes': ['full']}}
     operator = {'kind': 'operator', 'id': 'pca', 'resources': {'environment': 'core'}}
@@ -133,7 +133,7 @@ def test_compiler_snapshot_is_lazy_and_default_only_drift_keeps_plan_identity(pr
     changed['operators'][0]['parameters_schema']['properties']['new_default']['default'] = 17
     changed['operators'][0]['title'] = 'Changed title'
     changed['operators'][0]['runtime_defaults']['new_default'] = 17
-    from operon_sdk.declarations import declaration_hash
+    from operonsi_sdk.declarations import declaration_hash
     changed['operators'][0]['declaration_sha'] = declaration_hash(changed['operators'][0])
     changed['operators'][0]['implementation']['declaration_sha'] = changed['operators'][0]['declaration_sha']
     second = compiler.compile(graph(root), None, changed, root=root, freeze_defaults=False)
@@ -148,8 +148,8 @@ def test_compiler_snapshot_is_lazy_and_default_only_drift_keeps_plan_identity(pr
 def test_bootstrap_loads_only_selected_classes_and_never_injects_schema_defaults(provider, monkeypatch):
     root, catalog = provider
     plan = WorkflowCompiler().compile(graph(root), None, catalog, root=root, freeze_defaults=False)
-    import operon.packages
-    monkeypatch.setattr(operon.packages, 'bundled_entries', lambda *args: pytest.fail('Unexpected library discovery'))
+    import operonsi.packages
+    monkeypatch.setattr(operonsi.packages, 'bundled_entries', lambda *args: pytest.fail('Unexpected library discovery'))
     register_native_runtime(snapshot(plan), plan.units[0].payload['task_manifest'], code_roots=[str(root)])
     from src.task.step import STEPS
     from src.reader import READERS
@@ -159,7 +159,7 @@ def test_bootstrap_loads_only_selected_classes_and_never_injects_schema_defaults
     cls = STEPS['owned.identity']
     assert cls.__name__ == 'Identity'
     assert 'default' not in cls.parameters_schema['properties']['new_default']
-    from operon_sdk.protocol import validate_parameters
+    from operonsi_sdk.protocol import validate_parameters
     assert validate_parameters(cls.parameters_schema, {}) == {}
     assert READERS[0]._instance is None
 
@@ -174,7 +174,7 @@ def test_native_worker_runs_owned_reader_and_operator_through_context_bridge(pro
     context = InvocationContext(root / 'attempt', 'attempt-1', 'run-1', unit.unit_id, 1, payload,
                                 memory_bytes=0, threads=1)
     prepared = NativeInvocationAdapter().prepare(unit.invocation, context)
-    from operon.execution.worker_main import main
+    from operonsi.execution.worker_main import main
     assert main(['--invocation', str(context.attempt_root / 'invocation.json')]) == 0
     output = json.loads((context.attempt_root / 'output_manifest.json').read_text(encoding='utf-8'))
     assert output['status'] == 'complete'
@@ -212,7 +212,7 @@ def test_invocation_snapshot_hash_and_contained_path_are_checked(provider):
     payload['native_descriptor_audit'] = plan.model_dump(mode='json')['diagnostics']['native_descriptor_audit']
     context = InvocationContext(root / 'attempt', 'a', 'r', unit.unit_id, 1, payload, memory_bytes=0, threads=1)
     NativeInvocationAdapter().prepare(unit.invocation, context)
-    from operon.execution.worker_main import WorkerInvocation, read_native_runtime
+    from operonsi.execution.worker_main import WorkerInvocation, read_native_runtime
     invocation = WorkerInvocation.model_validate_json((context.attempt_root / 'invocation.json').read_text(encoding='utf-8'))
     assert read_native_runtime(context.attempt_root, invocation)['descriptors']
     (context.attempt_root / 'native-runtime.json').write_text('{}', encoding='utf-8')
@@ -234,7 +234,7 @@ def test_execution_schema_preserves_properties_and_const_named_default():
 
 
 def authoring(root):
-    return {'format': 'operon.workflow', 'schema_version': 2, 'params_file': 'parameters.json',
+    return {'format': 'operonsi.workflow', 'schema_version': 2, 'params_file': 'parameters.json',
         'processes': {'Identity': {'runner': 'native', 'operator': 'owned.identity', 'environment': 'locked',
                                   'input': {'data': {'type': 'form'}}, 'output': {'result': {'type': 'form'}}}},
         'workflow': {'name': 'native locked environment', 'defaults': {'executor': 'local',

@@ -15,7 +15,7 @@ from src.reader.readers._table_common import read_whitespace
 
 
 class MapReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """Reader for the four-column PLINK .map format."""
     parameters_file = 'map_reader.MapReader.parameters.json'
     definition = {

@@ -16,7 +16,7 @@ def _residual(values: np.ndarray, control: np.ndarray) -> np.ndarray:
 
 
 class PartialMantelStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'partial_mantel.PartialMantelStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

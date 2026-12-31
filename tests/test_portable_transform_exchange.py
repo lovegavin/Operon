@@ -10,8 +10,8 @@ import sys
 
 import pytest
 
-from operon.analysis import _digest
-from operon.capsules import exchange
+from operonsi.analysis import _digest
+from operonsi.capsules import exchange
 from scripts.build_official_library import LIBRARY, build, inspect_wheel
 from test_analysis_exchange_flow import analysis_cli, export_cli, replay_cli
 from test_codex_library_graph_live import _application, _change
@@ -108,15 +108,15 @@ def _produce(app, wheel, platform, dest):
     return files, proof
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_TRANSFORM_OUT"), reason="Requires portable export destination")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_TRANSFORM_OUT"), reason="Requires portable export destination")
 def test_export_transform_capsule(tmp_path, record_property):
     app = _application(tmp_path, record_property)
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
     built = build(tmp_path / "dist")
-    wheel = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"]).resolve().parent / built.name
+    wheel = Path(os.environ["OPERONSI_TEST_INITIATOR_ARCHIVE"]).resolve().parent / built.name
     assert wheel.read_bytes() == built.read_bytes()
     files, proof = _produce(app, wheel, sys.platform, tmp_path / "result")
-    target = Path(os.environ["OPERON_TEST_TRANSFORM_OUT"])
+    target = Path(os.environ["OPERONSI_TEST_TRANSFORM_OUT"])
     target.mkdir()
     for name, data in files.items():
         (target / name).write_bytes(data)
@@ -125,14 +125,14 @@ def test_export_transform_capsule(tmp_path, record_property):
     record_property("transform_export", evidence)
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_TRANSFORM_PEER"), reason="Requires transform export from the other OS")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_TRANSFORM_PEER"), reason="Requires transform export from the other OS")
 def test_replay_transform_capsule_without_libraries(tmp_path, record_property):
-    peer = Path(os.environ["OPERON_TEST_TRANSFORM_PEER"])
+    peer = Path(os.environ["OPERONSI_TEST_TRANSFORM_PEER"])
     proof = json.loads((peer / "proof.json").read_bytes())
     source = proof["package"]
     platform = "linux" if os.name == "nt" else "win32"
     assert source["mode"] == "portable" and source["platform"] == platform
-    assert source["archive_sha256"] == os.environ["OPERON_TEST_TRANSFORM_PEER_SHA256"]
+    assert source["archive_sha256"] == os.environ["OPERONSI_TEST_TRANSFORM_PEER_SHA256"]
     kind, raw = INPUTS[platform]
     assert proof["format"] == kind and proof["input_sha256"] == sha256(raw.encode()).hexdigest()
     files = {name: (peer / name).read_bytes() for name in (exchange.NAME, "record.json", "result.csv")}

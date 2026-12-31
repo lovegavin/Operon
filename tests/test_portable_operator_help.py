@@ -10,8 +10,8 @@ from zipfile import ZipFile
 import httpx
 import pytest
 
-from operon import _form_info
-from operon.libraries.package import canonical_json_bytes, wheel_filename
+from operonsi import _form_info
+from operonsi.libraries.package import canonical_json_bytes, wheel_filename
 from scripts import build_matrix_library as matrix, build_official_library as seed, build_spatial_library as spatial
 from scripts import build_statistics_library as stats
 from scripts.build_operator_runtime import runtime_declaration
@@ -46,11 +46,11 @@ def _digest(value):
 
 
 def _install(app):
-    folder = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"]).resolve().parent
+    folder = Path(os.environ["OPERONSI_TEST_INITIATOR_ARCHIVE"]).resolve().parent
     sums = _release_sums(folder)
     wheels, pins = {}, {}
     libraries = [seed.LIBRARY, spatial.LIBRARY]
-    counts = {"operon-seed": 14, "operon-spatial": 6, "tables": 4}
+    counts = {"operonsi-seed": 14, "operonsi-spatial": 6, "tables": 4}
     versions = [(dict(stats.LIBRARY, version=v), len(methods)) for v, methods in stats.MEMBERS.items()]
     for library, number in [(matrix.LIBRARY, 5), (partition.LIBRARY, 8), (classification.LIBRARY, 7),
                             (influence.LIBRARY, 8), (twosample.LIBRARY, 4), (association.LIBRARY, 5),
@@ -74,7 +74,7 @@ def _install(app):
         wheels[wheel.name] = proof["sha256"]
         pins[name, version] = proof["operators"]
 
-    tables = folder / f"operon_table_library-{RELEASE}-py3-none-any.whl"
+    tables = folder / f"operonsi_table_library-{RELEASE}-py3-none-any.whl"
     _tables(app, "install")
     wheels[tables.name] = sums[tables.name]
     pins["tables", RELEASE] = {}
@@ -136,7 +136,7 @@ def _review(app, web, operator, analysis, pins):
 
 
 @native_client
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_INITIATOR_ARCHIVE"), reason="Requires the portable archive and wheels")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_INITIATOR_ARCHIVE"), reason="Requires the portable archive and wheels")
 def test_portable_operator_help_on_all_interfaces(tmp_path, record_property):
     app = _application(tmp_path, record_property)
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
@@ -145,7 +145,7 @@ def test_portable_operator_help_on_all_interfaces(tmp_path, record_property):
         _login(owner, "owner", app.owner)
         _login(alice, "alice", app.analyst)
         build = owner.get("/api/status").raise_for_status().json()["product"]["build"]
-        if expected := os.getenv("OPERON_TEST_CANVAS_BUILD"):
+        if expected := os.getenv("OPERONSI_TEST_CANVAS_BUILD"):
             assert build == int(expected)
         config, key = _select(app.call, owner, "operator.show,analysis.discover")
         try:

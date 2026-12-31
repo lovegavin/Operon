@@ -9,8 +9,8 @@ import type {
   StatusInfo,
 } from "./types";
 
-const TOKEN_KEY = "operon-v0-token";
-const ACCOUNT_KEY = "operon-v0-account";
+const TOKEN_KEY = "operonsi-v0-token";
+const ACCOUNT_KEY = "operonsi-v0-account";
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -211,7 +211,7 @@ const MESSAGES: Record<string, string> = {
   ticket_invalid: "ticket 无效、已过期或已被使用。",
   bootstrap_required: "还没有管理员账号，请先完成引导。",
   mcp_token_invalid: "MCP token 无效。",
-  network_error: "无法连接本地 Operon 根，请确认服务已启动。",
+  network_error: "无法连接本地 OperonSI 根，请确认服务已启动。",
 };
 
 export function errorMessage(error: unknown): string {

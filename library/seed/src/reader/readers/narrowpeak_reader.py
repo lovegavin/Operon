@@ -11,7 +11,7 @@ _NAMES = ["chrom", "start", "end", "name", "score", "strand",
 
 
 class NarrowPeakReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """Reader for 10-column ENCODE narrowPeak files."""
     parameters_file = 'narrowpeak_reader.NarrowPeakReader.parameters.json'
     definition = {

@@ -12,7 +12,7 @@ from ._timeseries63_common import numeric_series
 
 
 class DifferenceSignStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'difference_sign.DifferenceSignStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -54,6 +54,8 @@ class DifferenceSignStep(Step):
         alternative = ctx.step_params.get("alternative", "two-sided")
         out_name = ctx.step_params.get("output", self.name)
         _, values = numeric_series(inputs[0], sample_dim, feature_dim, value_label, self.name)
+        if alternative not in ("two-sided", "less", "greater"):
+            raise StepError("difference_sign: invalid alternative")
         differences = np.diff(values)
         zeros = int(np.sum(differences == 0))
         differences = differences[differences != 0]

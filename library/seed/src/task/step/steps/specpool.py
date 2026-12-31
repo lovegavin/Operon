@@ -59,7 +59,7 @@ def coverage_estimator(frequencies, threshold: int = 10) -> dict:
 
 
 class SpecpoolStep(Step):
-    provider = 'operon-microbiome'
+    provider = 'operonsi-microbiome'
     parameters_file = 'specpool.SpecpoolStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

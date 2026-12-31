@@ -6,8 +6,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from operon import environments
-from operon.env_worker import Context as WorkerContext
+from operonsi import environments
+from operonsi.env_worker import Context as WorkerContext
 from src.core import StepError
 from src.core.forms import Form
 from src.reader import read_source
@@ -174,7 +174,7 @@ def test_native_results_falls_back_to_the_recorded_port(tmp_path, monkeypatch):
     import json
     import sys
 
-    from operon.env_worker import Context
+    from operonsi.env_worker import Context
     from src.task.step.steps.export_results import native_results
 
     run_dir = tmp_path / "run-1"

@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from operon.assets.errors import AssetError
-from operon.assets.install import install_plan, load_readiness, probe_plan
-from operon.assets.plan import finalize_plan
+from operonsi.assets.errors import AssetError
+from operonsi.assets.install import install_plan, load_readiness, probe_plan
+from operonsi.assets.plan import finalize_plan
 
 REPO = Path(__file__).resolve().parents[1]
 HEX = "a" * 64
@@ -22,7 +22,7 @@ HEX = "a" * 64
 def _run(*args):
     env = dict(os.environ)
     env["PYTHONPATH"] = str(REPO)
-    return subprocess.run([sys.executable, "-m", "operon", *args], cwd=REPO,
+    return subprocess.run([sys.executable, "-m", "operonsi", *args], cwd=REPO,
                           env=env, capture_output=True, text=True, timeout=180)
 
 
@@ -172,7 +172,7 @@ def test_install_plan_skips_entries_over_max_bytes_without_linking(tmp_path, mon
     (tmp_path / "large.bin").write_bytes(b"large-payload")
     plan = _plan([_local("small", filename="small.bin", size=5),
                   _local("large", filename="large.bin", size=13)])
-    import operon.assets.install as install_module
+    import operonsi.assets.install as install_module
 
     calls = []
     original = install_module._install_local
@@ -233,7 +233,7 @@ def test_install_plan_accepts_entry_without_declared_size(tmp_path):
 def test_install_local_rejects_mismatched_link(tmp_path, monkeypatch):
     (tmp_path / "payload.bin").write_bytes(b"payload-bytes")
     plan = _plan([_local(size=13)])
-    import operon.assets.install as install_module
+    import operonsi.assets.install as install_module
 
     monkeypatch.setattr(install_module.os.path, "samefile",
                         lambda *args, **kwargs: False)

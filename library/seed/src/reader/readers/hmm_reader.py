@@ -14,7 +14,7 @@ from src.reader.readers._table_common import table_form
 
 
 class HmmReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """HMMER3 profile reader."""
     parameters_file = 'hmm_reader.HmmReader.parameters.json'
     definition = {

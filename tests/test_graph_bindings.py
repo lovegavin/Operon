@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import pytest
 
-from operon.graphs.bindings import normalize, validate_declaration
+from operonsi.graphs.bindings import normalize, validate_declaration
 from scripts.build_operator_runtime import runtime_declaration
 
 

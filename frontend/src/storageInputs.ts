@@ -12,7 +12,7 @@ export function storageInputPath(ref: StorageRef): string {
 
 export function selectStorageInput(previous: DataSource, ref: StorageRef, catalog: Catalog): DataSource {
   if (!ref.version) throw Error(t('请刷新文件列表后重新选择。'));
-  const storage_ref = {...ref, format: 'operon.storage-input' as const, schema_version: 1 as const, version: ref.version};
+  const storage_ref = {...ref, format: 'operonsi.storage-input' as const, schema_version: 1 as const, version: ref.version};
   const source = rePointSource(previous, {...previous, path: storageInputPath(ref), storage_ref, args: {}}, catalog);
   delete source.location;
   return source;

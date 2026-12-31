@@ -83,7 +83,7 @@ def parse_regions(text: str) -> list[str]:
 class AntibodyCdrMotifsStep(Step):
     """Scan CDR regions for N-glycosylation, deamidation and oxidation motifs."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "antibody_cdr_motifs.AntibodyCdrMotifsStep.parameters.json"
 
     definition = {

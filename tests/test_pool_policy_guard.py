@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from operon import pool_service
+from operonsi import pool_service
 
 
 def _service(jobs):
@@ -21,15 +21,15 @@ def test_queued_jobs_still_count_as_active(monkeypatch):
 
 
 def test_running_job_without_a_live_tree_is_ignored(monkeypatch):
-    monkeypatch.setattr("operon.engine.executor.identity_for_job", lambda service, job_id: {"pid": 1})
-    monkeypatch.setattr("operon.engine.executor.identity_alive", lambda identity: False)
+    monkeypatch.setattr("operonsi.engine.executor.identity_for_job", lambda service, job_id: {"pid": 1})
+    monkeypatch.setattr("operonsi.engine.executor.identity_alive", lambda identity: False)
     service = _service({"crashed": {"status": "running"}})
     assert pool_service._active_jobs(service) == []
 
 
 def test_running_job_with_a_live_tree_blocks_the_change(monkeypatch):
-    monkeypatch.setattr("operon.engine.executor.identity_for_job", lambda service, job_id: {"pid": 1})
-    monkeypatch.setattr("operon.engine.executor.identity_alive", lambda identity: True)
+    monkeypatch.setattr("operonsi.engine.executor.identity_for_job", lambda service, job_id: {"pid": 1})
+    monkeypatch.setattr("operonsi.engine.executor.identity_alive", lambda identity: True)
     service = _service({"running": {"status": "running"}})
     assert len(pool_service._active_jobs(service)) == 1
 
@@ -38,7 +38,7 @@ def test_unreadable_identity_keeps_the_job_active(monkeypatch):
     def boom(service, job_id):
         raise RuntimeError("unreadable")
 
-    monkeypatch.setattr("operon.engine.executor.identity_for_job", boom)
+    monkeypatch.setattr("operonsi.engine.executor.identity_for_job", boom)
     service = _service({"running": {"status": "running"}})
     assert len(pool_service._active_jobs(service)) == 1
 

@@ -13,7 +13,7 @@ from ._tests50_common import grouped_expression
 
 
 class CochranCTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Cochran's C test for homogeneity of variances with equal group sizes."""
     parameters_file = 'cochran_c_test.CochranCTestStep.parameters.json'
     definition = {
@@ -81,7 +81,11 @@ class CochranCTestStep(Step):
             values = values[np.isfinite(values)]
             if values.size < 2:
                 raise StepError(f"{self.name}: group {label!r} needs at least two finite values")
-            variances.append(float(np.var(values, ddof=1)))
+            with np.errstate(over="ignore", invalid="ignore"):
+                variance = float(np.var(values, ddof=1))
+            if not np.isfinite(variance):
+                raise StepError("cochran_c_test: group variance outside finite range")
+            variances.append(variance)
             sizes.append(int(values.size))
         if len(set(sizes)) != 1:
             raise StepError(f"{self.name}: Cochran's C requires equal group sizes")
@@ -89,18 +93,19 @@ class CochranCTestStep(Step):
             raise StepError(f"{self.name}: every group must have positive variance")
         k = len(variances)
         n = sizes[0]
-        total = float(sum(variances))
-        statistic = float(max(variances) / total)
-        f_value = (1.0 / statistic - 1.0) / (k - 1.0)
+        largest = int(np.argmax(variances))
+        rest = sum(v / variances[largest] for i, v in enumerate(variances) if i != largest)
+        statistic = 1.0 / (1.0 + rest)
+        f_value = rest / (k - 1.0)
         df1 = (n - 1) * (k - 1)
         df2 = n - 1
         p_value = float(stats.f.cdf(f_value, df1, df2) * k)
         p_value = min(1.0, max(0.0, p_value))
-        outlier = labels[int(np.argmax(variances))]
+        outlier = labels[largest]
         out = scalar_form(
             [statistic, p_value, float(k), float(n), float(df1), float(df2)],
             ["C", "p", "n_groups", "n_per_group", "df1", "df2"],
-            self.name,
+            self.definition["id"],
         )
         out.info.update(
             {

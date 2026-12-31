@@ -58,10 +58,8 @@ def yuen_columns(a, b, trim: float, confidence: float):
     sb = np.sort(b)
     ma = float(np.mean(sa[ga:a.size - ga]))
     mb = float(np.mean(sb[gb:b.size - gb]))
-    qa = np.quantile(a, [trim, 1.0 - trim])
-    qb = np.quantile(b, [trim, 1.0 - trim])
-    wa = np.clip(a, qa[0], qa[1])
-    wb = np.clip(b, qb[0], qb[1])
+    wa = np.clip(a, sa[ga], sa[-ga - 1])
+    wb = np.clip(b, sb[gb], sb[-gb - 1])
     va = float(np.var(wa, ddof=1))
     vb = float(np.var(wb, ddof=1))
     dfa = a.size - 2 * ga - 1

@@ -6,53 +6,53 @@ from pathlib import Path
 import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from operon import cli, mcp_server
-from operon.accounts import Accounts
+from operonsi import cli, mcp_server
+from operonsi.accounts import Accounts
 
 ROOT = Path(__file__).resolve().parents[1]
 
 RETIRED = (
-    "operon_capabilities",
-    "operon_browse",
-    "operon_service_status",
-    "operon_service_stop",
-    "operon_engine_status",
-    "operon_engine_events",
-    "operon_environment_status",
-    "operon_resource_limits",
-    "operon_job_parameters",
-    "operon_viewers",
-    "operon_viewer_configure",
-    "operon_viewer_default",
-    "operon_viewer_prepare",
-    "operon_storage_roots",
-    "operon_storage_browse",
-    "operon_storage_stat",
-    "operon_storage_preview",
-    "operon_storage_close",
-    "operon_storage_status",
-    "operon_plugins",
-    "operon_remote_save",
-    "operon_remote_connect",
-    "operon_remote_trust",
-    "operon_remote_library_plan",
-    "operon_remote_library_status",
-    "operon_remote_library_sync",
-    "operon_environment_dependency_install",
-    "operon_resource_download",
-    "operon_canvas_prepare",
-    "operon_canvas_status",
-    "operon_canvas_cancel",
-    "operon_canvas_execute",
-    "operon_canvas_history",
-    "operon_canvas_outcome",
-    "operon_context",
-    "operon_apply",
-    "operon_submit",
-    "operon_viewer",
-    "operon_plan_compile",
-    "operon_plan_submit",
-    "operon_plan_export",
+    "operonsi_capabilities",
+    "operonsi_browse",
+    "operonsi_service_status",
+    "operonsi_service_stop",
+    "operonsi_engine_status",
+    "operonsi_engine_events",
+    "operonsi_environment_status",
+    "operonsi_resource_limits",
+    "operonsi_job_parameters",
+    "operonsi_viewers",
+    "operonsi_viewer_configure",
+    "operonsi_viewer_default",
+    "operonsi_viewer_prepare",
+    "operonsi_storage_roots",
+    "operonsi_storage_browse",
+    "operonsi_storage_stat",
+    "operonsi_storage_preview",
+    "operonsi_storage_close",
+    "operonsi_storage_status",
+    "operonsi_plugins",
+    "operonsi_remote_save",
+    "operonsi_remote_connect",
+    "operonsi_remote_trust",
+    "operonsi_remote_library_plan",
+    "operonsi_remote_library_status",
+    "operonsi_remote_library_sync",
+    "operonsi_environment_dependency_install",
+    "operonsi_resource_download",
+    "operonsi_canvas_prepare",
+    "operonsi_canvas_status",
+    "operonsi_canvas_cancel",
+    "operonsi_canvas_execute",
+    "operonsi_canvas_history",
+    "operonsi_canvas_outcome",
+    "operonsi_context",
+    "operonsi_apply",
+    "operonsi_submit",
+    "operonsi_viewer",
+    "operonsi_plan_compile",
+    "operonsi_plan_submit",
+    "operonsi_plan_export",
 )
 
 
@@ -156,7 +156,7 @@ def test_cli_parser_accepts_every_parity_verb():
 
 
 def test_agent_bridge_exposes_the_parity_routes():
-    source = (ROOT / 'operon' / 'bridge.py').read_text(encoding='utf-8')
+    source = (ROOT / 'operonsi' / 'bridge.py').read_text(encoding='utf-8')
     for route in ('/api/agent/browse',
                   '/api/agent/remote/{key}/browse',
                   '/api/agent/remote/{key}/library/plan',

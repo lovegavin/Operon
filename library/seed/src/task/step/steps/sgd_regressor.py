@@ -5,7 +5,7 @@ from ._ml_common import _RegressionBase
 
 
 class SgdRegressorStep(_RegressionBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'sgd_regressor.SgdRegressorStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

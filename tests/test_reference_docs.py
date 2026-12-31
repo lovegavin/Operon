@@ -4,10 +4,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from operon.assets.plan import operator_plan_path
-from operon.packages import bundled_manifest
-from operon.registry import package_manifest, scan_sources
-from operon_sdk.declarations import verify_declaration
+from operonsi.assets.plan import operator_plan_path
+from operonsi.packages import bundled_manifest
+from operonsi.registry import package_manifest, scan_sources
+from operonsi_sdk.declarations import verify_declaration
 
 ROOT = Path(__file__).resolve().parents[1]
 SEED = ROOT / "library/seed"

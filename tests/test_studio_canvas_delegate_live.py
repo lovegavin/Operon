@@ -7,9 +7,9 @@ import threading
 
 import pytest
 
-from operon.analysis_delegation import compute_usage
-from operon.capsules import interpreter
-from operon.root_state import root_fingerprint
+from operonsi.capsules import interpreter
+from operonsi.root_remote import RemoteAdapter
+from operonsi.root_state import root_fingerprint
 from test_studio_analysis_live import live_studio, studio_chrome
 from test_iris_table_capsule import TABLE_RELEASE
 from test_studio_delegate_live import provision_receiver, receiver
@@ -27,7 +27,8 @@ def _iris_csv():
 
 def _canvas(request):
     peer = provision_receiver(request)
-    return f'/* canvas */\nconst executor={json.dumps(peer.root_id)}, csv={json.dumps(_iris_csv())};\n' + DRIVER
+    setup = dict(executor=peer.root_id, service=peer.address, csv=_iris_csv())
+    return f'/* canvas */\nconst {{executor, service, csv}} = {json.dumps(setup)};\n' + DRIVER
 
 
 DRIVER = r"""
@@ -62,11 +63,12 @@ DRIVER = r"""
   const preview = () => dialog.open && dialog.dataset.view === 'preview' && canUse(c('target'));
   const targets = () => Array.from(c('target').options, o => o.value);
   await wait('first canvas', () => canUse(operator('table.group')));
+  doc.getElementById('canvas-details').click();
   edit(c('graph-id'), 'iris_remote');
-  press(c('palette').querySelector('[data-add-input]'));
-  edit(fieldOf('[data-input-text]'), csv);
+  doc.getElementById('canvas-details').click();
   press(operator('table.group'));
-  edit(fieldOf('[data-connection="csv"]'), 'input.csv1');
+  await bindFixture('csv', csv);
+  check(!fieldOf('[data-connection="csv"]') && fileField('csv'), 'file bound to reader');
   edit(fieldOf('[data-param="group"]'), 'species');
   edit(fieldOf('[data-param="value"]'), 'sepal_length');
   check(!fieldOf('[data-final="groups"]'), 'groups are not a file');
@@ -86,11 +88,14 @@ DRIVER = r"""
 
   await workspacePage('remotes');
   const loginButton = () => q('[data-remote-login=lab]');
-  await wait('saved address', () => canUse(loginButton()));
+  await wait('personal address', () => canUse(loginButton()));
+  check(q('#whoami').textContent === 'alice' && canUse(q('#remote-add')) &&
+    canUse(q('[data-remote-remove=lab]')), 'ordinary account manages its address');
   press(loginButton());
   for (const [type, value] of [['text','worker'], ['password','Worker-Test-12345']]) {
     await wait('identity ' + type, () => q('#credential-dialog').open && q('#credential-input').type === type);
-    check(q('#credential-title').textContent.includes(executor), 'verified root at sign-in');
+    check([executor, new URL(service).host].every(value => q('#credential-title').textContent.includes(value)) &&
+      q('[data-remote-remove=lab]') && !q('[data-remote-check=lab]'), 'verified own destination before sign-in');
     q('#credential-input').value = value;
     q('#credential-form').requestSubmit();
   }
@@ -125,7 +130,8 @@ DRIVER = r"""
   await observe({lease:'running', run, submitted:submitted()});
   await wait('automatic collection', () => card.dataset.state === 'succeeded' && canUse(c('outputs')));
   check(card.dataset.run === run && card.dataset.capsule === capsule && progress().value === progress().max &&
-    progress().max === 2 && canUse(c('rerun')), 'completed same run');
+    progress().max === 2 && canUse(c('rerun')) && !c('request-assets'),
+    'completed same run without a missing asset request');
   const steps = [...c('steps').querySelectorAll('[data-step]')].map(item => {
     press(item.querySelector('summary'));
     check(canUse(item.querySelector('pre')), 'visible step output');
@@ -161,6 +167,10 @@ def test_canvas_verifies_then_delegates_and_collects_iris(
     declined = observed.get(timeout=45)
     assert declined.get('lease') == 'declined', declined
     capsule = declined['capsule']
+    assert not RemoteAdapter(tmp_path, tmp_path / 'data', actor='owner').list()
+    alice = RemoteAdapter(tmp_path, tmp_path / 'data', actor='alice').get('lab')
+    assert alice['root_id'] == receiver.root_id and alice['target'] == receiver.address
+    assert alice['account'] == 'worker'
     local, = (tmp_path / 'data/analysis').glob(f'*/capsules/{capsule}')
     frozen = (local / 'plan.json').read_bytes()
     plan = json.loads(frozen)
@@ -224,11 +234,9 @@ def test_canvas_verifies_then_delegates_and_collects_iris(
     for row in groups:
         assert row['mean'] == pytest.approx(row['sum'] / row['count'])
         assert row['group'] in record['result']['report']
-    usage = compute_usage(receiver.accounts, receiver.root_id, 'worker')['usage']
-    assert usage['accepted_runs'] == 1 and usage['recorded_steps'] == 2
     commands = [row['command'] for row in done['trace']]
     assert commands.count('analysis.delegate') == 1 and commands.count('analysis.review') == 2
-    for verb in ('save', 'check', 'build', 'result', 'export'):
+    for verb in ('save', 'check', 'build-files', 'result', 'export'):
         assert commands.count('analysis.' + verb) == 1
     assert commands.count('analysis.collect') >= 2
     assert not {'analysis.run', 'analysis.submit', 'analysis.group', 'analysis.status'}.intersection(commands)
@@ -241,16 +249,14 @@ def test_canvas_verifies_then_delegates_and_collects_iris(
                 assert row['capsule'] == capsule
     record_property('canvas_https_iris', json.dumps(dict(
         transport='https-loopback', source=root_fingerprint(tmp_path), destination=receiver.root_id,
-        account='worker', revision=ready['revision'], capsule=capsule, run=run, submitted_ms=live['submitted'],
+        local_account='alice', visible_to_owner=False, account='worker', revision=ready['revision'],
+        capsule=capsule, run=run, submitted_ms=live['submitted'],
         commands=commands,
-        methods=receiver.calls, usage=usage, iris_source_sha256=IRIS['sha256'], groups=groups, progress=progress,
+        methods=receiver.calls, iris_source_sha256=IRIS['sha256'], groups=groups, progress=progress,
         input_sha256=hashlib.sha256(_iris_csv().encode()).hexdigest(),
         before_confirmation_sent=False, result_sha256=record['result_sha256'],
         record_sha256=hashlib.sha256(receipt).hexdigest(), plan_sha256=hashlib.sha256(frozen).hexdigest())))
 
-    receiver.accounts.set_compute_limits('worker', receiver.root_id, actor='supervisor',
-        binding=receiver.accounts.compute_binding('worker', receiver.root_id),
-        limits=dict(max_plan_bytes=131072, max_runs=2, max_running=1, step_budget=4))
     resume.set()
     again = observed.get(timeout=35)
     assert again.get('replay') and again['replay'] != run, again

@@ -20,7 +20,8 @@ def unique_labels(names, dim_name: str, source: str) -> dict[str, int]:
         key = str(raw)
         if key in seen:
             n_dup += 1
-            key = f"{key}#{i}"
+            while key in seen:
+                key = f"{key}#{i}"
         seen.add(key)
         out[key] = i
     if n_dup:

@@ -1,4 +1,4 @@
-"""Contract tests for ``operon.library_catalog``."""
+"""Contract tests for ``operonsi.library_catalog``."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-import operon.library_catalog as catalog
-from operon.github_release import Asset, DigestMismatch, NotFound, Offline, Release
+import operonsi.library_catalog as catalog
+from operonsi.github_release import Asset, DigestMismatch, NotFound, Offline, Release
 
 
 def _annotation(name, tags=(), categories=(), summary=''):
@@ -20,7 +20,7 @@ def _annotation(name, tags=(), categories=(), summary=''):
         'tags': list(tags),
         'categories': list(categories),
         'license': 'Apache-2.0',
-        'author': 'Operon',
+        'author': 'OperonSI',
     }
 
 
@@ -40,13 +40,13 @@ def _entry(name='main', version='2.6.15', minimum='5.11.4', ops=1079, envs=20,
         'description_path': 'library/README.md',
         'description_markdown': f'# {name}',
         'assets': [
-            {'platform': 'windows', 'name': f'Operon-Library-v{version}-Windows.operon-library.zip',
-             'url': f'https://github.com/acme/operon/releases/download/library-v{version}/'
-                    f'Operon-Library-v{version}-Windows.operon-library.zip',
+            {'platform': 'windows', 'name': f'OperonSI-Library-v{version}-Windows.operon-library.zip',
+             'url': f'https://github.com/acme/operonsi/releases/download/library-v{version}/'
+                    f'OperonSI-Library-v{version}-Windows.operon-library.zip',
              'sha256': 'a' * 64, 'size_bytes': 7344333},
-            {'platform': 'linux', 'name': f'Operon-Library-v{version}-Linux.operon-library.zip',
-             'url': f'https://github.com/acme/operon/releases/download/library-v{version}/'
-                    f'Operon-Library-v{version}-Linux.operon-library.zip',
+            {'platform': 'linux', 'name': f'OperonSI-Library-v{version}-Linux.operon-library.zip',
+             'url': f'https://github.com/acme/operonsi/releases/download/library-v{version}/'
+                    f'OperonSI-Library-v{version}-Linux.operon-library.zip',
              'sha256': 'b' * 64, 'size_bytes': 7344333},
         ],
     }
@@ -54,7 +54,7 @@ def _entry(name='main', version='2.6.15', minimum='5.11.4', ops=1079, envs=20,
 
 def _index(*entries):
     return {'format': catalog.INDEX_FORMAT, 'generated_at': '2026-12-03T00:00:00Z',
-            'repository': 'acme/operon', 'libraries': list(entries)}
+            'repository': 'acme/operonsi', 'libraries': list(entries)}
 
 
 def test_search_exact_name_ranks_first():
@@ -112,7 +112,7 @@ def test_describe_returns_markdown_and_rejects_unknown_names():
 
 
 class FakeClient:
-    repository = 'acme/operon'
+    repository = 'acme/operonsi'
 
     def __init__(self, index_payload=None, fail=None):
         self.index_payload = index_payload
@@ -125,7 +125,7 @@ class FakeClient:
         return Release(tag='library-index', name='catalogue', version='',
                        draft=False, prerelease=False, published_at='',
                        assets=(Asset('library-index.json',
-                                     'https://github.com/acme/operon/releases/download/'
+                                     'https://github.com/acme/operonsi/releases/download/'
                                      'library-index/library-index.json', 0, ''),))
 
     def sha256_for(self, release, asset):
@@ -237,7 +237,7 @@ def test_install_detects_a_corrupted_download(tmp_path):
 
 
 def test_catalog_can_be_disabled(tmp_path, monkeypatch):
-    monkeypatch.setenv('OPERON_CATALOG', 'off')
+    monkeypatch.setenv('OPERONSI_CATALOG', 'off')
     with pytest.raises(catalog.CatalogDisabled):
         catalog.fetch_index(workspace=tmp_path, client=FakeClient(_index()))
 
@@ -245,13 +245,13 @@ def _multi_version_index():
     entries = [{'name': 'main', 'library_version': v, 'release_tag': f'library-v{v}',
                 'minimum_application': '1.0.0', 'operator_count': 10, 'reader_count': 2,
                 'environment_count': 3, 'annotations': {'display_name': f'main {v}'},
-                'assets': [{'name': f'operon-library-main-v{v}.zip',
+                'assets': [{'name': f'operonsi-library-main-v{v}.zip',
                             'url': f'https://example.invalid/{v}', 'size_bytes': 3,
                             'sha256': hashlib.sha256(b'zip').hexdigest(),
                             'platform': 'windows', 'arch': 'x64'}]}
                for v in ('2.6.16', '2.6.17', '2.6.18')]
     return {'format': catalog.INDEX_FORMAT, 'generated_at': '2026-12-03T00:00:00Z',
-            'repository': 'acme/operon', 'libraries': entries}
+            'repository': 'acme/operonsi', 'libraries': entries}
 
 
 def test_describe_defaults_to_the_newest_published_version():

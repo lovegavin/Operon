@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "ml_regression",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/ml_regression",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/ml_regression",
     "nodes": [
       {
         "id": "clinical",
@@ -71,7 +71,7 @@
         "id": "missing_1",
         "kind": "operator",
         "operator": "missing",
-        "library": "operon-genetics",
+        "library": "operonsi-genetics",
         "library_version": "1.0.0",
         "title": "缺失值过滤",
         "position": {
@@ -90,7 +90,7 @@
         "id": "impute_2",
         "kind": "operator",
         "operator": "impute",
-        "library": "operon-expression",
+        "library": "operonsi-expression",
         "library_version": "1.0.0",
         "title": "缺失值填补",
         "position": {
@@ -110,7 +110,7 @@
         "id": "normalize_3",
         "kind": "operator",
         "operator": "normalize",
-        "library": "operon-expression",
+        "library": "operonsi-expression",
         "library_version": "1.0.0",
         "title": "归一化",
         "position": {
@@ -130,7 +130,7 @@
         "id": "log_transform_4",
         "kind": "operator",
         "operator": "log_transform",
-        "library": "operon-expression",
+        "library": "operonsi-expression",
         "library_version": "1.0.0",
         "title": "Log",
         "position": {
@@ -149,7 +149,7 @@
         "id": "transpose_5",
         "kind": "operator",
         "operator": "transpose",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "维度转置",
         "position": {
@@ -170,7 +170,7 @@
         "id": "ridge_regression_6",
         "kind": "operator",
         "operator": "ridge_regression",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Ridge regression",
         "position": {
@@ -196,7 +196,7 @@
         "id": "random_forest_regressor_7",
         "kind": "operator",
         "operator": "random_forest_regressor",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Random Forest regressor",
         "position": {
@@ -223,7 +223,7 @@
         "id": "gradient_boosting_regressor_8",
         "kind": "operator",
         "operator": "gradient_boosting_regressor",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Gradient Boosting regressor",
         "position": {
@@ -251,7 +251,7 @@
         "id": "describe_9",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {
@@ -266,7 +266,7 @@
         "id": "describe_10",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {
@@ -281,7 +281,7 @@
         "id": "describe_11",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {

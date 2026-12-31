@@ -13,7 +13,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class BoxPierceStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'box_pierce.BoxPierceStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

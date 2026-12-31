@@ -195,7 +195,7 @@ def summarise(pdb_path: Path, confidence: dict, *, cutoff: float) -> tuple[list[
 
 
 class BoltzComplexConfidenceStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "boltz_complex_confidence.BoltzComplexConfidenceStep.parameters.json"
 
     definition = {
@@ -250,7 +250,7 @@ class BoltzComplexConfidenceStep(Step):
             raise StepError("boltz_complex_confidence: device must be 'cpu' or 'cuda'")
         cache = str(params.get("cache_dir", "") or "").strip() or _default_cache()
         if not cache:
-            from operon_core.steps._resources_common import load_resources
+            from operonsi_core.steps._resources_common import load_resources
             entry = load_resources().get("boltz")
             if entry and entry.roots:
                 cache = str(Path(entry.roots[0]).expanduser())

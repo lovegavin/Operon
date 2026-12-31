@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Lalonde propensity-score matching and balance",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/lalonde_psm",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/lalonde_psm",
     "nodes": [
       {
         "id": "data",
@@ -34,7 +34,7 @@
         "id": "propensity_score_1",
         "kind": "operator",
         "operator": "propensity_score",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "propensity_score",
         "position": {
@@ -55,7 +55,7 @@
         "id": "psm_match_2",
         "kind": "operator",
         "operator": "psm_match",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "psm_match",
         "position": {
@@ -80,7 +80,7 @@
         "id": "psm_balance_3",
         "kind": "operator",
         "operator": "psm_balance",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "psm_balance",
         "position": {
@@ -102,7 +102,7 @@
         "id": "psm_effect_4",
         "kind": "operator",
         "operator": "psm_effect",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "psm_effect",
         "position": {
@@ -123,7 +123,7 @@
         "id": "export_results_5",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -148,7 +148,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -173,7 +173,7 @@
         "id": "export_results_7",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -198,7 +198,7 @@
         "id": "export_results_8",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

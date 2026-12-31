@@ -3,7 +3,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from operon.headless import create_headless_app
+from operonsi.headless import create_headless_app
 from src.web.service import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,12 +11,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_unknown_job_is_a_404_on_lookup_endpoints(tmp_path, monkeypatch):
     monkeypatch.setenv('PYTHONUTF8', '1')
-    monkeypatch.setenv('OPERON_REGISTRY_MAINTENANCE', '1')
+    monkeypatch.setenv('OPERONSI_REGISTRY_MAINTENANCE', '1')
     settings = Settings(tmp_path, tmp_path / '.studio', tmp_path / 'nonexistent-ui', testing=True, code_root=ROOT)
     app = create_headless_app(settings)
     with TestClient(app, base_url='http://127.0.0.1') as client:
         def connect():
-            return client.post('/api/agent/connect', headers={'X-Operon-Bridge': app.state.bridge.secret},
+            return client.post('/api/agent/connect', headers={'X-OperonSI-Bridge': app.state.bridge.secret},
                                json={'name': 'unknown-job-test', 'scopes': ['context', 'run']})
 
         denied = connect()

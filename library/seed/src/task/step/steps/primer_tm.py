@@ -14,7 +14,7 @@ _STATISTICS = ("length", "gc_fraction", "tm", "delta_h", "delta_s")
 
 
 class PrimerTmStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "primer_tm.parameters.json"
     definition = {
         'protocol_revision': '1.0',

@@ -4,13 +4,13 @@ afterEach(() => {vi.unstubAllGlobals(); vi.resetModules();});
 describe('shared application preferences', () => {
   it('reads and writes one current configuration object', async () => {
     const initial = JSON.stringify({language: 'en', theme: 'dark'});
-    const values = new Map([['operon-studio-config-v1', initial]]);
+    const values = new Map([['operonsi-studio-config-v1', initial]]);
     vi.stubGlobal('localStorage', {getItem: (key: string) => values.get(key) ?? null,
       setItem: (key: string, value: string) => values.set(key, value)});
     const prefs = await import('./preferences');
     expect(prefs.getPreferences()).toEqual({language: 'en', theme: 'dark'});
     prefs.setPreferences({theme: 'light'});
-    expect(JSON.parse(values.get('operon-studio-config-v1')!)).toEqual({language: 'en', theme: 'light'});
+    expect(JSON.parse(values.get('operonsi-studio-config-v1')!)).toEqual({language: 'en', theme: 'light'});
     vi.resetModules();
     expect((await import('./preferences')).getPreferences()).toEqual({language: 'en', theme: 'light'});
   });

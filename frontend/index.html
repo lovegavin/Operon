@@ -5,12 +5,12 @@
     <meta name="viewport" content="width=device-width,initial-scale=1.0" />
     <meta name="theme-color" content="#ffffff" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>Operon</title>
+    <title>OperonSI</title>
     <script>
       // Apply the saved appearance before first paint, including the loading screen.
       try {
-        const preference = JSON.parse(localStorage.getItem("operon-studio-config-v1") || '{}').theme
-          ?? localStorage.getItem("operon-studio-theme-v1");
+        const preference = JSON.parse(localStorage.getItem("operonsi-studio-config-v1") || '{}').theme
+          ?? localStorage.getItem("operonsi-studio-theme-v1");
         const theme =
           preference === "light" || preference === "dark"
             ? preference

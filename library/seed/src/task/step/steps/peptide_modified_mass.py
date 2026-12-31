@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import numpy as np
 try:
-    from operon_sdk import Form, Step, StepError
+    from operonsi_sdk import Form, Step, StepError
 except ImportError:  # legacy application (<=3.1.0)
-    from operon_sdk import Form, Step, StepError
+    from operonsi_sdk import Form, Step, StepError
 
 from ._ms_utils import modified_mass, parse_mods
 
 
 class PeptideModifiedMassStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "peptide_modified_mass.parameters.json"
 
     definition = {

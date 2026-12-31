@@ -12,7 +12,7 @@ from ._ext_common import make_form
 
 
 class MantelHaenszelStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'mantel_haenszel.MantelHaenszelStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

@@ -97,7 +97,7 @@ def mask_from_labels(labels: set[str]) -> dict[str, list[int]]:
 
 
 class ProteinmpnnMaskedInterfaceDesignStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = (
         "proteinmpnn_masked_interface_design."
         "ProteinmpnnMaskedInterfaceDesignStep.parameters.json"

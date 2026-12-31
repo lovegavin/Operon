@@ -6,8 +6,8 @@ import json
 import pytest
 
 from csv_workflow import csv_text
-from operon.capsules import frozen, interpreter, validation
-from operon.libraries import install_library
+from operonsi.capsules import frozen, interpreter, validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_glm_library as library
 from scripts.build_operator_runtime import runtime_declaration
@@ -39,7 +39,7 @@ def canvas(name):
 def test_glm_csv(glm_root, live_studio, name, tmp_path, record_property):
     seen = live_studio[0].get(timeout=90)
     assert "csv" in seen, seen
-    assert sorted(seen["catalog"]) == [["operon-glm", "1.0.0", "glm." + k] for k in sorted(library.METHODS)]
+    assert sorted(seen["catalog"]) == [["operonsi-glm", "1.0.0", "glm." + k] for k in sorted(library.METHODS)]
     for lang, text in zip(("zh", "en"), ("未收敛", "unconverged"), strict=True):
         hint = seen["hints"][lang]
         assert text in hint["argument"]
@@ -53,7 +53,7 @@ def test_glm_csv(glm_root, live_studio, name, tmp_path, record_property):
     interpreter.verify_record(record, graph, ops)
     assert len(ops) == 3 and all(runtime_declaration().items() <= meta.items() for meta, _ in ops.values())
     text, params = settings(name)
-    assert raw == {"csv1": text.replace("\r\n", "\n")}
+    assert raw == {"source1": text.replace("\r\n", "\n")}
     reader, fit, writer = record["steps"]
     assert fit["operator"]["operator_id"] == "glm." + name
     assert graph["nodes"][1]["params"] == params

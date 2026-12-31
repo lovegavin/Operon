@@ -29,7 +29,7 @@ from ._popgen_common import allele_counts, prepare_genotypes
 
 
 class SiteFrequencySpectrumStep(Step):
-    provider = 'operon-genetics'
+    provider = 'operonsi-genetics'
     parameters_file = 'site_frequency_spectrum.SiteFrequencySpectrumStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

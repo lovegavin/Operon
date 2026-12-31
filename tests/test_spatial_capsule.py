@@ -11,26 +11,26 @@ import random
 
 import pytest
 
-from operon import analysis
+from operonsi import analysis
 from runtime_assets import install
-from operon.libraries import install_library, uninstall_library
+from operonsi.libraries import install_library, uninstall_library
 from scripts import build_official_library as official, build_spatial_library as spatial
 from scripts.check_form_info import check_writes
 
 
 def graph(*, annotated, clusters=7, name="人脑皮层 · 空间分区 151673", writer=False):
     def node(name, op, inputs, **params):
-        identity = official.LIBRARY if op.startswith("operon-seed.") else spatial.LIBRARY
+        identity = official.LIBRARY if op.startswith("operonsi-seed.") else spatial.LIBRARY
         ref = dict(library_id=identity["name"], library_version=identity["version"], operator_id=op)
         return dict(id=name, operator=ref, inputs=inputs, params=params)
 
     inputs = {"counts": {"file": "counts.csv", "type": "text"}}
     nodes = [
-        node("matrix", "operon-seed.read_table", {"text": "input.counts"},
+        node("matrix", "operonsi-seed.read_table", {"text": "input.counts"},
              info_columns="spot,row,col,x,y,total", format="csv_header", representation="counts"),
         node("depth", "spatial.normalize", {"form": "matrix.form"}, target=10000),
         node("lattice", "spatial.neighbors", {"form": "matrix.form"}),
-        node("scale", "operon-seed.scale_features", {"form": "depth.form"}, dim="sample", max_value=5),
+        node("scale", "operonsi-seed.scale_features", {"form": "depth.form"}, dim="sample", max_value=5),
         node("smooth", "spatial.smooth", {"form": "scale.form", "graph": "lattice.graph"}, rounds=4),
         node("domains", "spatial.partition", {"form": "smooth.form"}, clusters=clusters, seed=42, iterations=100),
     ]
@@ -41,7 +41,7 @@ def graph(*, annotated, clusters=7, name="人脑皮层 · 空间分区 151673", 
         nodes.append(node("evaluate", "spatial.agreement",
                           {"assignments": "domains.assignments", "reference": "labels.form"}))
     if writer:
-        nodes.append(node("write", "operon-seed.to_csv", {"form": "domains.assignments"}))
+        nodes.append(node("write", "operonsi-seed.to_csv", {"form": "domains.assignments"}))
         outputs["domains_csv"] = "write.csv"
     return dict(graph_id="spatial_domains", name=name, inputs=inputs, nodes=nodes, outputs=outputs)
 
@@ -287,7 +287,7 @@ def test_resume_preserves_form_graph_and_summary_ports(installed, monkeypatch, r
 
 def test_exact_spatial_catalog_and_bilingual_search(installed):
     def search(**args):
-        listing = analysis.discover(data=installed.data, library_id="operon-spatial", **args)
+        listing = analysis.discover(data=installed.data, library_id="operonsi-spatial", **args)
         assert not listing.get("unsupported_operators")
         return {op["operator_id"] for op in listing["operators"]}
 
@@ -301,9 +301,9 @@ def test_exact_spatial_catalog_and_bilingual_search(installed):
     assert search(query="调整兰德") == search(query="adjusted Rand") == {"spatial.agreement"}
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_SPATIAL_INPUTS"), reason="Supply local 151673 inputs and provenance")
+@pytest.mark.skipif(not os.getenv("OPERONSI_SPATIAL_INPUTS"), reason="Supply local 151673 inputs and provenance")
 def test_public_spatial_replay(installed, record_property):
-    path = Path(os.environ["OPERON_SPATIAL_INPUTS"])
+    path = Path(os.environ["OPERONSI_SPATIAL_INPUTS"])
     raw = {k: (path / (k + ".csv")).read_bytes().decode("utf-8") for k in ["counts", "reference"]}
     assert sha256(analysis._encode(raw)).hexdigest() == "53975f9c7b8e033e336adf820445f01a73b3eccfb3abfbad9147e5cfbd9bc37a"
     ws = installed

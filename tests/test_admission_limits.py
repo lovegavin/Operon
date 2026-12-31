@@ -2,14 +2,14 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import pytest
 
-from operon.engine.admission_limits import PrincipalLimiter, QueueLimits
-from operon.engine.contracts import BusyError
+from operonsi.engine.admission_limits import PrincipalLimiter, QueueLimits
+from operonsi.engine.contracts import BusyError
 from test_engine_state import store_at, submission
 
 
 def test_queue_capacity_is_atomic_and_replays_survive_full_queue(tmp_path):
     store = store_at(tmp_path)
-    store.queue_limits = replace(QueueLimits(), active_runs=3, principal_active_runs=3)
+    store.queue_limits = replace(QueueLimits(), active_runs=3)
     def submit(i):
         try:
             submission(store, key=f'k{i}', run_id=f'run-{i}')
@@ -81,7 +81,7 @@ def test_limiter_identity_table_is_bounded():
 
 def test_slow_disk_probe_does_not_hold_writer_and_replay_survives_failed_probe(tmp_path, monkeypatch):
     import threading
-    from operon.engine.contracts import UnavailableStateError
+    from operonsi.engine.contracts import UnavailableStateError
     store = store_at(tmp_path)
     submission(store)
     entered, release = threading.Event(), threading.Event()
@@ -108,7 +108,7 @@ def test_slow_disk_probe_does_not_hold_writer_and_replay_survives_failed_probe(t
 
 def test_sustained_excess_submissions_do_not_grow_durable_queue(tmp_path):
     store = store_at(tmp_path)
-    store.queue_limits = replace(QueueLimits(), active_runs=8, principal_active_runs=8)
+    store.queue_limits = replace(QueueLimits(), active_runs=8)
     try:
         for i in range(8): submission(store, key=str(i), run_id=str(i))
         before = store.connection.execute('SELECT count(*) FROM events').fetchone()[0]

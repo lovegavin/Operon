@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.documents import CommandError
+from operonsi.documents import CommandError
 from src.web.admission import HostAdmission, MIB, process_identity
 from src.web.graph import GraphError
 from src.web.operator_catalog import catalog_from_descriptors
@@ -19,10 +19,10 @@ DEAD = {'pid': 99999999, 'created': 1.0}
 def settings(tmp_path, monkeypatch):
     import src.web.service as module
 
-    for key in ('OPERON_ENGINE_MODE', 'OPERON_ENGINE_DISABLE', 'OPERON_POOL_ADDRESS'):
+    for key in ('OPERONSI_ENGINE_MODE', 'OPERONSI_ENGINE_DISABLE', 'OPERONSI_POOL_ADDRESS'):
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv('OPERON_ENGINE_DIR', str(tmp_path / 'journal'))
-    monkeypatch.setenv('OPERON_ENVIRONMENT_GATE', str(tmp_path / 'gate.json'))
+    monkeypatch.setenv('OPERONSI_ENGINE_DIR', str(tmp_path / 'journal'))
+    monkeypatch.setenv('OPERONSI_ENVIRONMENT_GATE', str(tmp_path / 'gate.json'))
     monkeypatch.setattr(module, 'HostAdmission',
                         lambda path: HostAdmission(path, available_bytes=2048 * MIB, cpu_threads=2))
     code = tmp_path / 'code'

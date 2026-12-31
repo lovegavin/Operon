@@ -2,27 +2,26 @@ Unicode true
 RequestExecutionLevel user
 SetCompressor /SOLID zlib
 ManifestDPIAware true
-Name "Operon Studio"
-OutFile "operon-${VERSION}-setup-windows-x86_64.exe"
-InstallDir "$LOCALAPPDATA\Programs\Operon Studio"
-BrandingText "Operon Studio ${VERSION}"
+Name "OperonSI Studio"
+OutFile "operonsi-${VERSION}-setup-windows-x86_64.exe"
+InstallDir "$LOCALAPPDATA\Programs\OperonSI Studio"
+BrandingText "OperonSI Studio ${VERSION}"
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey "ProductName" "Operon Studio"
-VIAddVersionKey "FileDescription" "Operon Studio · Windows x64"
+VIAddVersionKey "ProductName" "OperonSI Studio"
+VIAddVersionKey "FileDescription" "OperonSI Studio · Windows x64"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "Operon contributors"
 
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "FileFunc.nsh"
-!include "payload.nsh"
 
-!define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Operon-Studio"
-!define LINK "Operon Studio.lnk"
-!define MARKER ".operon-studio-install"
-!define EXE "Operon Studio.exe"
-!define MUI_ICON "operon.ico"
-!define MUI_UNICON "operon.ico"
+!define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\OperonSI-Studio"
+!define LINK "OperonSI Studio.lnk"
+!define MARKER ".operonsi-studio-install"
+!define EXE "OperonSI Studio.exe"
+!define MUI_ICON "operonsi.ico"
+!define MUI_UNICON "operonsi.ico"
 !define MUI_WELCOMEPAGE_TEXT "$(Welcome)"
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckDestination
@@ -30,30 +29,27 @@ VIAddVersionKey "LegalCopyright" "Operon contributors"
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
 !insertmacro MUI_PAGE_FINISH
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "$(RemovePrompt)"
-!insertmacro MUI_UNPAGE_CONFIRM
-!insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
-LangString Welcome ${LANG_SIMPCHINESE} "将在当前用户下安装 Operon Studio。$\r$\n$\r$\n请选择空目录。首次启动时可创建本机管理员账户，请妥善保存初始密码和恢复密钥。请另行下载算子库与算子所需的 Python 运行时。"
-LangString Welcome ${LANG_ENGLISH} "Install the Operon Studio for this user.$\r$\n$\r$\nChoose an empty folder. On first launch, create the local administrator and save the initial password and recovery secret. Download the operator libraries and their Python runtime separately."
-LangString RemovePrompt ${LANG_SIMPCHINESE} "请先退出 Operon。卸载将保留 workspace 工作区和自行添加的文件。"
-LangString RemovePrompt ${LANG_ENGLISH} "Close Operon first. Your workspace and added files will be retained."
+LangString Welcome ${LANG_SIMPCHINESE} "将在当前用户下安装 OperonSI Studio。$\r$\n$\r$\n请选择空目录。首次启动时可创建本机所有者账户，请妥善保存初始密码和恢复密钥。请另行下载算子库与算子所需的 Python 运行时。"
+LangString Welcome ${LANG_ENGLISH} "Install the OperonSI Studio for this user.$\r$\n$\r$\nChoose an empty folder. On first launch, create the local owner and save the initial password and recovery secret. Download the operator libraries and their Python runtime separately."
+LangString RemovePrompt ${LANG_SIMPCHINESE} "由本机安装者管理 60 天卸载计划。可查看、预约或取消。仅在确认预约后开始倒计时，到期将永久移除本根及工作区。现在打开管理窗口吗？"
+LangString RemovePrompt ${LANG_ENGLISH} "The local installer account can inspect, schedule or cancel removal. Confirming a schedule will permanently remove this root and its workspace in 60 days. Open the management console?"
 LangString BadPath ${LANG_SIMPCHINESE} "请选择路径较短的本地空目录。不能使用目录链接或覆盖已有文件。"
 LangString BadPath ${LANG_ENGLISH} "Choose an empty local folder with a short path. Linked folders and existing files are not supported."
-LangString Conflict ${LANG_SIMPCHINESE} "当前用户已有 Operon Studio 安装或快捷方式。请先检查并卸载旧版。"
-LangString Conflict ${LANG_ENGLISH} "Operon Studio is already registered or a shortcut exists. Check and uninstall the previous copy first."
+LangString Conflict ${LANG_SIMPCHINESE} "当前用户已有 OperonSI Studio 安装或快捷方式。请先检查并卸载旧版。"
+LangString Conflict ${LANG_ENGLISH} "OperonSI Studio is already registered or a shortcut exists. Check and uninstall the previous copy first."
 LangString InstallError ${LANG_SIMPCHINESE} "未能完成安装。请检查磁盘空间和目录权限。"
 LangString InstallError ${LANG_ENGLISH} "Setup could not finish. Check disk space and directory permissions."
-LangString RemoveError ${LANG_SIMPCHINESE} "无法安全卸载。请关闭 Operon，检查安装目录、链接和文件权限后重试。"
-LangString RemoveError ${LANG_ENGLISH} "Unable to uninstall safely. Close Operon and check the installation path, links and permissions before trying again."
+LangString RemoveError ${LANG_SIMPCHINESE} "未能管理卸载计划。请检查安装目录、系统账户和文件权限。"
+LangString RemoveError ${LANG_ENGLISH} "Unable to manage scheduled removal. Check the installation, system account and permissions."
 
 Var NoReg
 
 Function .onInit
   ${IfNot} ${IsNativeAMD64}
-    MessageBox MB_OK|MB_ICONSTOP "Operon Studio requires Windows x64." /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "OperonSI Studio requires Windows x64." /SD IDOK
     SetErrorLevel 2
     Abort
   ${EndIf}
@@ -78,7 +74,7 @@ Function .onInit
 FunctionEnd
 
 ; Check each ancestor as well as the destination. A junction can redirect
-; both extraction and the uninstaller's generated inventory.
+; both extraction and the local removal console.
 !macro CheckPath PREFIX
 Function ${PREFIX}CheckPath
   StrLen $0 $INSTDIR
@@ -128,25 +124,30 @@ Function CheckDestination
     SetErrorLevel 0
 FunctionEnd
 
-Section "Operon Studio"
+Section "OperonSI Studio"
   Call CheckDestination
   SetOutPath "$INSTDIR"
   IfErrors failed
   SetOverwrite off
-  File /r "Operon\*"
+  File /r "OperonSI\*"
   IfErrors failed
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   IfErrors failed
   FileOpen $0 "$INSTDIR\${MARKER}" w
   IfErrors failed
-  FileWriteUTF16LE $0 "Operon Studio ${VERSION}|$INSTDIR|$NoReg"
+  FileWriteUTF16LE $0 "OperonSI Studio ${VERSION}|$INSTDIR|$NoReg"
   FileClose $0
   IfErrors failed
+  nsExec::ExecToStack /TIMEOUT=60000 '"$INSTDIR\python\python.exe" -I -B -X utf8 -m operonsi.removal_windows record'
+  Pop $0
+  Pop $1
+  StrCmp $0 0 +2
+  Goto failed
   ${If} $NoReg != 1
     SetOutPath "$INSTDIR"
     CreateShortcut "$SMPROGRAMS\${LINK}" "$INSTDIR\${EXE}"
     CreateShortcut "$DESKTOP\${LINK}" "$INSTDIR\${EXE}"
-    WriteRegStr HKCU "${REGKEY}" "DisplayName" "Operon Studio"
+    WriteRegStr HKCU "${REGKEY}" "DisplayName" "OperonSI Studio"
     WriteRegStr HKCU "${REGKEY}" "DisplayVersion" "${VERSION}"
     WriteRegStr HKCU "${REGKEY}" "DisplayIcon" "$INSTDIR\${EXE}"
     WriteRegStr HKCU "${REGKEY}" "InstallLocation" "$INSTDIR"
@@ -164,71 +165,49 @@ Section "Operon Studio"
   done:
 SectionEnd
 
-Function un.CannotRemove
-  MessageBox MB_OK|MB_ICONSTOP "$(RemoveError)" /SD IDOK
-  SetErrorLevel 6
-  Abort
-FunctionEnd
-
-Function un.CheckFolder
-  Pop $0
-  System::Call 'kernel32::GetFileAttributesW(w r0) i.r1 ?e'
-  Pop $2
-  ${If} $1 == -1
-    ${If} $2 != 2
-    ${AndIf} $2 != 3
-      Call un.CannotRemove
-    ${EndIf}
-  ${Else}
-    IntOp $1 $1 & 0x410
-    IntCmp $1 16 +2
-    Call un.CannotRemove
-  ${EndIf}
-FunctionEnd
-
-Section "Uninstall"
+; Only the local menu can schedule or cancel removal (docs/protocol/identity.md).
+; Quit during initialization so NSIS never displays an uninstall-complete page.
+Function un.onInit
   SetShellVarContext current
   SetRegView 64
   Call un.CheckPath
   IfErrors failed
+  !macro CheckLocalFile NAME
+    System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR\${NAME}") i.r0'
+    IntOp $0 $0 & 0x410
+    IntCmp $0 0 +2
+    Goto failed
+  !macroend
+  !insertmacro CheckLocalFile "${MARKER}"
+  !insertmacro CheckLocalFile "uninstall.cmd"
   FileOpen $0 "$INSTDIR\${MARKER}" r
   IfErrors failed
   FileReadUTF16LE $0 $1
   FileClose $0
   IfErrors failed
-  ${If} $1 == "Operon Studio ${VERSION}|$INSTDIR|1"
-    StrCpy $NoReg 1
-  ${ElseIf} $1 != "Operon Studio ${VERSION}|$INSTDIR|"
+  ${If} $1 != "OperonSI Studio ${VERSION}|$INSTDIR|1"
+  ${AndIf} $1 != "OperonSI Studio ${VERSION}|$INSTDIR|"
     Goto failed
   ${EndIf}
-  !insertmacro CheckFolders
-  ; Don't start removing the runtime while the application is still open.
-  !macro CheckClosed FILE
-    ${If} ${FileExists} "$INSTDIR\${FILE}"
-      System::Call 'kernel32::CreateFileW(w "$INSTDIR\${FILE}",i 0x40000000,i 0,p 0,i 3,i 0,p 0) p.r0'
-      StrCmp $0 -1 failed
-      System::Call 'kernel32::CloseHandle(p r0)'
-    ${EndIf}
-  !macroend
-  !insertmacro CheckClosed "${EXE}"
-  !insertmacro CheckClosed "python\python.exe"
-  !insertmacro CheckClosed "python\python312.dll"
-  ClearErrors
-  !insertmacro RemoveFiles
-  ${If} $NoReg != 1
-    ReadRegStr $0 HKCU "${REGKEY}" "InstallLocation"
-    ${If} $0 == $INSTDIR
-      Delete "$SMPROGRAMS\${LINK}"
-      Delete "$DESKTOP\${LINK}"
-      DeleteRegKey HKCU "${REGKEY}"
-    ${EndIf}
-  ${EndIf}
-  Delete "$INSTDIR\${MARKER}"
-  Delete "$INSTDIR\Uninstall.exe"
-  RMDir "$INSTDIR"
+  IfSilent cancelled
+  MessageBox MB_OKCANCEL|MB_DEFBUTTON2|MB_ICONINFORMATION "$(RemovePrompt)" IDCANCEL cancelled
+  SetOutPath "$INSTDIR"
+  IfErrors failed
+  ExecWait '"$SYSDIR\cmd.exe" /D /V:OFF /C .\uninstall.cmd' $0
+  IfErrors failed
+  StrCmp $0 0 +2
+  Goto failed
   SetErrorLevel 0
-  Goto done
+  Quit
+  cancelled:
+    SetErrorLevel 8
+    Quit
   failed:
-    Call un.CannotRemove
-  done:
+    MessageBox MB_OK|MB_ICONSTOP "$(RemoveError)" /SD IDOK
+    SetErrorLevel 6
+    Quit
+FunctionEnd
+
+Section "Uninstall"
+  ; No immediate removal path.
 SectionEnd

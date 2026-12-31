@@ -9,7 +9,7 @@ from ._matrix_common import matrix, projection
 
 
 class MdsStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'mds.MdsStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -52,13 +52,15 @@ class MdsStep(Step):
         k = int(ctx.step_params.get("n_components", 2))
         if k < 1:
             raise StepError("n_components must be >= 1")
+        from inspect import signature
         from sklearn.manifold import MDS
         from sklearn.preprocessing import StandardScaler
 
         Xs = StandardScaler().fit_transform(X)
+        switch = "metric_mds" if "metric_mds" in signature(MDS).parameters else "metric"
         model = MDS(
             n_components=k,
-            metric=bool(ctx.step_params.get("metric", True)),
+            **{switch: bool(ctx.step_params.get("metric", True))},
             random_state=int(ctx.step_params.get("random_state", 0)),
             n_init=1,
             max_iter=300,

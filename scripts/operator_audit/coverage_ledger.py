@@ -37,7 +37,7 @@ def sha256(path: Path) -> str:
 
 
 def load_descriptors(root: Path) -> dict[str, dict]:
-    manifest = json.loads((root / "library/seed/operon/builtin_packages.json").read_text())
+    manifest = json.loads((root / "library/seed/operonsi/builtin_packages.json").read_text())
     out = {}
     for package in manifest["packages"]:
         for descriptor in package["descriptors"]:

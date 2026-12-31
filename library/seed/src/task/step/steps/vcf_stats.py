@@ -39,7 +39,7 @@ _TRANSITIONS = {("A", "G"), ("G", "A"), ("C", "T"), ("T", "C")}
 
 class VcfStatsStep(Step):
     """Count variants, SNPs, indels, transitions and samples in a VCF."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'vcf_stats.parameters.json'
     definition = {
         'protocol_revision': '1.0',

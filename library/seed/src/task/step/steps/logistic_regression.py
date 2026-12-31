@@ -4,7 +4,7 @@ from ._ml_common import _ClassificationBase
 
 
 class LogisticRegressionStep(_ClassificationBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'logistic_regression.LogisticRegressionStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -50,10 +50,25 @@ class LogisticRegressionStep(_ClassificationBase):
      'description': 'Logistic regression：接收 2 个输入，输出 Form；主要参数：样本维度、特征维度、标签维度、目标字段、测试集比例、交叉验证折数。'}
 
     def _build_model(self, params, random_state):
+        from inspect import signature
+        from math import isfinite
+
         from sklearn.linear_model import LogisticRegression
+        from src.core import StepError
+
+        c = float(params.get("C", 1.0))
+        penalty = params.get("penalty", "l2")
+        if not isfinite(c) or c <= 0 or penalty not in ("l1", "l2"):
+            raise StepError("Require positive C and l1 or l2 regularization")
+        supported = signature(LogisticRegression).parameters
+        options = {"alpha": 1 / c} if "alpha" in supported else {"C": c}
+        if "penalty" in supported and supported["penalty"].default != "deprecated":
+            options["penalty"] = penalty
+        else:
+            options["l1_ratio"] = float(penalty == "l1")
         return LogisticRegression(
-            C=float(params.get("C", 1.0)),
-            penalty=params.get("penalty", "l2"),
+            **options,
+            solver="saga" if penalty == "l1" else "lbfgs",
             max_iter=2000,
             class_weight=params.get("class_weight"),
             random_state=random_state,

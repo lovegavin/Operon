@@ -8,8 +8,8 @@ import json
 
 import pytest
 
-from operon.assets.download import Downloader
-from operon.assets.errors import AssetError
+from operonsi.assets.download import Downloader
+from operonsi.assets.errors import AssetError
 
 PAYLOAD = b"asset-bytes" * 100
 DIGEST = hashlib.sha256(PAYLOAD).hexdigest()

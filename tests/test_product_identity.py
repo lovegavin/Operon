@@ -13,8 +13,8 @@ from fastapi.testclient import TestClient
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from operon import __version__, version
-from operon.accounts import Accounts
+from operonsi import __version__, version
+from operonsi.accounts import Accounts
 from scripts.package_release import payload_entries
 from src.web.v0 import create_app
 
@@ -27,28 +27,28 @@ EXPECTED = {"product": __version__, "build": BUILD, "data_schema": "data/1"}
 @pytest.fixture
 def root(tmp_path, monkeypatch):
     for name in tuple(os.environ):
-        if name.startswith("OPERON_"):
+        if name.startswith("OPERONSI_"):
             monkeypatch.delenv(name)
-    monkeypatch.setenv("OPERON_BUILD", str(BUILD))
+    monkeypatch.setenv("OPERONSI_BUILD", str(BUILD))
     monkeypatch.setattr(version, "BUILD", BUILD)
     return tmp_path / "临时根"
 
 
 def test_packaged_identity_needs_only_product_files_and_respects_build_override(tmp_path):
     source = tmp_path / "source"
-    package = source / "operon"
+    package = source / "operonsi"
     package.mkdir(parents=True)
     for name in ("__init__.py", "version.py"):
-        shutil.copyfile(SOURCE / "operon" / name, package / name)
+        shutil.copyfile(SOURCE / "operonsi" / name, package / name)
     for name, content in payload_entries(source, BUILD):
         (source / name).write_bytes(content)
 
-    env = {key: value for key, value in os.environ.items() if key not in {"OPERON_BUILD", "PYTHONPATH"}}
+    env = {key: value for key, value in os.environ.items() if key not in {"OPERONSI_BUILD", "PYTHONPATH"}}
     for override, build in ((None, BUILD), ("invalid", BUILD), ("99", 99)):
         if override is not None:
-            env["OPERON_BUILD"] = override
+            env["OPERONSI_BUILD"] = override
         result = subprocess.run(
-            [sys.executable, "-B", "-c", "import json, operon.version as v; print(json.dumps(v.identity()))"],
+            [sys.executable, "-B", "-c", "import json, operonsi.version as v; print(json.dumps(v.identity()))"],
             cwd=source, env=env, capture_output=True, encoding="utf-8", timeout=30,
         )
         assert result.returncode == 0, result.stderr
@@ -63,7 +63,7 @@ def test_cli_reopens_existing_storage_with_the_new_build(root):
 
     def cli(*args):
         result = subprocess.run(
-            [sys.executable, "-B", "-m", "operon.entry", "--root", str(root), "--json", *args],
+            [sys.executable, "-B", "-m", "operonsi.entry", "--root", str(root), "--json", *args],
             cwd=SOURCE, capture_output=True, encoding="utf-8", timeout=30, check=True,
         )
         return json.loads(result.stdout)
@@ -86,7 +86,7 @@ def test_http_and_stdio_report_product_build_and_keep_transport_metadata(root):
         headers = {"Authorization": "Bearer " + login.json()["token"]}
         status = client.get("/api/status", headers=headers).json()
         assert status["schema"] == "status/1"
-        assert status["product"] == {"name": "operon", "version": __version__, "build": BUILD}
+        assert status["product"] == {"name": "operonsi", "version": __version__, "build": BUILD}
         catalog = client.get("/api/catalog", headers=headers).json()
         row = next(item for item in catalog["commands"] if item["id"] == "version.version")
         response = client.post("/api/execute", headers=headers, json={"command": "version.version", "args": {}})
@@ -97,8 +97,8 @@ def test_http_and_stdio_report_product_build_and_keep_transport_metadata(root):
     async def stdio():
         server = StdioServerParameters(
             command=sys.executable, cwd=str(SOURCE),
-            args=["-B", "-m", "operon.entry", "--root", str(root), "mcp", "serve"],
-            env={"OPERON_BUILD": str(BUILD), "OPERON_MCP_TOKEN": accounts.issue_mcp_key("analyst")["key"]},
+            args=["-B", "-m", "operonsi.entry", "--root", str(root), "mcp", "serve"],
+            env={"OPERONSI_BUILD": str(BUILD), "OPERONSI_MCP_TOKEN": accounts.issue_mcp_key("analyst")["key"]},
         )
         async with stdio_client(server) as streams:
             async with ClientSession(*streams) as session:

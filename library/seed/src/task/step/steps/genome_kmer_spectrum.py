@@ -13,7 +13,7 @@ from ._kmer_utils import kmer_array, spectrum_histogram
 class GenomeKmerSpectrumStep(Step):
     """Histogram of how many distinct canonical k-mers occur N times."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "genome_kmer_spectrum.parameters.json"
     definition = {
         'protocol_revision': '1.0',

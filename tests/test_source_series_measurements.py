@@ -147,7 +147,8 @@ def _record(record_property, proof, **data):
 
     evidence = dict(proof, test_sha256=_sha(Path(__file__)), versions={
         "numpy": np.__version__, "statsmodels": statsmodels.__version__, "scipy": scipy.__version__},
-        limitations="One synthetic series. Finite rows in positional order, no calendar or stationarity assumptions.",
+        limitations=("Complete hourly temperature for one site and week. No stationarity claim."
+                     if data.get("provenance") else "One synthetic series. Finite rows in positional order."),
         **data)
     record_property("source_series", json.dumps(_native(evidence), sort_keys=True, allow_nan=False))
 
@@ -155,7 +156,24 @@ def _record(record_property, proof, **data):
 @pytest.mark.parametrize("name", NAMES)
 @pytest.mark.parametrize("case", CASES)
 def test_series_against_statsmodels(name, case, record_property):
-    form, p, x = _input(name, case)
+    _check_series(name, case, _input(name, case), record_property)
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_huairou_hourly_against_statsmodels(name, record_property):
+    from field_observations import ID, observations
+
+    _, frame, _, _, details = observations("huairou")
+    values = frame.TEMP.to_numpy()
+    assert len(values) == 168 and np.isfinite(values).all()
+    form = _matrix(values[:, None], frame[ID].tolist(), "feature", ["TEMP"], True)
+    params = dict(_input(name, "ordered")[1], value_label="TEMP", lags=6)
+    provenance = dict(details["source"], rows=168, key=details["key"], field="TEMP", spacing="1 hour")
+    _check_series(name, "huairou", (form, params, values), record_property, provenance)
+
+
+def _check_series(name, case, fixture, record_property, provenance=None):
+    form, p, x = fixture
     before = _snapshot(form)
     step, proof = _source(name)
     reference, expected, fields, info, log = _direct(name, p, x)
@@ -183,7 +201,6 @@ def test_series_against_statsmodels(name, case, record_property):
     tol = F64_ATOL if name == "arch_lm" else F32_ATOL
     log_error = _error(_native(log), _native(raw_log))
     assert log_error <= F64_ATOL
-    issue = None
     band_check = None
     if name == "pacf":
         # Also compare the reported limits as a zero-centered significance band.
@@ -192,15 +209,15 @@ def test_series_against_statsmodels(name, case, record_property):
         band_check = dict(coefficient_max_abs=float(difference[:, 0].max()),
                           zero_centered_max_abs=float(np.max(np.abs(observed - band))),
                           estimate_centered_max_abs=float(difference[:, 1:].max()))
-        assert band_check["coefficient_max_abs"] <= tol and band_check["zero_centered_max_abs"] <= tol
-        assert band_check["estimate_centered_max_abs"] > tol
-        issue = "zero_centered_band_instead_of_estimate_centered_interval"
+        assert band_check["coefficient_max_abs"] <= tol and band_check["estimate_centered_max_abs"] <= tol
+        assert band_check["zero_centered_max_abs"] > tol
     else:
         assert np.nanmax(difference) <= tol
     _record(record_property, proof, case=case, parameters=p, inputs=[before], finite_samples=len(x),
+            provenance=provenance,
             reference=reference, output=output, expected=expected.tolist(), expected_log=log, log=raw_log,
             absolute_error=difference.tolist(), deviation=float(np.nanmax(difference)), tolerance=tol,
-            log_error=log_error, log_tolerance=F64_ATOL, issue=issue, conclusion="differs" if issue else "matched",
+            log_error=log_error, log_tolerance=F64_ATOL, issue=None, conclusion="matched",
             band_comparison=band_check, unavailable_log_fields=[k for k, v in _native(raw_log).items() if v is None])
 
 

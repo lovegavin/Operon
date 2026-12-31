@@ -7,7 +7,7 @@ from ._p_adjust_common import adjust
 
 
 class HolmAdjustStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Holm step-down p-value adjustment; output feature x qvalue."""
     parameters_file = 'holm_adjust.HolmAdjustStep.parameters.json'
     definition = {

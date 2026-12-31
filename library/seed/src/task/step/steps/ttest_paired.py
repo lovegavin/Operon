@@ -8,11 +8,11 @@ from scipy import stats
 from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
-from ._matrix_common import grouped
+from ._matrix_common import alternative, observed_feature, observed_groups
 
 
 class TTestPairedStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'ttest_paired.TTestPairedStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -54,7 +54,7 @@ class TTestPairedStep(Step):
      'description': 'Paired t-test：接收 2 个输入，输出 Form；主要参数：特征维度、样本维度、分组维度、分组字段、Alternative。'}
 
     def run(self, ctx: Context, inputs) -> None:
-        if all(_is_vector(form) for form in inputs):
+        if "group_label" not in ctx.step_params and all(_is_vector(form) for form in inputs):
             self._run_vectors(ctx, inputs)
             return
         data, meta = inputs
@@ -62,18 +62,18 @@ class TTestPairedStep(Step):
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         group_dim = ctx.step_params.get("group_dim", "sample")
         group_label = ctx.step_params["group_label"]
-        columns, features, groups = grouped(data, meta, sample_dim, feature_dim, group_dim, group_label)
+        columns, features, groups = observed_groups(data, meta, sample_dim, feature_dim, group_dim, group_label)
         if len(groups) != 2:
             raise StepError("ttest_paired needs exactly two groups")
         if len({col.shape[0] for col in columns}) != 1:
             raise StepError("ttest_paired requires equal paired group sizes")
         rows = []
         for i in range(len(features)):
-            values = [col[:, i] for col in columns]
+            values = observed_feature(columns, i, paired=True)
             try:
                 statistic, pvalue = stats.ttest_rel(
                     values[0], values[1],
-                    alternative=ctx.step_params.get("alternative", "two-sided"),
+                    alternative=alternative(ctx.step_params),
                 )
             except ValueError:
                 statistic, pvalue = float("nan"), float("nan")
@@ -112,7 +112,7 @@ class TTestPairedStep(Step):
         try:
             statistic, pvalue = stats.ttest_rel(
                 first, second,
-                alternative=ctx.step_params.get("alternative", "two-sided"),
+                alternative=alternative(ctx.step_params),
             )
         except ValueError:
             statistic, pvalue = float("nan"), float("nan")

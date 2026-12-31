@@ -165,7 +165,7 @@ def ligand_atoms(
 class StructureLigandPoseRmsdStep(Step):
     """Symmetry-corrected ligand pose RMSD with per-atom deviations."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
 
     parameters_file = "structure_ligand_pose_rmsd.StructureLigandPoseRmsdStep.parameters.json"
 

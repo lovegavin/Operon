@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from operon.analysis import _digest
+from operonsi.analysis import _digest
 from test_codex_https_portable_transfer_live import _execute
 from test_codex_portable_peer_live import _browser
 from test_portable_https_spatial import _pair, _reference, _verify_run
@@ -84,20 +84,20 @@ def _validate_frames(folder, frames, peer, cap, first, replay, reference):
     assert frames[7]["step"] == "matrix" and frames[8]["view"] == "output"
 
 
-@pytest.mark.skipif(sys.platform != "linux" or not os.getenv("OPERON_TEST_PEER_FRAMES"),
+@pytest.mark.skipif(sys.platform != "linux" or not os.getenv("OPERONSI_TEST_PEER_FRAMES"),
                     reason="Requires Linux archive, Studio spatial exports and a new frame directory")
 def test_portable_peer_canvas_spatial(studio_chrome, record_property):
-    exports = Path(os.environ["OPERON_TEST_SPATIAL_DIR"]).resolve()
-    output = Path(os.environ["OPERON_TEST_PEER_FRAMES"]).resolve()
+    exports = Path(os.environ["OPERONSI_TEST_SPATIAL_DIR"]).resolve()
+    output = Path(os.environ["OPERONSI_TEST_PEER_FRAMES"]).resolve()
     _peer_canvas(studio_chrome, record_property, exports, output, portable=True)
 
 
-@pytest.mark.skipif(sys.platform != "linux" or not os.getenv("OPERON_TEST_SOURCE_SPATIAL_DIR"),
+@pytest.mark.skipif(sys.platform != "linux" or not os.getenv("OPERONSI_TEST_SOURCE_SPATIAL_DIR"),
                     reason="Requires Linux source Studio downloads")
 def test_source_peer_canvas_spatial(studio_chrome, record_property, tmp_path, monkeypatch):
-    monkeypatch.delenv("OPERON_TEST_INITIATOR_ARCHIVE", raising=False)
-    monkeypatch.delenv("OPERON_TEST_INITIATOR_SHA256", raising=False)
-    exports = Path(os.environ["OPERON_TEST_SOURCE_SPATIAL_DIR"]).resolve()
+    monkeypatch.delenv("OPERONSI_TEST_INITIATOR_ARCHIVE", raising=False)
+    monkeypatch.delenv("OPERONSI_TEST_INITIATOR_SHA256", raising=False)
+    exports = Path(os.environ["OPERONSI_TEST_SOURCE_SPATIAL_DIR"]).resolve()
     _peer_canvas(studio_chrome, record_property, exports, tmp_path / "frames", portable=False)
 
 
@@ -106,7 +106,7 @@ def _peer_canvas(studio_chrome, record_property, exports, output, *, portable):
     assert not output.exists()
     studio, plan, reference = _reference(exports)
     if portable:
-        assert studio["package"]["archive_sha256"] == os.environ["OPERON_TEST_INITIATOR_SHA256"]
+        assert studio["package"]["archive_sha256"] == os.environ["OPERONSI_TEST_INITIATOR_SHA256"]
     else:
         assert studio["package"]["mode"] == "source"
     cap, steps = reference["capsule_id"], len(reference["steps"])

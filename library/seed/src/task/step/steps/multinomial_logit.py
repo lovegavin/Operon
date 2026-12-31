@@ -11,7 +11,7 @@ from ._stats21_common import design_matrix, numeric_column, table_frame
 
 
 class MultinomialLogitStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Maximum-likelihood multinomial logit with the first level as reference."""
     parameters_file = 'multinomial_logit.MultinomialLogitStep.parameters.json'
     definition = {
@@ -56,6 +56,8 @@ class MultinomialLogitStep(Step):
         response_label = ctx.step_params["response_label"]
         predictors = list(ctx.step_params["predictors"])
         categorical = list(ctx.step_params.get("categorical", []))
+        if response_label in predictors:
+            raise StepError(f"{self.name}: response cannot also be a predictor")
         missing = [name for name in categorical if name not in predictors]
         if missing:
             raise StepError(
@@ -78,27 +80,34 @@ class MultinomialLogitStep(Step):
         if len(frame) < 5:
             raise StepError(f"{self.name}: fewer than five complete rows")
 
-        levels = sorted({str(value) for value in frame[response_label].tolist()})
+        # Choose the reference before stringifying numeric codes (2 precedes 10).
+        outcomes_raw = frame[response_label].tolist()
+        ordered = sorted(set(outcomes_raw))
+        levels = [str(value) for value in ordered]
         if len(levels) < 2:
             raise StepError(f"{self.name}: response needs at least two levels")
-        counts = frame[response_label].astype(str).value_counts()
-        if any(int(counts[level]) < 2 for level in levels):
+        mapping = {level: i for i, level in enumerate(ordered)}
+        y = np.asarray([mapping[value] for value in outcomes_raw], dtype=np.int64)
+        if np.any(np.bincount(y) < 2):
             raise StepError(f"{self.name}: every response level needs at least two rows")
-        mapping = {level: i for i, level in enumerate(levels)}
-        y = np.asarray(
-            [mapping[str(value)] for value in frame[response_label].tolist()],
-            dtype=np.int64,
-        )
         design, terms = design_matrix(frame, predictors, categorical, self.name)
         if len(y) <= design.shape[1] + len(levels):
             raise StepError(f"{self.name}: not enough observations for the model")
-        maxiter = int(ctx.step_params.get("maxiter", 200))
+        maxiter = ctx.step_params.get("maxiter", 200)
+        if type(maxiter) is not int or maxiter < 20:
+            raise StepError(f"{self.name}: maxiter must be an integer of at least 20")
         try:
-            result = sm.MNLogit(y, design).fit(disp=False, maxiter=maxiter)
-        except Exception as exc:
+            with np.errstate(over="raise", invalid="raise", divide="raise"):
+                result = sm.MNLogit(y, design).fit(disp=False, maxiter=maxiter)
+        except (ValueError, FloatingPointError, np.linalg.LinAlgError) as exc:
             raise StepError(f"{self.name}: fit failed: {exc}") from exc
 
+        if not result.mle_retvals["converged"]:
+            raise StepError(f"{self.name}: multinomial likelihood did not converge")
         params = np.asarray(result.params, dtype=np.float64)
+        scores = np.column_stack((np.zeros(len(y)), design @ params))
+        if np.all(scores[np.arange(len(y)), y] > np.partition(scores, -2, axis=1)[:, -2]):
+            raise StepError(f"{self.name}: complete separation of response classes")
         bse = np.asarray(result.bse, dtype=np.float64)
         pvalues = np.asarray(result.pvalues, dtype=np.float64)
         conf = np.asarray(result.conf_int(), dtype=np.float64)
@@ -126,8 +135,12 @@ class MultinomialLogitStep(Step):
                 )
                 row_labels.append(f"{term}|{outcome}")
 
-        block = np.asarray(rows, dtype=np.float32)
-        ctx[ctx.step_params.get("output", self.name)] = Form(
+        block = np.asarray(rows, dtype=np.float64)
+        if not np.isfinite(block).all() or not np.isfinite([result.llf, result.aic]).all():
+            raise StepError(f"{self.name}: nonfinite coefficient statistics")
+        if len(set(row_labels)) != len(row_labels):
+            raise StepError(f"{self.name}: ambiguous coefficient labels")
+        output = Form(
             data=block,
             dims=["row", "statistic"],
             labels={
@@ -145,7 +158,7 @@ class MultinomialLogitStep(Step):
                 },
             },
             info={
-                "method": "multinomial logit",
+                "missing_code": np.nan,
                 "reference": levels[0],
                 "levels": levels,
                 "n": int(len(y)),
@@ -153,6 +166,8 @@ class MultinomialLogitStep(Step):
                 "aic": float(result.aic),
             },
         )
+        output.validate()
+        ctx[ctx.step_params.get("output", self.name)] = output
         self._export = {
             "terms": terms,
             "levels": levels,

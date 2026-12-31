@@ -8,13 +8,13 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from operon.contracts.base import ContractError
-from operon.contracts.storage import StorageInputRef, storage_input_path
-from operon.contracts.workflow import WorkflowSpec
-from operon.planning.graph_models import Graph, Source
-from operon.storage import LocalStorage, MountMap, SFTPStorage, StorageError, StorageService
-from operon.storage.configuration import PROFILE_OWNER
-from operon.storage.inputs import (StorageInputBindings, prepare_plan_inputs, resolve_input,
+from operonsi.contracts.base import ContractError
+from operonsi.contracts.storage import StorageInputRef, storage_input_path
+from operonsi.contracts.workflow import WorkflowSpec
+from operonsi.planning.graph_models import Graph, Source
+from operonsi.storage import LocalStorage, MountMap, SFTPStorage, StorageError, StorageService
+from operonsi.storage.configuration import PROFILE_OWNER
+from operonsi.storage.inputs import (StorageInputBindings, prepare_plan_inputs, resolve_input,
                                    selected_target, verify_execution_inputs)
 
 
@@ -170,8 +170,8 @@ def test_selected_content_digest_is_not_mistaken_for_verified_content(bound_app)
 
 
 def test_compiler_keeps_uri_identity_and_attempt_binds_confined_root(bound_app):
-    from operon.planning import WorkflowCompiler, validate_run_plan
-    from operon.execution.unit_executor import bind_paths
+    from operonsi.planning import WorkflowCompiler, validate_run_plan
+    from operonsi.execution.unit_executor import bind_paths
     from src.web.operator_catalog import catalog_from_descriptors
     from src.web.service import JobService, Settings
     graph = graph_for(selected(bound_app.storage))
@@ -198,7 +198,7 @@ def test_compiler_keeps_uri_identity_and_attempt_binds_confined_root(bound_app):
 
 
 def test_uri_encoding_roundtrip_does_not_turn_filename_percent_into_traversal(bound_app):
-    from operon.execution.unit_executor import bind_paths
+    from operonsi.execution.unit_executor import bind_paths
     ref = selected(bound_app.storage).model_copy(update={'relative_path': '资料/100% #.csv', 'storage_id': 'data #1'})
     uri = storage_input_path(ref)
     assert uri == 'storage://data%20%231/%E8%B5%84%E6%96%99/100%25%20%23.csv'
@@ -209,15 +209,15 @@ def test_uri_encoding_roundtrip_does_not_turn_filename_percent_into_traversal(bo
 
 
 def test_application_validation_binds_storage_without_authorizing_a_run(bound_app):
-    from operon.documents import CommandError
-    from operon.application import Application, TaskService
+    from operonsi.documents import CommandError
+    from operonsi.application import Application, TaskService
     graph = graph_for(selected(bound_app.storage))
     app = bound_app
     app.executions = SimpleNamespace(applies=lambda _: False)
     app.binding_installed = lambda: {}
     calls = []
     app.service.validate_graph = lambda value, **_: calls.append(('validate', value)) or {'valid': True}
-    from operon.readiness import ReadinessService, _digest, semantic_graph
+    from operonsi.readiness import ReadinessService, _digest, semantic_graph
     app.readiness = SimpleNamespace(validate=lambda value, *_, **__: {
         'status': 'ready', 'graph_digest': _digest(semantic_graph(value))}, require_ready=ReadinessService.require_ready)
     app.validate = lambda value, **kw: Application.validate(app, value, **kw)
@@ -243,7 +243,7 @@ def test_application_validation_binds_storage_without_authorizing_a_run(bound_ap
 
 
 def test_runplan_mount_binding_cannot_substitute_another_authorized_path(bound_app):
-    from operon.contracts.plan_operations import PlanExecutionBinding
+    from operonsi.contracts.plan_operations import PlanExecutionBinding
     ref = selected(bound_app.storage)
     plan = SimpleNamespace(execution_policy={'storage_input_refs': [ref.model_dump(mode='json')]}, units=[])
     def binding(root):
@@ -257,7 +257,7 @@ def test_runplan_mount_binding_cannot_substitute_another_authorized_path(bound_a
 
 def test_export_rejects_machine_stat_relocation_without_starting_builder(bound_app, tmp_path):
     from test_plan_export_service import create_service, payload
-    from operon.contracts.run_plan import RunPlan
+    from operonsi.contracts.run_plan import RunPlan
     value = payload()
     raw = value['plan']; raw['execution_policy']['storage_input_refs'] = [selected(bound_app.storage).model_dump()]
     value['plan'] = RunPlan.model_validate(raw).with_identity().model_dump(mode='json')
@@ -273,7 +273,7 @@ def test_export_rejects_machine_stat_relocation_without_starting_builder(bound_a
 def test_selected_file_runs_through_authenticated_existing_job_api(tmp_path, monkeypatch):
     """One real local CSV -> describe run, through the shared worker/pool."""
     from fastapi.testclient import TestClient
-    from operon.headless import create_headless_app
+    from operonsi.headless import create_headless_app
     from src.web.service import Settings
     from test_headless_application import auth, wait_job
     root = Path(__file__).resolve().parents[1]
@@ -283,7 +283,7 @@ def test_selected_file_runs_through_authenticated_existing_job_api(tmp_path, mon
         {'kind': 'local', 'storage_id': 'data', 'root': str(tmp_path), 'principals': [PROFILE_OWNER]}]}), encoding='utf-8')
     monkeypatch.setenv('PYTHONUTF8', '1')
     monkeypatch.setenv('PYTHONIOENCODING', 'utf-8')
-    monkeypatch.setenv('OPERON_REGISTRY_MAINTENANCE', '1')
+    monkeypatch.setenv('OPERONSI_REGISTRY_MAINTENANCE', '1')
     app = create_headless_app(Settings(tmp_path, data, tmp_path / 'ui', testing=True, code_root=root))
     with TestClient(app, base_url='http://127.0.0.1') as client:
         headers = auth(client, app, ['context', 'edit', 'run'])

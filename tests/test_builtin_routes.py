@@ -8,9 +8,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from operon import library_location
-from operon.packages import bundled_state
-from operon.registry import ROUTE_INDEX, build_routes
+from operonsi import library_location
+from operonsi.packages import bundled_state
+from operonsi.registry import ROUTE_INDEX, build_routes
 from src.core import Form
 from src.reader import read_source
 from src.task import STEPS, Context, run

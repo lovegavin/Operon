@@ -135,7 +135,7 @@ def run_designer(params: dict, structure: Path, chain: str) -> list[str]:
         raise StepError("proteinmpnn_design_diversity: device must be 'cpu' or 'cuda'")
 
     python = str(params.get("python_executable") or "") or environment_python("proteinmpnn") or sys.executable
-    out_dir = Path(tempfile.mkdtemp(prefix="operon-mpnn-diversity-"))
+    out_dir = Path(tempfile.mkdtemp(prefix="operonsi-mpnn-diversity-"))
     command = [
         python,
         str(runner),
@@ -197,7 +197,7 @@ def run_designer(params: dict, structure: Path, chain: str) -> list[str]:
 class ProteinmpnnDesignDiversityStep(Step):
     """Pairwise identity and single-linkage clusters across ProteinMPNN designs."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
 
     parameters_file = "proteinmpnn_design_diversity.ProteinmpnnDesignDiversityStep.parameters.json"
 

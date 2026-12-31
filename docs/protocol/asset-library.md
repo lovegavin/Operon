@@ -1,4 +1,4 @@
-# Asset library protocol
+# OperonSI asset library protocol
 
 An asset library is an independently installable local repository of actual
 artifacts. Operators use three kinds of assets.
@@ -12,7 +12,7 @@ artifacts. Operators use three kinds of assets.
   empty.
 
 The library maintains integrity digests and applicability conditions for
-all three kinds of assets. Python and packages bundled with Operon for the
+all three kinds of assets. Python and packages bundled with OperonSI for the
 platform itself or installed on the host cannot satisfy operator requirements.
 This rule also applies to an operator that uses only the standard library.
 
@@ -21,10 +21,11 @@ contents and may not assume that an artifact already exists on the root. An asse
 is usable only after it exists in a local installed asset library and its integrity
 has been verified.
 
-The asset library acquires assets by carrying out an asset plan: it downloads or
-links the listed artifacts. The library decides where downloaded content is
-stored. For an existing resource it manages a link to the source. It verifies
-artifacts acquired by either method and supplies them to the executing root.
-Operators and runs may share the same verified asset. The library does not
-decide how an operator executes, assemble or cache an operator environment,
-or store run state.
+Acquire new artifacts only by verified downloads under an approved
+[asset plan](asset-plan.md). The library controls storage. Verify the
+reviewed source, size, digest and applicability before publication.
+Do not create resource links. Existing installed and verified assets
+remain usable subject to integrity checks. Missing assets are reported
+without automatic network access. Operators and runs may share verified
+assets. The library neither decides execution nor assembles environments,
+caches them or stores run state.

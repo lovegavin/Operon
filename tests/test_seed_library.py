@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from scripts.build_official_library import build, original_index
-from operon.libraries.installer import (
+from operonsi.libraries.installer import (
     install_library,
     libraries_root,
     library_path,
@@ -19,15 +19,15 @@ from operon.libraries.installer import (
     list_operators,
     resolve_library,
 )
-from operon.libraries.manifest import LibraryError, SCHEMA_ID, read_manifest_document, validate_manifest
-from operon.libraries.package import build_library_wheel, read_library_wheel, wheel_filename
+from operonsi.libraries.manifest import LibraryError, SCHEMA_ID, read_manifest_document, validate_manifest
+from operonsi.libraries.package import build_library_wheel, read_library_wheel, wheel_filename
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SEED_DIR = REPO_ROOT / "library" / "seed"
 MANIFEST_PATH = SEED_DIR / "library.json"
 GENERATOR = REPO_ROOT / "scripts" / "gen_library_manifest.py"
 
-NAME = "operon-seed"
+NAME = "operonsi-seed"
 VERSION = "1.0.0"
 CURRENT = "2.6.0"
 
@@ -45,7 +45,7 @@ def _operator_count() -> int:
 def wheels(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
     """Build the seed wheel twice so hashing and installation share the work."""
 
-    directory = tmp_path_factory.mktemp("operon-seed-wheels")
+    directory = tmp_path_factory.mktemp("operonsi-seed-wheels")
     # Passing a directory as ``out`` keeps the canonical wheel filename; two
     # directories keep the two builds from overwriting each other.
     first_dir = directory / "first"

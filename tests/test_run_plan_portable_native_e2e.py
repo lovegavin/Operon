@@ -1,6 +1,6 @@
 """Opt-in moved-package native and native/Form/Python execution acceptance.
 
-Requires OPERON_ACCEPTANCE_ENV_STORE and OPERON_ACCEPTANCE_ENV_GENERATION.
+Requires OPERONSI_ACCEPTANCE_ENV_STORE and OPERONSI_ACCEPTANCE_ENV_GENERATION.
 The supplied generation must actually contain NumPy and the management runtime
 dependencies. Absence of a target store is a skip; runtime failure is a failure.
 """
@@ -13,28 +13,28 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-from operon.bytecode import io_path
+from operonsi.bytecode import io_path
 
 from test_native_runtime_snapshot import provider as provider  # Reuse owned package fixture.
 from test_run_plan_portable_e2e import target_store as target_store  # Verified, opt-in real store.
 
-from operon.environment_store.verification import file_digest, inventory
-from operon.export.collector import kernel_files
-from operon.export.service import ExportService
-from operon.planning.authoring_v2 import normalize
+from operonsi.environment_store.verification import file_digest, inventory
+from operonsi.export.collector import kernel_files
+from operonsi.export.service import ExportService
+from operonsi.planning.authoring_v2 import normalize
 
 
 ROOT = Path(__file__).resolve().parents[1]
 PROVIDER_FILES = ('__init__.py', 'operators.py')
 CONSUMER = '''import argparse,json,os
 from pathlib import Path
-from operon.execution.codecs import load
+from operonsi.execution.codecs import load
 
 parser=argparse.ArgumentParser()
 parser.add_argument('--in-data',required=True)
 parser.add_argument('--out-report',required=True)
 args=parser.parse_args()
-references=json.loads(Path(os.environ['OPERON_INPUTS_FILE']).read_text())
+references=json.loads(Path(os.environ['OPERONSI_INPUTS_FILE']).read_text())
 reference=references['data']
 assert reference['representation']=='form'
 assert Path(reference['path']).resolve()==Path(args.in_data).resolve()
@@ -47,7 +47,7 @@ Path(args.out_report).write_text(json.dumps(report))
 
 def _document(source, *, consumer):
     form = {'type': 'form', 'format': 'bpform'}
-    value = {'format': 'operon.workflow', 'schema_version': 2, 'params_file': 'parameters.json',
+    value = {'format': 'operonsi.workflow', 'schema_version': 2, 'params_file': 'parameters.json',
         'processes': {'Identity': {'runner': 'native', 'operator': 'owned.identity', 'environment': 'locked',
             'input': {'data': deepcopy(form)}, 'output': {'result': deepcopy(form)}}},
         'workflow': {'name': 'Portable owned native fixture',
@@ -103,7 +103,7 @@ def _build_move_launch(provider, target_store, *, consumer):
         port = {'logical_type': 'form', 'representations': ['form'], 'metadata': {}}
         descriptor['data_formats'] = {'inputs': [deepcopy(port)], 'outputs': [deepcopy(port)]}
         descriptor['protocol_revision'] = '3.6'
-        from operon_sdk.declarations import declaration_hash
+        from operonsi_sdk.declarations import declaration_hash
         descriptor['declaration_sha'] = declaration_hash(descriptor)
         descriptor['implementation']['declaration_sha'] = descriptor['declaration_sha']
     store, generation, requirement, executable = target_store
@@ -156,7 +156,7 @@ def _build_move_launch(provider, target_store, *, consumer):
     publication = json.loads((Path(finished['results']) / (native.unit_id + '.json')).read_text(encoding='utf-8'))
     reference = publication['outputs']['result']
     assert reference['representation'] == 'form'
-    from operon.execution.codecs import load
+    from operonsi.execution.codecs import load
     form = load(reference, mmap=True)
     assert form.data.tolist() == [[1.0], [2.0], [3.0]]
     assert form.dims == ['sample', 'feature']

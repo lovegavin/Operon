@@ -41,7 +41,7 @@ def _number(value: str, default: float = float("nan")) -> float:
 class PdbmlReader(Reader):
     """Read the coordinate table of a PDBML document."""
 
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'pdbml_reader.PdbmlReader.parameters.json'
     definition = {
         'protocol_revision': '1.0',

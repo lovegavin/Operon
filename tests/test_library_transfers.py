@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from operon.assets.fetch import AssetError, fetch_assets
-from operon.libraries import deploy_assets, fetch_status, verify_library_assets
+from operonsi.assets.fetch import AssetError, fetch_assets
+from operonsi.libraries import deploy_assets, fetch_status, verify_library_assets
 from test_asset_install_cli import _run, local_mirror
 from test_library_acquisition import _entry, _save, _sha
 
@@ -154,10 +154,10 @@ def test_cli_incomplete_or_corrupt_download_fails_and_retry_recovers(tmp_path, l
                       *extra, root=tmp_path / "root")
         return result.returncode, json.loads(result.stdout)
 
-    monkeypatch.setenv("OPERON_FETCH_SKIP_HOSTS", "127.0.0.1")
+    monkeypatch.setenv("OPERONSI_FETCH_SKIP_HOSTS", "127.0.0.1")
     code, report = run("fetch-assets")
     assert code and not report["done"] and not calls
-    monkeypatch.delenv("OPERON_FETCH_SKIP_HOSTS")
+    monkeypatch.delenv("OPERONSI_FETCH_SKIP_HOSTS")
     code, report = run("fetch-assets")
     assert code and report["failed"] == 1
     code, report = run("verify-assets")
@@ -210,7 +210,7 @@ def test_cli_interrupted_https_continues_only_at_persisted_offset(tmp_path, loca
 
 
 def test_range_digest_failure_retains_original_then_recovers(tmp_path, local_mirror, monkeypatch):
-    from operon.assets import fetch
+    from operonsi.assets import fetch
 
     mirror, data, _ = local_mirror
     raw = b"abcd" * (1024 * 1024)
@@ -227,7 +227,7 @@ def test_range_digest_failure_retains_original_then_recovers(tmp_path, local_mir
         _serve(handler, served[start:end + 1], start=start, total=len(raw))
 
     data["/rates.csv"] = ranged
-    monkeypatch.setenv("OPERON_FETCH_CHUNK_MIN", "4096")
+    monkeypatch.setenv("OPERONSI_FETCH_CHUNK_MIN", "4096")
     _, plan = _save(tmp_path, _entry("prices", ("/rates.csv", raw), base=mirror))
     dest = tmp_path / "dest"
     target = dest / "prices/rates.csv"

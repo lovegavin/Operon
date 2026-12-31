@@ -17,8 +17,8 @@ from pathlib import Path
 
 import pytest
 
-from operon import gateway, processes, tree_cli
-from operon.tree_registry import TreeRegistry, compute_tree_fp, machine_id
+from operonsi import gateway, processes, tree_cli
+from operonsi.tree_registry import TreeRegistry, compute_tree_fp, machine_id
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = sys.executable
@@ -32,7 +32,7 @@ def _env():
 
 
 def _cli(*arguments):
-    return subprocess.run([PYTHON, "-B", "-m", "operon.entry", *[str(item) for item in arguments]],
+    return subprocess.run([PYTHON, "-B", "-m", "operonsi.entry", *[str(item) for item in arguments]],
                           cwd=str(ROOT), env=_env(), capture_output=True,
                           text=True, timeout=120)
 
@@ -42,7 +42,7 @@ def _make_tree(root, version="6.0.0", install_uuid_value="install-uuid-gateway")
     tree_fp = compute_tree_fp(machine_id(root), install_uuid_value)
     tree_dir = root / "versions" / (version + "-" + tree_fp)
     tree_dir.mkdir(parents=True)
-    (tree_dir / "Operon Studio.exe").write_bytes(b"MZ-operon-entry")
+    (tree_dir / "OperonSI Studio.exe").write_bytes(b"MZ-operonsi-entry")
     record = TreeRegistry(root).add(version, "0" * 64, install_uuid_value,
                                     install_path=tree_dir)
     return record["tree_fp"], tree_dir
@@ -207,7 +207,7 @@ def test_tree_close_stops_a_managed_gateway(tmp_path, monkeypatch):
 def test_retired_gateway_commands_do_not_control_a_managed_process(tmp_path, monkeypatch):
     admission = tmp_path / "admission"
     state = admission / "managed-pool"
-    monkeypatch.setenv("OPERON_ADMISSION_DIR", str(admission))
+    monkeypatch.setenv("OPERONSI_ADMISSION_DIR", str(admission))
     pid = gateway.ensure_gateway(root=state, command=COMMAND)["pid"]
     try:
         for args in (("pool", "gateway", "status"), ("pool", "gateway", "stop"), ("gateway", "status")):

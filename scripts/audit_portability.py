@@ -28,7 +28,7 @@ def _historical(relative):
 
 
 def active_files(root):
-    for folder in ("src", "operon", "operon_sdk", "desktop", "scripts", "library/seed", "docs", "examples", "frontend"):
+    for folder in ("src", "operonsi", "operonsi_sdk", "desktop", "scripts", "library/seed", "docs", "examples", "frontend"):
         for file in (root / folder).rglob("*"):
             if (not EXCLUDED.intersection(file.relative_to(root).parts) and file.is_file()
                     and not file.name.endswith((".test.ts", ".test.tsx"))):

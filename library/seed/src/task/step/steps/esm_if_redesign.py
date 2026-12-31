@@ -38,7 +38,7 @@ def designed_recovery(native: str, designed: str, design_positions: list[int]) -
 
 
 class EsmIfRedesignStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "esm_if_redesign.EsmIfRedesignStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

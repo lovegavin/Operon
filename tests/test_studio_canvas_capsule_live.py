@@ -7,7 +7,7 @@ from xml.etree import ElementTree
 
 import pytest
 
-from operon.capsules import interpreter
+from operonsi.capsules import interpreter
 from runtime_assets import install
 from test_studio_analysis_live import live_studio, studio_chrome
 
@@ -55,11 +55,13 @@ SETUP = '/* canvas */\nconst csv = ' + json.dumps(CSV) + r""";
   };
   const calls = verb => trace.filter(row => row.command === 'analysis.' + verb);
   await wait('canvas after login', () => !page.hidden && visible(operator('table.group')));
+  doc.getElementById('canvas-details').click();
   edit(c('graph-id'), 'store_sales');
-  c('palette').querySelector('[data-add-input]').click();
-  edit(inspector('[data-input-text]'), csv);
+  doc.getElementById('canvas-details').click();
+  check(!c('palette').querySelector('[data-add-input]') && !q('.workflow-node'), 'choose a reader first');
   operator('table.group').click();
-  edit(inspector('[data-connection="csv"]'), 'input.csv1');
+  await bindFixture('csv', csv);
+  check(q('.workflow-node[data-node="input.source1"]') && !inspector('[data-connection="csv"]'), 'reader port attached');
   edit(inspector('[data-param="group"]'), '门店');
   edit(inspector('[data-param="value"]'), '金额');
   check(!inspector('[data-final]'), 'reader exposes Forms and logs, no file aliases');
@@ -86,20 +88,28 @@ BUILD = r"""
     !dialog.textContent.includes('北店') && !calls('submit').length, 'review before running');
 """
 DRIVER = SETUP + CHART + BUILD + r"""
+  win.frameElement.width = 1280;
+  win.frameElement.height = 850;
   const subtitle = q('.workflow-node[data-node="n1"] .node-copy p');
-  check(subtitle?.title === subtitle?.textContent && subtitle.title.includes('n1 · tables@1.4.1') &&
+  check(subtitle?.title === subtitle?.textContent && subtitle.title.includes('n1 · tables@1.4.2') &&
     subtitle.title.endsWith('参数 2') && subtitle.scrollWidth <= subtitle.clientWidth,
     'full library and parameter count fits node; hover exposes exact text');
   const sections = Array.from(dialog.querySelectorAll('pre'), el => JSON.parse(el.textContent));
   const graph = sections.find(section => section.graph_id === 'store_sales');
   const files = sections.find(section => Array.isArray(section) && section.some(file => file.path === 'graph.json'));
   await observe({lease:'frozen', saved, capsule, graph, files});
-  check(c('target').value === 'local', 'default local root');
+  check(!c('target') && !q('#run-target'), 'default local root');
   press('confirm-submit');
   const progress = () => c('progress');
   await wait('second operator on this root', () => visible(progress()) && progress().value === 1 &&
     progress().max === 2 && receipt.innerText.includes('chart.bar'));
   check(!visible(c('outputs')) && calls('submit').length === 1, 'no partial result or resubmission');
+  const canvasHeight = () => q('#canvas').getBoundingClientRect().height;
+  const before = canvasHeight();
+  press('toggle-queue');
+  check(c('toggle-queue').getAttribute('aria-expanded') === 'false' && !visible(receipt) &&
+    visible(c('toggle-queue')) && canvasHeight() > before && /1/.test(c('job-count').textContent),
+    'collapse frees canvas while tracking the running job');
   await observe({lease:'running', run:receipt.dataset.run, completed:progress().value, total:progress().max});
 
   async function readReceipt(previous) {
@@ -129,11 +139,15 @@ DRIVER = SETUP + CHART + BUILD + r"""
     }));
     return {run:receipt.dataset.run, content:c('outputs').textContent, steps};
   }
+  await wait('job completed while folded', () => receipt.dataset.state === 'succeeded' && !visible(receipt));
+  check(calls('submit').length === 1 && !c('job-count').textContent.includes('待完成'), 'no duplicate, count refreshed');
+  press('toggle-queue');
+  check(visible(receipt) && c('toggle-queue').getAttribute('aria-expanded') === 'true', 'restore receipt');
   const first = await readReceipt();
   await observe({lease:'first', first});
   press('rerun');
   await wait('review the same frozen plan', preview);
-  check(dialog.textContent.includes(capsule) && c('target').value === 'local' &&
+  check(dialog.textContent.includes(capsule) && !c('target') && !q('#run-target') &&
     calls('submit').length === 1, 'explicit confirmation for rerun');
   press('confirm-submit');
   const second = await readReceipt(first.run);
@@ -151,20 +165,20 @@ DRIVER = SETUP + CHART + BUILD + r"""
   load().click();
   await wait('open exact revision', () => reopened('#canvas-revision').textContent.trim() === saved &&
     visible(reopened('#canvas-check')));
-  reopened('.workflow-node[data-node="input.csv1"]').click();
-  check(reopened('#canvas-inspector [data-input-text]').value === '' &&
-    reopened('#canvas-build').disabled && reopened('#canvas-submit').disabled, 'reselect raw input');
+  reopened('.workflow-node[data-node="input.source1"]').click();
+  check(reopened('#canvas-inspector [data-server-path]').value.endsWith('.csv') &&
+    !reopened('#canvas-build').disabled && reopened('#canvas-submit').disabled, 'restore the account binding only');
   reopened('#canvas-check').click();
-  await wait('missing input review', () => reopened('#canvas-review-dialog').open);
-  check(reopened('#canvas-confirm-build').disabled && reopened('#canvas-review-dialog').textContent.includes('csv1'),
-    'identify missing file before building');
+  await wait('input review', () => reopened('#canvas-review-dialog').open);
+  check(!reopened('#canvas-confirm-build').disabled && reopened('#canvas-review-dialog').textContent.includes('source1'),
+    'recheck saved file before building');
   await observe({second, trace});
 """
 
 
 TWO_METRICS = SETUP.replace(json.dumps(CSV), json.dumps("门店,金额,差额\n北店,7,-5\n南店,2,3\n")) + CHART + r"""
   operator('table.group').click();
-  edit(inspector('[data-connection="csv"]'), 'input.csv1');
+  dragInput('input.source1', 'n3', 'csv');
   edit(inspector('[data-param="group"]'), '门店');
   edit(inspector('[data-param="value"]'), '差额');
   operator('chart.bar').click();
@@ -200,7 +214,7 @@ def test_chart_captions_follow_their_own_frozen_group_inputs(runtime, live_studi
 
 FAILURE_GRAPH = SETUP + r"""
   operator('table.group').click();
-  edit(inspector('[data-connection="csv"]'), 'input.csv1');
+  dragInput('input.source1', 'n2', 'csv');
   edit(inspector('[data-param="group"]'), '门店');
   edit(inspector('[data-param="value"]'), '不存在');
   check(!inspector('[data-final]'), 'failed reader has no file aliases');
@@ -237,6 +251,9 @@ def test_canvas_rejects_checkpoint_on_ineligible_failure(runtime, live_studio):
 FAILURE = FAILURE_GRAPH + r"""
   press('confirm-submit');
   await wait('verified failure', () => receipt.dataset.state === 'failed' && visible(c('rerun')));
+  press('toggle-queue');
+  check(visible(c('job-failures')) && c('job-failures').innerText.includes('1') && !visible(receipt), 'failed count');
+  press('toggle-queue');
   const steps = Array.from(c('steps').querySelectorAll('[data-step]'), detail => ({
     id:detail.dataset.step, outputs:JSON.parse(detail.querySelector('pre').textContent)
   }));
@@ -255,7 +272,7 @@ RESUME = SETUP + CHART + BUILD + r"""
   await observe({lease:'failed', source});
   press('resume');
   await wait('explicit resume preview', () => preview() && c('resume-plan')?.textContent.includes(source));
-  check(c('target').disabled && c('target').options.length === 1 && c('target').value === 'local' &&
+  check(!c('target') && !q('#run-target') &&
     calls('submit').length === 1 && !c('outputs'), 'review bound checkpoint without starting');
   press('close-review');
   press('resume');
@@ -270,7 +287,7 @@ RESUME = SETUP + CHART + BUILD + r"""
   await wait('prior failure', () => visible(c('resume')) && !c('outputs'));
   press('rerun');
   await wait('full rerun confirmation', preview);
-  check(!c('resume-plan') && !c('target').disabled, 'full replay is independent');
+  check(!c('resume-plan') && !c('target'), 'full replay is independent');
   press('confirm-submit');
   await wait('verified full replay', () => visible(c('rerun')) && c('outputs') &&
     ![source,resumed].includes(receipt.dataset.run));
@@ -378,7 +395,7 @@ def test_canvas_check_build_submit_progress_and_rerun(runtime, live_studio, tmp_
     assert {item['path']: item['sha256'] for item in frozen['files']} == plan['manifest']
     assert _digest(graph) == revision and graph['graph_id'] == 'store_sales'
     assert graph['outputs'] == {'chart': 'n2.svg'}
-    assert [node['inputs'] for node in graph['nodes']] == [{'csv': 'input.csv1'}, {'groups': 'n1.form'}]
+    assert [node['inputs'] for node in graph['nodes']] == [{'csv': 'input.source1'}, {'groups': 'n1.form'}]
     assert [value for key, value in plan['files'].items() if key.startswith('inputs/')] == [CSV]
     runs = path.parent / 'runs'
     assert not list(runs.glob('*.json'))
@@ -444,8 +461,8 @@ def test_canvas_check_build_submit_progress_and_rerun(runtime, live_studio, tmp_
         return [row['args'] for row in done['trace'] if row['command'] == 'analysis.' + verb]
 
     assert len(calls('save')) == 1 and calls('check') == [{'revision': revision}]
-    build, = calls('build')
-    assert build['revision'] == revision and json.loads(build['inputs']) == {'csv1': CSV}
+    build, = calls('build-files')
+    assert not calls('build') and build['revision'] == revision and build['files'] == {} and len(build['binding_sha256']) == 64
     assert calls('preview') == [{'capsule': capsule, 'expanded': True}] * 2
     submit = calls('submit')
     assert len(submit) == 2 and len({args['request_id'] for args in submit}) == 2
@@ -454,8 +471,7 @@ def test_canvas_check_build_submit_progress_and_rerun(runtime, live_studio, tmp_
     assert first['run'] in {args['run'] for args in calls('status')}
     _terminal_receipts(done['trace'], capsule, {first['run']: 'succeeded', second['run']: 'succeeded'})
     assert calls('result') == [{'capsule': capsule, 'run': row['run']} for row in (first, second)]
-    assert calls('export') == [item for args in calls('result')
-                               for item in (dict(args, format='json'), dict(args, output='chart'))]
+    assert not calls('export')
     record_property('canvas_local_runs', json.dumps({
         'capsule': capsule, 'revision': revision, 'runs': [first['run'], second['run']],
         'progress': live, 'commands': [row['command'] for row in done['trace']],

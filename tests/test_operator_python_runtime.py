@@ -9,12 +9,12 @@ from zipfile import ZipFile, ZipInfo
 
 import pytest
 
-from operon import analysis
-from operon.capsules import interpreter, python_runtime
-from operon.graphs.bindings import operator_ref, validate_declaration
-from operon.libraries.manifest import operator_declaration, validate_manifest
+from operonsi import analysis
+from operonsi.capsules import frozen, interpreter, python_runtime
+from operonsi.graphs.bindings import operator_ref, validate_declaration
+from operonsi.libraries.manifest import operator_declaration, validate_manifest
 from runtime_assets import archive as _archive, declare as _declare
-from test_frozen_wheel_environments import _ACCOUNT, _before_first_step, _declarations, _link, _rate_capsule
+from test_frozen_wheel_environments import _ACCOUNT, _declarations, _environment_failure, _provision, _rate_capsule
 
 
 def _manifest():
@@ -81,7 +81,7 @@ def _freeze(tmp_path, monkeypatch, versions, payloads, *, extra_import=None):
         assert key not in interpreter._APPROVED
         monkeypatch.setitem(interpreter._APPROVED, key, (interpreter._digest(meta), sha256(source.encode()).hexdigest()))
     first, second = map(operator_ref, catalog)
-    graph = dict(graph_id="rates", inputs={"value": {"type": "text", "file": "value.txt"}},
+    graph = dict(graph_id="rates", inputs={"value": {"type": "text"}},
                  nodes=[dict(id="read", operator=first, params={}, inputs={"raw": "input.value"}),
                         dict(id="adjust", operator=second, params={}, inputs={"form": "read.form"})],
                  outputs={})
@@ -90,14 +90,22 @@ def _freeze(tmp_path, monkeypatch, versions, payloads, *, extra_import=None):
         payload.startswith(b"PK") for payload in payloads)
     cap = _rate_capsule(ws, graph, catalog, files, monkeypatch, invalid=invalid)
     monkeypatch.setattr(analysis, "_catalog", lambda: pytest.fail("consulted mutable library"))
-    assert ws._verified(cap) == (graph, {"value": "2"}, catalog)
+    if invalid:
+        plan = json.loads((ws.capsules / cap / "plan.json").read_bytes())
+        assert frozen.inspect_history(plan) == (graph, {"value": "2"}, catalog)
+        with pytest.raises(analysis.AnalysisError) as exc:
+            ws.run(cap)
+        assert exc.value.code == "invalid_plan"
+        assert not list((ws.capsules / cap / "runs").glob("*.json"))
+    else:
+        assert ws._verified(cap) == (graph, {"value": "2"}, catalog)
     return ws, cap, catalog, files
 
 
 def test_corrupt_runtime_is_never_replaced_by_system_python(tmp_path, monkeypatch):
     ws, cap, catalog, files = _freeze(tmp_path, monkeypatch, ["3.10", "3.12"], [b"invalid", b"also invalid"])
-    _link(ws, cap, catalog, files)
-    failure = _before_first_step(ws, cap, monkeypatch)
+    _provision(ws, catalog, files)
+    failure = _environment_failure(ws, cap, monkeypatch)
     assert "runtime archive" in failure["error"]["message"]
 
 
@@ -110,9 +118,9 @@ def test_adjacent_runtime_assets(tmp_path, monkeypatch, record_property, wrong):
     original = plan.read_bytes()
     assert b"placement" not in original and b"assets/blobs" not in original
     assert all(sha256(payload).hexdigest().encode() in original for payload in payloads)
-    _link(ws, cap, catalog, files)
+    _provision(ws, catalog, files)
     if wrong:
-        failure = _before_first_step(ws, cap, monkeypatch)
+        failure = _environment_failure(ws, cap, monkeypatch)
         assert "declared version" in failure["error"]["message"]
         assert not list(ws.base.parent.glob(".rt-*"))
         record_property("runtime_mismatch", json.dumps(failure))
@@ -202,7 +210,7 @@ def test_recover_short_runtime_cache_only_for_its_own_lease(tmp_path):
 
 def test_short_runtime_cache_does_not_claim_an_existing_directory(tmp_path, monkeypatch):
     ws, cap, _, _ = _freeze(tmp_path, monkeypatch, ["3.10", "3.12"], [b"invalid", b"invalid"])
-    graph, raw, operators = ws._verified(cap)
+    graph, raw, operators = frozen.inspect_history(json.loads((ws.capsules / cap / "plan.json").read_bytes()))
     run = ws.base / "cache" / ("run_" + "2" * 32)
     binding = "3" * 64
     environment = analysis._run_cache(run, binding, fresh=True)
@@ -220,7 +228,7 @@ def test_short_runtime_cache_does_not_claim_an_existing_directory(tmp_path, monk
 def test_adjacent_runtime_assets_on_selected_node(tmp_path, monkeypatch, record_property, ready):
     versions = ("3.10", "3.12")
     ws, cap, catalog, files = _freeze(tmp_path, monkeypatch, versions, tuple(map(_archive, versions)))
-    _link(ws, cap, catalog, files)
+    _provision(ws, catalog, files)
     nodes = interpreter.nodes
     original = subprocess.run
     probes, starts, candidates = [], [], []
@@ -276,7 +284,7 @@ def test_adjacent_runtime_assets_require_platform_modules_before_first_step(tmp_
     missing = "fcntl" if os.name == "nt" else "winreg"
     ws, cap, catalog, files = _freeze(tmp_path, monkeypatch, versions, tuple(map(_archive, versions)),
                                       extra_import=missing)
-    _link(ws, cap, catalog, files)
-    failure = _before_first_step(ws, cap, monkeypatch)
+    _provision(ws, catalog, files)
+    failure = _environment_failure(ws, cap, monkeypatch)
     assert missing in failure["error"]["message"] and not list(ws.base.parent.glob(".rt-*"))
     record_property("missing_platform_module", json.dumps(dict(module=missing, failure=failure)))

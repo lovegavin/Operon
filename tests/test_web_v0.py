@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from operon.accounts import Accounts
+from operonsi.accounts import Accounts
 from src.web.v0 import create_app
 from test_release_setup import WHEEL, inputs
 
@@ -55,7 +55,7 @@ def test_bootstrap_is_anonymous_and_does_not_leak(tmp_path):
     assert response.status_code == 200
     body = response.json()
     assert body["schema"] == "bootstrap/1"
-    assert body["product"]["version"] == "1.0.2"
+    assert body["product"]["version"] == "1.1.1"
     assert body["bootstrap_required"] is True
     assert body["authenticated"] is False
     text = response.text
@@ -108,49 +108,52 @@ def test_logout_revokes_token(env):
     assert denied.json()["error"]["code"] in ("unauthorized", "invalid_token")
 
 
-def test_catalog_admin_full_and_agent_role_visibility(env):
-    _, _, client = env
-    admin = client.get("/api/catalog", headers=_owner_headers(client))
-    assert admin.status_code == 200
-    commands = admin.json()["commands"]
-    assert len(commands) >= 70
-    ids = {command["id"] for command in commands}
-    for required in ("root.status", "account.create", "mailbox.put", "analysis.run"):
-        assert required in ids
-    first = commands[0]
-    for field in ("id", "family", "verb", "kind", "summary", "args", "roles", "mutates", "requires_receipt", "ticket", "to_ui"):
-        assert field in first
+def test_catalog_personal_and_management_permissions(env):
+    from operonsi import command_catalog
+    from operonsi.authorization import role_allows
 
-    viewer = client.post(
-        "/api/auth/login", json={"account": "viewer", "password": "viewer-pass-1"}
-    ).json()["token"]
-    limited = client.get("/api/catalog", headers={"Authorization": f"Bearer {viewer}"})
-    assert limited.status_code == 200
-    from operon import command_catalog
-    from operon.authorization import role_allows
+    _, accounts, client = env
+    accounts.create("admin", "admin", password="admin-pass-1")
     spec = command_catalog.load_catalog()
-    expected = {c.id for c in spec.commands if role_allows({"role": "agent", "status": "active"}, c.roles)}
-    assert {command["id"] for command in limited.json()["commands"]} == expected
-    assert len(expected) == 83
-    for name in ("analysis.export-graph", "analysis.import-graph", "analysis.show", "analysis.trace"):
-        item, = [cmd for cmd in limited.json()["commands"] if cmd["id"] == name]
-        assert item["kind"] == "query" and not item["mutates"] and not item["requires_receipt"]
-    assert {"analysis.draft", "analysis.check", "analysis.export-capsule", "analysis.inspect-capsule",
-            "analysis.import-capsule", "analysis.compare"} <= expected
-    assert {"analysis.delegate", "analysis.collect", "analysis.request-assets", "analysis.cancel-remote"} <= expected
-    assert "analysis.verify-assets" in expected
-    assert not {"analysis.stage-file", "analysis.asset-requests", "analysis.save-asset-request",
-                "library-installer.deploy-assets"} & expected
-    verify, = [item for item in commands if item["id"] == "analysis.verify-assets"]
-    assert verify["kind"] == "query" and not verify["mutates"] and not verify["requires_receipt"]
-    assert {"remote.login", "remote.logout", "remote.use"} <= expected
-    assert not {"remote.add", "remote.connect", "remote.remove"} & expected
-    assert {"analysis.submit", "analysis.status", "analysis.jobs", "analysis.cancel"} <= expected
-    assert "analysis.assets" in expected and "analysis.link" in ids and "analysis.link" not in expected
-    grants = {"account.grant-compute", "account.revoke-compute", "account.set-compute-limits"}
-    assert grants <= ids and not grants & expected
-    assert {"analysis.group", "analysis.preview", "analysis.review", "analysis.export", "remote.check"} <= expected
-    assert "analysis.save" in expected and "account.create" not in expected
+    roles = {}
+    for role, name in (("owner", "owner"), ("admin", "admin"), ("agent", "viewer")):
+        headers = _owner_headers(client, username=name, password=f"{name}-pass-1")
+        reply = client.get("/api/catalog", headers=headers)
+        assert reply.status_code == 200
+        commands = reply.json()["commands"]
+        ids = {c["id"] for c in commands}
+        roles[role] = ids
+        assert len(commands) == len(ids)
+        assert ids == {c.id for c in spec.commands if role_allows({"role": role, "status": "active"}, c.roles)}
+        for item in commands:
+            assert {"id", "family", "verb", "kind", "summary", "args", "roles", "mutates",
+                    "requires_receipt", "ticket", "to_ui"} <= item.keys()
+        assert {"root.status", "mailbox.put", "analysis.run", "analysis.verify-assets",
+                "analysis.draft", "analysis.check", "analysis.export-capsule", "analysis.inspect-capsule",
+                "analysis.import-capsule", "analysis.compare", "analysis.delegate", "analysis.collect",
+                "analysis.request-assets", "analysis.request-plan", "analysis.cancel-remote",
+                "analysis.submit", "analysis.status", "analysis.jobs", "analysis.cancel",
+                "analysis.assets", "analysis.preview", "analysis.review", "analysis.export", "analysis.save",
+                "remote.login", "remote.logout", "remote.use", "remote.check", "remote.add", "remote.connect",
+                "remote.remove", "mcp-token.issue", "mcp-token.list", "mcp-token.revoke"} <= ids
+        assert not {"analysis.group", "account.create", "account.disable", "account.enable",
+                    "account.grant-compute", "account.revoke-compute", "account.set-compute-limits",
+                    "root.audit", "root.gc"} & ids
+        by_id = {c["id"]: c for c in commands}
+        for key in ("analysis.export-graph", "analysis.import-graph", "analysis.show", "analysis.trace",
+                    "analysis.verify-assets"):
+            item = by_id[key]
+            assert item["kind"] == "query" and not item["mutates"] and not item["requires_receipt"]
+        submit = by_id["analysis.request-plan"]
+        assert submit["mutates"] and submit["requires_receipt"] and submit["ticket"] == "none"
+
+    management = {"analysis.asset-requests", "analysis.save-asset-request", "analysis.link", "analysis.stage-file",
+                  "account.delete", "account.reset", "root.update", "asset.add", "asset.remove",
+                  "library-installer.deploy-assets", "library-installer.fetch-assets",
+                  "library-installer.install", "library-installer.uninstall"}
+    assert not roles["agent"] & (management | {"root.uninstall", "elevated.issue"})
+    assert roles["admin"] == roles["agent"] | management | {"account.recover", "elevated.issue"}
+    assert roles["owner"] == roles["admin"] | {"root.uninstall"}
 
 
 def test_catalog_requires_token(env):
@@ -183,101 +186,69 @@ def test_execute_unknown_command_and_bad_argument(env):
     assert unknown.status_code == 404
     assert unknown.json()["error"]["code"] == "unknown_command"
     bad = client.post(
-        "/api/execute", headers=headers, json={"command": "root.gc", "args": {"retention": "soon"}}
+        "/api/execute", headers=headers,
+        json={"command": "graph.show", "args": {"graph_id": "demo", "revision": "soon"}}
     )
     assert bad.status_code == 400
     assert bad.json()["error"]["code"] == "invalid_argument"
 
 
-def test_compute_approval_uses_local_owner_and_exact_target(env):
+def test_compute_approval_is_unavailable_locally_and_remotely(env):
     _, accounts, client = env
     headers = _owner_headers(client)
-    command = "account.grant-compute"
-    body = {"purpose": command + ":viewer", "password": "owner-pass-1"}
-    remote = client.post("/api/elevated", headers=headers, json=dict(body, target="other"))
-    assert remote.json()["error"]["code"] == "permission_denied"
-    ticket = client.post("/api/elevated", headers=headers, json=body).json()["ticket"]
-
-    def grant(name):
-        response = client.post("/api/execute", headers=headers, json={
-            "command": command, "args": {"name": name}, "ticket": ticket,
-        })
-        assert ticket not in response.text
-        assert accounts.peer_generation("viewer") not in response.text
-        return response.json()
-
-    assert grant("owner")["error"]["code"] == "ticket_binding_mismatch"
-    assert grant("viewer")["receipt_id"].startswith("rcp1_")
-    assert grant("viewer")["error"]["code"] == "ticket_consumed"
+    before = accounts.list(only="viewer")
+    for target in ("local", "other"):
+        for command in ("account.compute-usage", "account.grant-compute", "account.revoke-compute", "account.set-compute-limits"):
+            approval = client.post("/api/elevated", headers=headers, json={
+                "purpose": command + ":viewer", "password": "owner-pass-1", "target": target,
+            })
+            assert approval.status_code == 403
+            assert approval.json()["error"]["code"] == "permission_denied"
+            assert "ticket" not in approval.json()
+            response = client.post("/api/execute", headers=headers, json={
+                "command": command, "args": {"name": "viewer"}, "target": target,
+            })
+            assert response.status_code == 404
+            assert response.json()["error"]["code"] == "unknown_command"
+    assert accounts.list(only="viewer") == before
+    assert not client.get("/api/receipts", headers=headers).json()["items"]
 
 
 def test_account_commands_require_one_shot_ticket(env):
     _, accounts, client = env
     headers = _owner_headers(client)
+    viewer = _owner_headers(client, username="viewer", password="viewer-pass-1")
 
-    def listed():
-        raw = accounts.list()
-        items = raw["accounts"] if isinstance(raw, dict) else raw
-        return {item["username"]: item for item in items}
+    def execute(command, **options):
+        return client.post("/api/execute", headers=headers, json={
+            "command": command, "args": {"name": "viewer"}, **options,
+        }).json()
 
-    denied = client.post(
-        "/api/execute",
-        headers=headers,
-        json={"command": "account.create", "args": {"name": "ticketless", "role": "agent"}},
-    ).json()
-    assert denied["ok"] is False
-    assert denied["exit_code"] == 3
-    assert denied["error"]["code"] == "ticket_required"
-    assert denied["receipt_id"] is None
-    assert "ticketless" not in listed()
+    for command in ("account.reset", "account.delete"):
+        denied = execute(command)
+        assert denied["ok"] is False and denied["exit_code"] == 3
+        assert denied["error"]["code"] == "ticket_required" and denied["receipt_id"] is None
+        assert accounts.list(only="viewer")[0]["status"] == "active"
+        ticket = accounts.issue_elevated("owner", command)["token"]
+        done = execute(command, ticket=ticket)
+        assert done["ok"] is True
+        assert done["receipt_id"].startswith("rcp1_")
+        assert execute(command, ticket=ticket)["error"]["code"] == "ticket_consumed"
+        if command == "account.reset":
+            assert done["result"]["password_created"] is True
+            assert client.get("/api/catalog", headers=viewer).status_code == 401
+        else:
+            assert "viewer" not in {a["username"] for a in accounts.list()}
 
-    create_ticket = accounts.issue_elevated("owner", "account.create")["token"]
-    created = client.post(
-        "/api/execute",
-        headers=headers,
-        json={
-            "command": "account.create",
-            "args": {"name": "ticketless", "role": "agent"},
-            "ticket": create_ticket,
-        },
-    ).json()
-    assert created["ok"] is True, (created.get("error"), created.get("console"))
-    assert created["receipt_id"].startswith("rcp1_")
-    assert "ticketless" in listed()
-
-    denied = client.post(
-        "/api/execute",
-        headers=headers,
-        json={"command": "account.disable", "args": {"name": "viewer"}},
-    ).json()
-    assert denied["ok"] is False
-    assert denied["exit_code"] == 3
-    assert denied["error"]["code"] == "ticket_required"
-    assert denied["receipt_id"] is None
-    assert listed()["viewer"]["status"] == "active"
-
-    disable_ticket = accounts.issue_elevated("owner", "account.disable")["token"]
-    done = client.post(
-        "/api/execute",
-        headers=headers,
-        json={
-            "command": "account.disable",
-            "args": {"name": "viewer"},
-            "ticket": disable_ticket,
-        },
-    ).json()
-    assert done["ok"] is True, (done.get("error"), done.get("console"))
-    assert done["receipt_id"].startswith("rcp1_")
-    assert listed()["viewer"]["status"] == "disabled"
 
 def test_receipts_list_detail_and_console(env):
     _, accounts, client = env
     headers = _owner_headers(client)
-    ticket = accounts.issue_elevated("owner", "account.disable")["token"]
+    ticket = accounts.issue_elevated("owner", "account.reset")["token"]
     done = client.post(
         "/api/execute",
         headers=headers,
-        json={"command": "account.disable", "args": {"name": "viewer"}, "ticket": ticket},
+        json={"command": "account.reset", "args": {"name": "viewer"}, "ticket": ticket},
     ).json()
     receipt_id = done["receipt_id"]
 
@@ -285,7 +256,7 @@ def test_receipts_list_detail_and_console(env):
     assert listing.status_code == 200
     items = listing.json()["items"]
     assert items and items[0]["receipt_id"] == receipt_id
-    assert items[0]["command"] == "account.disable"
+    assert items[0]["command"] == "account.reset"
     assert items[0]["state"] == "succeeded"
 
     detail = client.get(f"/api/receipts/{receipt_id}", headers=headers)
@@ -304,25 +275,25 @@ def test_receipts_list_detail_and_console(env):
 def test_receipts_family_filter(env):
     _, accounts, client = env
     headers = _owner_headers(client)
-    ticket = accounts.issue_elevated("owner", "account.disable")["token"]
+    ticket = accounts.issue_elevated("owner", "account.reset")["token"]
     client.post(
         "/api/execute",
         headers=headers,
-        json={"command": "account.disable", "args": {"name": "viewer"}, "ticket": ticket},
+        json={"command": "account.reset", "args": {"name": "viewer"}, "ticket": ticket},
     )
     matching = client.get("/api/receipts?family=account", headers=headers)
     assert matching.status_code == 200
     assert matching.json()["items"]
     empty = client.get("/api/receipts?family=slot", headers=headers)
-    assert empty.status_code == 200
+    assert empty.status_code == 200 and not empty.json()["items"]
 
 
-def test_delegated_receipt_visible_to_logical_owner_and_all_admins(env):
+def test_delegated_receipt_visible_only_to_logical_owner(env):
     root, accounts, client = env
     accounts.create("admin2", "admin", password="admin2-pass-1")
     accounts.create("alice", "agent", password="alice-pass-1")
     accounts.create("bob", "agent", password="bob-pass-1")
-    from operon.receipts import ReceiptStore
+    from operonsi.receipts import ReceiptStore
 
     console = root / "data" / "delegated-console.log"
     console.write_text("native delegation console\n", encoding="utf-8")
@@ -340,29 +311,30 @@ def test_delegated_receipt_visible_to_logical_owner_and_all_admins(env):
     second_admin = _owner_headers(client, username="admin2", password="admin2-pass-1")
     alice = _owner_headers(client, username="alice", password="alice-pass-1")
     bob = _owner_headers(client, username="bob", password="bob-pass-1")
-    for headers in (owner, second_admin, alice):
+    listing = client.get("/api/receipts", headers=alice)
+    assert listing.status_code == 200, listing.text
+    rows = {item["receipt_id"]: item for item in listing.json()["items"]}
+    assert receipt_id in rows
+    assert rows[receipt_id]["owner"] == "alice"
+    assert rows[receipt_id]["account"] == "admin"
+    detail = client.get(f"/api/receipts/{receipt_id}", headers=alice)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["owner"] == "alice"
+    assert detail.json()["executor"]["account"] == "admin"
+    console_response = client.get(f"/api/receipts/{receipt_id}/console", headers=alice)
+    assert console_response.status_code == 200, console_response.text
+    assert "native delegation console" in console_response.json()["text"]
+    for headers in (owner, second_admin, bob):
         listing = client.get("/api/receipts", headers=headers)
-        assert listing.status_code == 200, listing.text
-        rows = {item["receipt_id"]: item for item in listing.json()["items"]}
-        assert receipt_id in rows
-        assert rows[receipt_id]["owner"] == "alice"
-        assert rows[receipt_id]["account"] == "admin"
-        detail = client.get(f"/api/receipts/{receipt_id}", headers=headers)
-        assert detail.status_code == 200, detail.text
-        assert detail.json()["owner"] == "alice"
-        assert detail.json()["executor"]["account"] == "admin"
-        console_response = client.get(f"/api/receipts/{receipt_id}/console", headers=headers)
-        assert console_response.status_code == 200, console_response.text
-        assert "native delegation console" in console_response.json()["text"]
-    bob_listing = client.get("/api/receipts", headers=bob)
-    assert receipt_id not in {item["receipt_id"] for item in bob_listing.json()["items"]}
-    assert client.get(f"/api/receipts/{receipt_id}", headers=bob).status_code == 404
-    assert client.get(f"/api/receipts/{receipt_id}/console", headers=bob).status_code == 404
+        assert listing.status_code == 200
+        assert receipt_id not in {row["receipt_id"] for row in listing.json()["items"]}
+        assert client.get(f"/api/receipts/{receipt_id}", headers=headers).status_code == 404
+        assert client.get(f"/api/receipts/{receipt_id}/console", headers=headers).status_code == 404
 
 
 def test_receipt_list_orders_native_receipt_without_created_at(env):
     """New delegated/native receipts have started_at, not legacy created_at."""
-    from operon.receipts import ReceiptStore
+    from operonsi.receipts import ReceiptStore
 
     root, accounts, client = env
     written = ReceiptStore(root / "data").write(
@@ -404,7 +376,7 @@ def test_user_role_cannot_execute_mutation(env):
 
 
 def _install_valid_library(root, tmp_path):
-    from operon.libraries.installer import install_library
+    from operonsi.libraries.installer import install_library
     from scripts.build_association_library import LIBRARY, build
 
     install_library(root / "data", build(tmp_path / "valid-library"))
@@ -443,7 +415,7 @@ def test_status_projection(env):
     _, _, client = env
     body = client.get("/api/status", headers=_owner_headers(client)).json()
     assert body["schema"] == "status/1"
-    assert body["product"]["version"] == "1.0.2"
+    assert body["product"]["version"] == "1.1.1"
     assert set(body["counts"]) == {"accounts", "libraries", "receipts", "runs"}
     assert body["counts"]["accounts"] >= 2
 
@@ -453,7 +425,7 @@ def test_shell_is_served_and_uses_the_v0_api(env):
     page = client.get("/")
     assert page.status_code == 200
     assert "text/html" in page.headers["content-type"]
-    assert "Operon" in page.text
+    assert "OperonSI" in page.text
     script = client.get("/app.js")
     assert script.status_code == 200
     assert "/api/execute" in script.text
@@ -462,10 +434,14 @@ def test_shell_is_served_and_uses_the_v0_api(env):
     for marker in ("operators", "graphs", "operator.list", "analysis.show", "analysis.save", "analysis.build",
                    "loadAccounts", "loadTokens", "loadRootAudit", "token-show-revoked"):
         assert marker in script.text
-    assert 'href="#/analysis"' in page.text and 'href="#/remotes"' in page.text
+    assert 'href="#/analysis"' not in page.text and 'href="#/canvas"' in page.text
+    for name in ("remotes", "profile", "preferences", "accounts", "update"):
+        assert f'id="menu-{name}" href="#/{name}" role="menuitem"' in page.text
+    assert 'id="asset-plan-request"' in page.text and 'id="asset-requests-refresh"' in page.text
+    assert "analysis.request-plan" in script.text and 'data-asset-plan-action="request"' in script.text
     assert 'href="#/slots"' not in page.text and "槽位" not in page.text
     assert "slot-installer.install" not in script.text and "slot-installer.uninstall" not in script.text
-    for label in ("总览", "根", "命令", "模块", "算子", "算子库", "资产", "画布", "胶囊", "回执", "计算位置"):
+    for label in ("总览", "根", "命令", "模块", "算子", "算子库", "资产", "画布", "胶囊", "回执", "Execution locations"):
         assert label in page.text
 
 
@@ -481,7 +457,7 @@ def test_execute_version_command(env):
     assert body["ok"] is True
     assert body["exit_code"] == 0
     product = body["result"]
-    assert product["product"] == "1.0.2"
+    assert product["product"] == "1.1.1"
     assert product["data_schema"] == "data/1" and isinstance(product["build"], int)
     assert "protocols" not in product
 
@@ -566,10 +542,15 @@ def test_retired_writes_leave_no_task_or_capsule(env, command):
     assert not list((root / "data").glob("runs/*/run.json"))
 
 
-def test_capsule_detail_accepts_native_creator_identity(env):
-    root, accounts, client = env
-    accounts.create("other-agent", "agent", password="other-pass-1")
-    from operon.capsules import build as capsule_build
+def test_capsule_detail_is_retired_and_history_is_bound_to_stable_names(tmp_path):
+    root = tmp_path
+    accounts, client = _accounts(root), _client(root)
+    accounts.mint_bootstrap_token()
+    first = accounts.bootstrap("owner")
+    accounts.change_password("owner", first["password"], "Owner-Test-12345")
+    accounts.create("viewer", password="Viewer-Test-12345")
+    accounts.create("other-agent", password="Other-Test-12345")
+    from operonsi.capsules import build as capsule_build
     from legacy_graph_fixture import seed_graph
     from test_capsules_v0 import graph_document, resolver
 
@@ -577,7 +558,7 @@ def test_capsule_detail_accepts_native_creator_identity(env):
     saved = seed_graph(data, graph_document(), created_by="viewer")
     assert saved.get("graph_id") == "demo"
 
-    from operon.root_remote import RemoteAdapter
+    from operonsi.root_remote import RemoteAdapter
     root_id = RemoteAdapter(root, data).local_root_id()
     foreign = capsule_build.build_capsule(
         data, "demo", created_by={"account": "viewer", "root_id": "root:elsewhere"}, resolver=resolver,
@@ -593,11 +574,9 @@ def test_capsule_detail_accepts_native_creator_identity(env):
     )["capsule_id"]
     assert native != legacy
 
-    viewer = _owner_headers(client, username="viewer", password="viewer-pass-1")
-    other = _owner_headers(
-        client, username="other-agent", password="other-pass-1"
-    )
-    owner = _owner_headers(client)
+    viewer = _owner_headers(client, username="viewer", password="Viewer-Test-12345")
+    other = _owner_headers(client, username="other-agent", password="Other-Test-12345")
+    owner = _owner_headers(client, password="Owner-Test-12345")
 
     def listed_ids(headers):
         listed = client.post(
@@ -610,23 +589,30 @@ def test_capsule_detail_accepts_native_creator_identity(env):
 
     assert foreign not in listed_ids(viewer)
     assert client.get(f"/api/capsules/{foreign}", headers=viewer).status_code == 404
-    assert client.get(f"/api/capsules/{foreign}", headers=owner).status_code == 200
+    assert foreign not in listed_ids(owner)
+    assert client.get(f"/api/capsules/{foreign}", headers=owner).status_code == 404
     for capsule_id in (native, legacy):
         assert capsule_id in listed_ids(viewer)
         assert capsule_id not in listed_ids(other)
-        assert capsule_id in listed_ids(owner)
+        assert capsule_id not in listed_ids(owner)
 
-        detail = client.get(f"/api/capsules/{capsule_id}", headers=viewer)
-        assert detail.status_code == 200, detail.text
-        assert detail.json()["capsule"]["capsule_id"] == capsule_id
-        assert client.get(f"/api/capsules/{capsule_id}", headers=owner).status_code == 200
+        assert client.get(f"/api/capsules/{capsule_id}", headers=viewer).status_code == 404
+        assert client.get(f"/api/capsules/{capsule_id}", headers=owner).status_code == 404
         assert client.get(f"/api/capsules/{capsule_id}", headers=other).status_code == 404
 
-    native_document = client.get(f"/api/capsules/{native}", headers=viewer).json()
-    assert native_document["capsule"]["created_by"] == {
-        "account": "viewer",
-        "root_id": root_id,
-    }
+    from operonsi.root_inventory import _capsule_rows
+
+    def visible():
+        return {row["capsule_id"] for row in _capsule_rows(data, account="viewer", role="user", root_id=root_id)}
+
+    documents = {p: p.read_bytes() for p in (data / "capsules").glob("*.json")}
+    assert documents and {native, legacy} == visible()
+    accounts.delete("viewer")
+    accounts.create("viewer", password="Another-Test-12345")
+    successor = _owner_headers(client, username="viewer", password="Another-Test-12345")
+    assert not listed_ids(successor) and not visible()
+    assert client.get(f"/api/capsules/{native}", headers=successor).status_code == 404
+    assert documents == {p: p.read_bytes() for p in (data / "capsules").glob("*.json")}
 
 
 def test_plan_upload_list_show_delete(env):
@@ -680,33 +666,38 @@ def test_operator_interpreter_cannot_be_installed_replaced_or_selected(env):
 
 
 def test_account_list_and_mcp_token_lifecycle(env):
-    root, _, client = env
+    _, store, client = env
+    store.create("admin", "admin", password="admin-pass-1")
     headers = _owner_headers(client)
 
     accounts = client.post(
         "/api/execute", headers=headers, json={"command": "account.list", "args": {}}
     ).json()
     assert accounts["ok"] is True, accounts
-    names = [row["username"] for row in accounts["result"]["accounts"]]
-    assert "owner" in names and "viewer" in names
+    by_name = {a["username"]: a for a in accounts["result"]["accounts"]}
+    assert set(by_name) == {"owner", "viewer"}
+    assert set(by_name["viewer"]) == {"username", "role", "status", "created_at"}
 
-    issued = client.post(
-        "/api/execute",
-        headers=headers,
-        json={
-            "command": "mcp-token.issue",
-            "args": {"account": "viewer", "scope": "*", "expires": "7d"},
-        },
-    ).json()
-    assert issued["ok"] is True, issued
-    assert issued["result"]["account"] == "viewer"
+    def issue(name):
+        return client.post("/api/execute", headers=headers, json={
+            "command": "mcp-token.issue", "args": {"account": name, "scope": "@all", "expires": "7d"},
+        }).json()
+
+    rejected = issue("viewer")
+    assert rejected["ok"] is False and rejected["error"]["code"] == "forbidden"
+    assert not store.list_mcp_keys("viewer")
+    issued = issue("owner")
+    assert issued["ok"] is True
+    assert issued["result"]["account"] == "owner" and issued["result"]["scope"] == "@all"
     assert issued["result"]["key"]
     key_id = issued["result"]["key_id"]
 
-    listing = client.post(
-        "/api/execute", headers=headers, json={"command": "mcp-token.list", "args": {}}
-    ).json()
-    assert [row["key_id"] for row in listing["result"]["keys"]] == [key_id]
+    viewer = _owner_headers(client, username="viewer", password="viewer-pass-1")
+    for actor, expected in ((headers, [key_id]), (viewer, [])):
+        listing = client.post(
+            "/api/execute", headers=actor, json={"command": "mcp-token.list", "args": {}}
+        ).json()
+        assert [row["key_id"] for row in listing["result"]["keys"]] == expected
 
     revoked = client.post(
         "/api/execute",
@@ -734,19 +725,15 @@ def test_root_status_and_audit_through_execute(env):
         "/api/execute", headers=headers, json={"command": "root.status", "args": {}}
     ).json()
     assert status["ok"] is True, status
-    assert status["result"]["version"] == "1.0.2"
+    assert status["result"]["version"] == "1.1.1"
 
     audit = client.post(
         "/api/execute",
         headers=headers,
         json={"command": "root.audit", "args": {"limit": 5, "verify": True}},
     ).json()
-    assert audit["ok"] is True, audit
-    document = audit["result"]
-    assert isinstance(document["entries"], list)
-    assert document["total"] >= 0
-    verified = document.get("verified")
-    assert isinstance(verified, dict) and verified["ok"] is True
+    assert audit["error"]["code"] == "permission_denied"
+    assert not audit.get("result") and not audit.get("receipt_id")
 
 
 def test_module_pages_endpoint(env):
@@ -780,7 +767,7 @@ def test_module_pages_endpoint(env):
     assert "Modules" in shell.text
 
 
-def test_elevated_tickets_and_account_create_ticket(env):
+def test_elevated_tickets_and_account_reset_ticket(env):
     root, accounts, client = env
     headers = _owner_headers(client)
 
@@ -801,73 +788,66 @@ def test_elevated_tickets_and_account_create_ticket(env):
     assert body["purpose"] == "library-installer.install"
     assert body["expires_at"]
 
-    denied = client.post(
-        "/api/execute",
-        headers=headers,
-        json={"command": "account.create", "args": {"name": "eve", "role": "agent"}},
-    ).json()
-    assert denied["ok"] is False
-    assert denied["exit_code"] == 3
-    assert denied["error"]["code"] == "ticket_required"
-    assert not any(row.get("username") == "eve" for row in accounts.list())
+    viewer = _owner_headers(client, username="viewer", password="viewer-pass-1")
+    for name, args in (("account.create", {"name": "eve", "role": "agent"}),
+                       ("account.disable", {"name": "viewer"})):
+        blocked = client.post("/api/execute", headers=headers, json={
+            "command": name, "args": args, "ticket": body["ticket"],
+        })
+        assert blocked.status_code == 403 and blocked.json()["error"]["code"] == "permission_denied"
+        assert {a["username"] for a in accounts.list()} == {"owner", "viewer"}
 
+    reset = {"command": "account.reset", "args": {"name": "viewer"}}
+    refused = client.post("/api/execute", headers=viewer, json=reset)
+    assert refused.status_code == 403 and refused.json()["error"]["code"] == "permission_denied"
     wrong_purpose = client.post(
-        "/api/execute",
-        headers=headers,
-        json={"command": "account.create", "args": {"name": "eve", "role": "agent"}, "ticket": body["ticket"]},
+        "/api/execute", headers=headers, json={**reset, "ticket": body["ticket"]},
     ).json()
     assert wrong_purpose["ok"] is False
-    assert not any(row.get("username") == "eve" for row in accounts.list())
+    assert wrong_purpose["error"]["code"] == "ticket_binding_mismatch"
+    assert client.get("/api/catalog", headers=viewer).status_code == 200
 
-    create_ticket = accounts.issue_elevated("owner", "account.create")["token"]
-    created = client.post(
-        "/api/execute",
-        headers=headers,
-        json={"command": "account.create", "args": {"name": "eve", "role": "agent"}, "ticket": create_ticket},
-    ).json()
-    assert created["ok"] is True, created
-    assert any(row.get("username") == "eve" for row in accounts.list())
-    assert "one-time password for 'eve':" in created["console"]["stderr"]
-
-    viewer = _owner_headers(client, username="viewer", password="viewer-pass-1")
-    refused = client.post(
-        "/api/execute",
-        headers=viewer,
-        json={"command": "account.create", "args": {"name": "mallory", "role": "agent"}},
+    confirmed = client.post(
+        "/api/elevated", headers=headers, json={"password": "owner-pass-1", "purpose": "account.reset"}
     )
-    assert refused.status_code == 403
-    assert refused.json()["error"]["code"] == "permission_denied"
+    assert confirmed.status_code == 200
+    done = client.post(
+        "/api/execute", headers=headers, json={**reset, "ticket": confirmed.json()["ticket"]},
+    ).json()
+    assert done["ok"] is True
+    assert "one-time password for 'viewer':" in done["console"]["stderr"]
+    assert client.get("/api/catalog", headers=viewer).status_code == 401
 
 
 def test_trial_downloads(env, tmp_path, monkeypatch):
     root, _, client = env
     releases = tmp_path / "releases"
     releases.mkdir()
-    (releases / "operon-0.0.0-9-windows-x86_64.zip").write_bytes(b"windows-package")
-    (releases / "operon-0.0.0-9-linux-x86_64.tar.gz").write_bytes(b"linux-package")
-    (releases / "operon-0.0.0-9-windows-x64-setup.exe").write_bytes(b"windows-exe")
-    monkeypatch.setenv("OPERON_RELEASES_DIR", str(releases))
+    (releases / "operonsi-0.0.0-9-windows-x86_64.zip").write_bytes(b"windows-package")
+    (releases / "operonsi-0.0.0-9-linux-x86_64.tar.gz").write_bytes(b"linux-package")
+    (releases / "operonsi-0.0.0-9-windows-x64-setup.exe").write_bytes(b"windows-exe")
+    monkeypatch.setenv("OPERONSI_RELEASES_DIR", str(releases))
 
     listing = client.get("/api/downloads").json()
     assert listing["schema"] == "downloads/1"
     names = {row["name"] for row in listing["files"]}
     assert names == {
-        "operon-0.0.0-9-windows-x86_64.zip",
-        "operon-0.0.0-9-linux-x86_64.tar.gz",
-        "operon-0.0.0-9-windows-x64-setup.exe",
+        "operonsi-0.0.0-9-windows-x86_64.zip",
+        "operonsi-0.0.0-9-linux-x86_64.tar.gz",
+        "operonsi-0.0.0-9-windows-x64-setup.exe",
     }
     platforms = {row["platform"] for row in listing["files"]}
     assert platforms == {"windows", "linux"}
 
     page = client.get("/downloads")
     assert page.status_code == 200
-    assert "operon-0.0.0-9-windows-x86_64.zip" in page.text
+    assert "operonsi-0.0.0-9-windows-x86_64.zip" in page.text
 
-    exe = client.get("/downloads/operon-0.0.0-9-windows-x64-setup.exe")
+    exe = client.get("/downloads/operonsi-0.0.0-9-windows-x64-setup.exe")
     assert exe.status_code == 200
     assert exe.content == b"windows-exe"
 
-    payload = client.get("/downloads/operon-0.0.0-9-windows-x86_64.zip")
+    payload = client.get("/downloads/operonsi-0.0.0-9-windows-x86_64.zip")
     assert payload.status_code == 200
     assert payload.content == b"windows-package"
     assert client.get("/downloads/missing.zip").status_code >= 400
@@ -876,26 +856,26 @@ def test_trial_downloads(env, tmp_path, monkeypatch):
 
 def test_portable_downloads_list_each_available_cpu_and_stream_the_indexed_bytes(tmp_path, monkeypatch, inputs):
     import hashlib
-    from operon.serve import create_gateway
+    from operonsi.serve import create_gateway
 
-    monkeypatch.delenv("OPERON_RELEASES_DIR", raising=False)
+    monkeypatch.delenv("OPERONSI_RELEASES_DIR", raising=False)
     releases = tmp_path / "解压版"
     releases.mkdir()
     names = {
-        "operon-1.0.0-portable-windows-x86_64.zip": "windows",
-        "operon-1.0.0-portable-linux-x86_64.tar.gz": "linux",
+        "operonsi-1.0.0-portable-windows-x86_64.zip": "windows",
+        "operonsi-1.0.0-portable-linux-x86_64.tar.gz": "linux",
     }
     unpublished = {
-        "operon-1.0.0-portable-macos-x86_64.tar.gz",
-        "operon-1.0.0-portable-macos-arm64.tar.gz",
-        "operon-1.0.0-34-MacOS-arm64.zip",
-        "operon-1.0.0-macos-x86_64.tgz",
+        "operonsi-1.0.0-portable-macos-x86_64.tar.gz",
+        "operonsi-1.0.0-portable-macos-arm64.tar.gz",
+        "operonsi-1.0.0-34-MacOS-arm64.zip",
+        "operonsi-1.0.0-macos-x86_64.tgz",
     }
-    names[WHEEL.name] = "any"
-    names["operon_studio-1.1.0-py3-none-any.whl"] = "any"
+    unpublished.add(WHEEL.name)
+    names["operonsi_studio-1.1.1-py3-none-any.whl"] = "any"
     for name in names.keys() | unpublished:
         (releases / name).write_bytes((inputs / WHEEL).read_bytes() if name == WHEEL.name else name.encode("ascii"))
-    (releases / "operon-0.0.0-99-windows-x86_64.zip").write_bytes(b"old")
+    (releases / "operonsi-0.0.0-99-windows-x86_64.zip").write_bytes(b"old")
     (releases / "unrelated.zip").write_bytes(b"other")
     with TestClient(create_gateway(tmp_path / "one", releases_dir=releases)) as first:
         rows = first.get("/api/downloads").raise_for_status().json()["files"]
@@ -903,6 +883,7 @@ def test_portable_downloads_list_each_available_cpu_and_stream_the_indexed_bytes
         for lang in ("zh", "en"):
             html = first.get("/downloads?lang=" + lang).raise_for_status().text
             assert "macos" not in html.lower()
+            assert WHEEL.name not in html
             for name in names:
                 assert f'href="/downloads/{name}"' in html
         for name in unpublished:
@@ -917,26 +898,26 @@ def test_portable_downloads_list_each_available_cpu_and_stream_the_indexed_bytes
 
 
 def test_numbered_setup_and_independent_cpu_builds_do_not_hide_portable_archives(tmp_path):
-    from operon.serve import create_gateway
+    from operonsi.serve import create_gateway
 
     directory = tmp_path / "releases"
     directory.mkdir()
     expected = {
-        "operon-1.0.0-34-windows-x64-setup.exe",
-        "operon-1.0.0-33-windows-x86_64.zip",
-        "operon-1.0.0-portable-windows-x86_64.zip",
-        "operon-1.0.0-portable-linux-x86_64.tar.gz",
-        "operon-1.0.1-portable-linux-arm64.tar.gz",
+        "operonsi-1.0.0-34-windows-x64-setup.exe",
+        "operonsi-1.0.0-33-windows-x86_64.zip",
+        "operonsi-1.0.0-portable-windows-x86_64.zip",
+        "operonsi-1.0.0-portable-linux-x86_64.tar.gz",
+        "operonsi-1.0.1-portable-linux-arm64.tar.gz",
     }
     unpublished = {
-        "operon-1.0.0-portable-macos-x86_64.tar.gz",
-        "operon-1.0.1-portable-macos-arm64.tar.gz",
-        "operon-1.0.0-portable-macos-arm64.tar.gz",
+        "operonsi-1.0.0-portable-macos-x86_64.tar.gz",
+        "operonsi-1.0.1-portable-macos-arm64.tar.gz",
+        "operonsi-1.0.0-portable-macos-arm64.tar.gz",
     }
     older = {
-        "operon-1.0.0-9-windows-x64-setup.exe",
-        "operon-1.0.0-9-windows-x86_64.zip",
-        "operon-1.0.0-portable-linux-arm64.tar.gz",
+        "operonsi-1.0.0-9-windows-x64-setup.exe",
+        "operonsi-1.0.0-9-windows-x86_64.zip",
+        "operonsi-1.0.0-portable-linux-arm64.tar.gz",
     }
     for name in expected | older | unpublished:
         (directory / name).write_bytes(b"package")
@@ -953,18 +934,18 @@ def test_numbered_setup_and_independent_cpu_builds_do_not_hide_portable_archives
                 assert writable not in row
                 assert not any(link in row for link in ("./tables", ".\\tables.cmd", "Quickstart", "使用示例"))
             assert "Python 3.12+" in html
-        (directory / "operon-1.0.0-portable-windows-x86_64.zip").unlink()
+        (directory / "operonsi-1.0.0-portable-windows-x86_64.zip").unlink()
         assert "studio.cmd" not in web.get("/downloads").raise_for_status().text
 
 
 def test_downloads_reject_links_and_non_packages(tmp_path):
-    from operon.serve import create_gateway
+    from operonsi.serve import create_gateway
 
     directory = tmp_path / "releases"
     directory.mkdir()
     outside = tmp_path / "outside.zip"
     outside.write_bytes(b"outside")
-    link = directory / "operon-1.0.0-portable-windows-x86_64.zip"
+    link = directory / "operonsi-1.0.0-portable-windows-x86_64.zip"
     try:
         link.symlink_to(outside)
     except OSError as exc:
@@ -975,10 +956,10 @@ def test_downloads_reject_links_and_non_packages(tmp_path):
 
 
 def test_download_directories_belong_to_a_single_gateway(tmp_path, monkeypatch):
-    from operon.serve import create_gateway
+    from operonsi.serve import create_gateway
 
-    monkeypatch.delenv("OPERON_RELEASES_DIR", raising=False)
-    name = "operon-1.0.0-34-linux-x86_64.tar.gz"
+    monkeypatch.delenv("OPERONSI_RELEASES_DIR", raising=False)
+    name = "operonsi-1.0.0-34-linux-x86_64.tar.gz"
     apps = []
     for index in ("first", "second"):
         directory = tmp_path / index
@@ -1004,9 +985,11 @@ def test_studio_shell_ids_are_defined() -> None:
     js = (studio / "app.js").read_text(encoding="utf-8")
     ids = set(re.findall(r'\$\("#([A-Za-z0-9_-]+)"\)', js))
     defined = set(re.findall(r'id="([A-Za-z0-9_-]+)"', html + js))
+    defined.update(re.findall(r'\.id\s*=\s*"([A-Za-z0-9_-]+)"', js))
     template = js.split("function retentionControl(prefix) {", 1)[1].split("\n}", 1)[0]
     for prefix in re.findall(r'retentionControl\("([A-Za-z0-9_-]+)"\)', js):
         defined.update(re.findall(r'id="([A-Za-z0-9_-]+)"', template.replace("${prefix}", prefix)))
+    defined.update(re.findall(r'serverFileControl\("([A-Za-z0-9_-]+)"\)', js))
     missing = sorted(ids - defined)
     assert not missing, f"app.js references undefined element ids: {missing}"
 

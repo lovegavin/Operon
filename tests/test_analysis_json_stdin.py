@@ -10,7 +10,7 @@ import sys
 import pytest
 from fastapi.testclient import TestClient
 
-from operon import root_cli
+from operonsi import root_cli
 from src.web.v0 import create_app
 from test_analysis_stdio_live import SOURCE, live_root, stdio
 from test_analysis_surfaces import provisioned
@@ -35,7 +35,7 @@ def _pipe(base, *args, data):
 
 def _dual_graph():
     def group(column):
-        return {"id": column, "operator": {"library_id": "tables", "library_version": "1.4.1", "operator_id": "table.group"},
+        return {"id": column, "operator": {"library_id": "tables", "library_version": "1.4.2", "operator_id": "table.group"},
                 "inputs": {"csv": "input." + column}, "params": {"group": "门店", "value": "金额"}}
 
     return {"graph_id": "accounts", "name": "分店收支",

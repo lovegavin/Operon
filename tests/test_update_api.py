@@ -7,7 +7,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from operon import updates
+from operonsi import updates
 from src.web.update_api import mount_updates
 
 
@@ -35,7 +35,7 @@ UNAVAILABLE = {
     'current_version': '5.12.26',
     'channel': 'stable',
     'release_tag': 'v5.12.26',
-    'message': 'Operon Studio 5.12.26 is available (installed 5.12.25).',
+    'message': 'OperonSI Studio 5.12.26 is available (installed 5.12.25).',
 }
 
 
@@ -62,14 +62,14 @@ def test_check_forwards_channel_and_refresh(monkeypatch, client):
 
 def test_check_explains_a_disabled_update_channel(monkeypatch, client):
     def refuse(**kwargs):
-        raise updates.UpdatesDisabled('Updates are switched off by OPERON_UPDATES.')
+        raise updates.UpdatesDisabled('Updates are switched off by OPERONSI_UPDATES.')
 
     monkeypatch.setattr(updates, 'check', refuse)
     response = client.get('/api/updates/check')
     assert response.status_code == 409
     error = response.json()['error']
     assert error['code'] == 'updates_disabled'
-    assert 'OPERON_UPDATES' in error['message']
+    assert 'OPERONSI_UPDATES' in error['message']
 
 
 def test_download_reports_the_prepared_installer(monkeypatch, client):

@@ -5,9 +5,9 @@ import re
 from pathlib import Path
 
 try:
-    from operon_sdk import FileArtifact, Step, StepError
+    from operonsi_sdk import FileArtifact, Step, StepError
 except ImportError:  # legacy application (<=3.1.0)
-    from operon_sdk import FileArtifact, Step, StepError
+    from operonsi_sdk import FileArtifact, Step, StepError
 
 from src.task.step.steps import _vcf_transform as tx
 from src.task.step.steps import _vcf_utils as vcf
@@ -50,7 +50,7 @@ def _recount(gts, info_fields):
 
 
 class VcfNormalizeStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'vcf_normalize.parameters.json'
     definition = {
         'protocol_revision': '1.0',

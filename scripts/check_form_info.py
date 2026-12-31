@@ -1,6 +1,6 @@
 """Developer checks for the vocabulary in docs/protocol/form-info.md."""
 
-from operon._form_info import catalog
+from operonsi._form_info import catalog
 
 _KEYS = catalog()
 _RESERVED = frozenset(key for key, definition in _KEYS.items() if definition["axis"] is None)
@@ -101,8 +101,8 @@ def check_writes(form, *, inherited=(), selected=()):
 
 def review_keywords(operators, definitions):
     """Index exact bindings. Only computation operators determine membership."""
-    from operon import form_info_help
-    from operon.graphs.bindings import form_counts
+    from operonsi import form_info_help
+    from operonsi.graphs.bindings import form_counts
 
     forward, reverse, formats = {}, {}, {}
     for op in operators:
@@ -134,20 +134,28 @@ def official_review():
     import tempfile
     from pathlib import Path
 
-    from operon import analysis
-    from operon.libraries import install_library
-    from scripts.build_studio_libraries import BUILDERS
+    from operonsi.analysis_catalog import select
+    from operonsi.capsules.interpreter import check_trusted
+    from operonsi.libraries import install_library
+    from scripts.build_studio_libraries import BUILDERS, builder_wheel
 
     with tempfile.TemporaryDirectory() as root:
         folder = Path(root)
+        expected = set()
         for library in BUILDERS:
-            install_library(folder / "data", library.build(folder / "wheels"))
-        listing = analysis.discover(data=folder / "data")
-        tables = listing["table_library"]
-        if (tables["state"] != "ready" or listing.get("unsupported_operators") or listing.get("ambiguous_operators")
-                or set(tables["operators"]) != {p.parent.name for p in analysis.TABLES.glob("*/operator.json")}):
+            filename = builder_wheel(library)
+            wheel = library.build(folder / "wheels")
+            if wheel != folder / "wheels" / filename:
+                raise ValueError("Unexpected official library wheel")
+            entry = install_library(folder / "data", wheel)
+            expected.add((entry["name"], entry["version"]))
+        # Only the verified builds belong to this review. A checkout may have local fixtures.
+        operators, _, conflicts = select(folder / "data", {}, building=True)
+        if (conflicts or {key[:2] for key in operators} != expected
+                or any("validation.json" not in operators.companions[key] for key in operators)):
             raise ValueError("Incomplete or unverified official catalog")
-        return review_keywords(listing["operators"], catalog())
+        check_trusted(operators)
+        return review_keywords((declaration for declaration, _ in operators.values()), catalog())
 
 
 if __name__ == "__main__":

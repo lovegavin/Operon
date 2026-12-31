@@ -12,7 +12,7 @@ import threading
 import time
 import uuid
 
-from operon.run_log import append_event
+from operonsi.run_log import append_event
 
 from .graph import GraphError, compile_graph
 from .models import Graph
@@ -99,7 +99,7 @@ class Settings:
     worker_python: str | None = None
     library_root: Path | None = None
     # Trusted browser origins; empty means loopback only. ``allow_remote`` is the
-    # explicit ``operon serve --allow-remote`` opt-in, never a default.
+    # explicit ``operonsi serve --allow-remote`` opt-in, never a default.
     allowed_origins: tuple = ()
     allow_remote: bool = False
 
@@ -109,18 +109,18 @@ class JobService:
         self.settings, self.base_catalog = settings, catalog
         self.pool = pool
         self._pool_principal = principal
-        self._configured_engine_mode = (os.environ.get('OPERON_ENGINE_MODE') or
+        self._configured_engine_mode = (os.environ.get('OPERONSI_ENGINE_MODE') or
                                         settings.engine_mode or ('legacy' if settings.testing else 'pool'))
-        self.pool_address = None if pool is not None else (os.environ.get('OPERON_POOL_ADDRESS') or
+        self.pool_address = None if pool is not None else (os.environ.get('OPERONSI_POOL_ADDRESS') or
                                                          settings.pool_address)
-        self.pool_token = (os.environ.get('OPERON_POOL_TOKEN') or
+        self.pool_token = (os.environ.get('OPERONSI_POOL_TOKEN') or
                            settings.pool_token)
         self.pool_managed = (pool is None and not self.pool_address and
                              self._configured_engine_mode in ('auto', 'pool'))
         self.pool_remote = pool is None and (bool(self.pool_address) or self.pool_managed)
-        self.pool_principal = (os.environ.get('OPERON_POOL_PRINCIPAL') or
+        self.pool_principal = (os.environ.get('OPERONSI_POOL_PRINCIPAL') or
                                settings.pool_principal or
-                               os.environ.get('OPERON_ENGINE_PRINCIPAL') or
+                               os.environ.get('OPERONSI_ENGINE_PRINCIPAL') or
                                getpass.getuser())
         self.pool_client = None
         self.pool_session_id = None
@@ -131,17 +131,17 @@ class JobService:
         if settings.input_roots is None:
             settings.input_roots = list(dict.fromkeys([self.root, (settings.code_root or self.root).resolve()]))
         self.directory = settings.data_dir.resolve()
-        from operon.plugins import PluginManager
+        from operonsi.plugins import PluginManager
         self.plugins = PluginManager(self.directory, manifest_only=settings.manifest_only_registry,
                                      python=settings.worker_python,
                                      library_root=settings.library_root)
         self._start_base_library_bootstrap()
         try:
-            from operon.library_install import ensure_environments
+            from operonsi.library_install import ensure_environments
             ensure_environments(self.plugins)
         except Exception as error:
             print(f"warning: could not restore library environments: {error}", file=sys.stderr)
-        from operon.dependencies import DependencySession
+        from operonsi.dependencies import DependencySession
         self.dependencies = DependencySession(self.plugins)
         self.dependencies.sync(self.plugins.state())
         self.catalog = self.plugins.extend_catalog(catalog)
@@ -181,10 +181,10 @@ class JobService:
             self.environment_error = None
             self.environment_guard = self._open_environment_guard()
             self._wrap_environment_mutations()
-            from operon.pool_service import PoolClient
+            from operonsi.pool_service import PoolClient
             try:
                 if self.pool_managed:
-                    from operon.managed_pool import ManagedPoolClient
+                    from operonsi.managed_pool import ManagedPoolClient
                     self.pool_client = ManagedPoolClient(settings, principal=self.pool_principal)
                 else:
                     host, port = self.pool_address.rsplit(':', 1)
@@ -210,8 +210,8 @@ class JobService:
 
     def _open_environment_guard(self):
         try:
-            from operon.engine.environment import EnvironmentGuard
-            path = os.environ.get('OPERON_ENVIRONMENT_GATE')
+            from operonsi.engine.environment import EnvironmentGuard
+            path = os.environ.get('OPERONSI_ENVIRONMENT_GATE')
             if not path:
                 if self.admission is None:
                     path = self.directory / 'environment-gate.json'
@@ -230,7 +230,7 @@ class JobService:
         therefore share one exclusion domain.  The code root is intentionally
         excluded from the identity.
         """
-        from operon.engine.environment import environment_identity
+        from operonsi.engine.environment import environment_identity
         lock = plugins_lock
         if lock is None:
             try:
@@ -241,7 +241,7 @@ class JobService:
         try:
             python = self.plugins.python_for(lock or {})
         except Exception as exc:
-            from operon.engine.environment import EnvironmentGuardError
+            from operonsi.engine.environment import EnvironmentGuardError
             raise EnvironmentGuardError('Cannot resolve the execution interpreter for environment locking') from exc
         return environment_identity(
             python or sys.executable)
@@ -271,14 +271,14 @@ class JobService:
         path already holds - that deadlocked every library install for a full
         client timeout while the pool had not seen this workspace yet.
         """
-        from operon import managed_pool
-        from operon.engine.environment import EnvironmentGuard
-        path = os.environ.get('OPERON_ENVIRONMENT_GATE')
+        from operonsi import managed_pool
+        from operonsi.engine.environment import EnvironmentGuard
+        path = os.environ.get('OPERONSI_ENVIRONMENT_GATE')
         if not path:
             try:
                 admission, _ = managed_pool.locations(self.settings)
             except Exception:  # noqa: BLE001 - fall back to the documented default
-                admission = Path.home() / '.operon' / 'admission' / socket.gethostname()
+                admission = Path.home() / '.operonsi' / 'admission' / socket.gethostname()
             path = Path(admission).parent / 'environment-gate.json'
         return EnvironmentGuard(path)
 
@@ -292,10 +292,10 @@ class JobService:
 
     def _open_engine(self, settings):
         """Open the historical journal without claiming or scheduling work."""
-        if os.environ.get('OPERON_ENGINE_DISABLE', '').strip().lower() in ('1', 'true', 'yes'):
+        if os.environ.get('OPERONSI_ENGINE_DISABLE', '').strip().lower() in ('1', 'true', 'yes'):
             return None
         try:
-            from operon.engine.facade import EngineRuntime
+            from operonsi.engine.facade import EngineRuntime
             runtime = EngineRuntime.open(
                 data_dir=settings.engine_dir,
                 workspace_root=self.root, admission=self.admission,
@@ -390,7 +390,7 @@ class JobService:
                 with self._refresh_guard:
                     self._refreshing = False
 
-        threading.Thread(target=work, name="operon-catalog-refresh", daemon=True).start()
+        threading.Thread(target=work, name="operonsi-catalog-refresh", daemon=True).start()
         return True
 
     def _journal_run(self, job):
@@ -495,7 +495,7 @@ class JobService:
                 raise error from exc
 
     def launch(self, graph: Graph, *, request_id=None, principal=None):
-        from operon.documents import capsule_required
+        from operonsi.documents import capsule_required
         raise capsule_required()
 
     def _shadow_decision(self, job):
@@ -510,8 +510,8 @@ class JobService:
         if engine is None or getattr(engine, 'store', None) is None or self._engine_journal is None:
             return
         try:
-            from operon.engine.contracts import ResourceRequest
-            from operon.engine.policy import Demand, Usage, aggregate, select_ready
+            from operonsi.engine.contracts import ResourceRequest
+            from operonsi.engine.policy import Demand, Usage, aggregate, select_ready
             allocation = job['allocation']
             demand = Demand(
                 key=job['id'], principal=engine.principal, project='default',
@@ -560,7 +560,7 @@ class JobService:
                 print(f'warning: could not install the bundled base library: {error}',
                       file=sys.stderr)
 
-        thread = threading.Thread(target=_run, name='operon-base-library', daemon=True)
+        thread = threading.Thread(target=_run, name='operonsi-base-library', daemon=True)
         thread.start()
         self._base_bootstrap_thread = thread
 
@@ -585,7 +585,7 @@ class JobService:
         # or a delete leaves a valid marker behind and an empty palette).
         if state.get('libraries'):
             return
-        from operon.library_install import install_library
+        from operonsi.library_install import install_library
         try:
             result = install_library(self.plugins, bundles[-1])
         except Exception as error:  # a base library must never block startup
@@ -598,7 +598,7 @@ class JobService:
                                     'library': result.get('library')}), encoding='utf-8')
 
     def _start_coordinated(self, job_id, attempt_id, committed):
-        from operon.documents import capsule_required
+        from operonsi.documents import capsule_required
         raise capsule_required()
 
     def resources(self):
@@ -722,7 +722,7 @@ class JobService:
             raise ValueError('Invalid result path')
         if not io_path(path).is_file():
             raise KeyError('Result file does not exist')
-        from operon.bytecode import filesystem_path
+        from operonsi.bytecode import filesystem_path
         return Path(filesystem_path(path))
 
     def result_file(self, key, relative):
@@ -1010,7 +1010,7 @@ class JobService:
         run = self._journal_run(job)
         if not run or run.get('revision') is None:
             raise GraphError("无法确认原调度记录，请在原服务停止。")
-        from operon.engine.contracts import StaleRevisionError
+        from operonsi.engine.contracts import StaleRevisionError
         try:
             self.engine.store.request_cancel(job['id'], expected_revision=run['revision'],
                                              reason='public cancel request')
@@ -1075,7 +1075,7 @@ class JobService:
         # Validate containment before using Windows' extended I/O path. A cache
         # directory can be renamed successfully past MAX_PATH while ordinary
         # stat/open subsequently report that the existing payload is absent.
-        from operon.bytecode import filesystem_path
+        from operonsi.bytecode import filesystem_path
         path = Path(filesystem_path(path))
         if not path.is_file():
             raise KeyError("产物文件不可用。")

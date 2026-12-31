@@ -7,14 +7,14 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from operon import gateway
-from operon.run_lease import TreeInstanceRunning, TreeLease
-from operon.tree_registry import TreeRegistry
+from operonsi import gateway
+from operonsi.run_lease import TreeInstanceRunning, TreeLease
+from operonsi.tree_registry import TreeRegistry
 from src.web.api import create_app
 from src.web.service import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
-ENTRY = "Operon Studio.exe"
+ENTRY = "OperonSI Studio.exe"
 
 
 def payload_zip(tmp_path, name, data):

@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Read preprocessing: quality and adapter trimming with deduplication",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/read_preprocessing",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/read_preprocessing",
     "nodes": [
       {
         "id": "reads",
@@ -30,7 +30,7 @@
         "id": "fastq_quality_trim_1",
         "kind": "operator",
         "operator": "fastq_quality_trim",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "fastq_quality_trim",
         "position": {
@@ -50,7 +50,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -75,7 +75,7 @@
         "id": "fastq_adapter_trim_3",
         "kind": "operator",
         "operator": "fastq_adapter_trim",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "fastq_adapter_trim",
         "position": {
@@ -96,7 +96,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -121,7 +121,7 @@
         "id": "fastq_deduplicate_5",
         "kind": "operator",
         "operator": "fastq_deduplicate",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "fastq_deduplicate",
         "position": {
@@ -140,7 +140,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

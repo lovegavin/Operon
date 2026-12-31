@@ -42,7 +42,7 @@ from src.task.step.steps._plot_helpers import save_figure, setup_style, figure_r
 
 class BoxplotStep(Step):
     """Boxplot of one value column split by groups."""
-    provider = 'operon-plots'
+    provider = 'operonsi-plots'
     parameters_file = 'boxplot.parameters.json'
     definition = {
         'protocol_revision': '1.0',

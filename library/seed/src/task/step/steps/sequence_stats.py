@@ -35,7 +35,7 @@ _STAT_LABELS = ("length", "gc", "n_ratio", "valid_ratio")
 
 class SequenceStatsStep(Step):
     """Per-sequence length, GC and N content for any sequence-codes Form."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'sequence_stats.parameters.json'
     definition = {'protocol_version': 1, 'protocol_revision': '1.0', 'required_assets': [],
      'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form', 'file_artifact'], 'metadata': {}}],

@@ -1,5 +1,5 @@
 """A quarantined attempt must not charge pool capacity forever."""
-from operon.engine.contracts import AttemptState
+from operonsi.engine.contracts import AttemptState
 from test_engine_pool import LongExecutor, make, submit
 
 
@@ -11,7 +11,7 @@ def quarantine(store, attempt_id, *, pid=999999):
 
 
 def test_a_dead_quarantined_worker_releases_its_lease(tmp_path, monkeypatch):
-    monkeypatch.setattr('operon.engine.coordinator.ABANDON_AFTER_SECONDS', 0.0)
+    monkeypatch.setattr('operonsi.engine.coordinator.ABANDON_AFTER_SECONDS', 0.0)
     executor = LongExecutor()
     store, _, coordinator, _ = make(tmp_path, executor=executor)
     try:
@@ -32,8 +32,8 @@ def test_a_dead_quarantined_worker_releases_its_lease(tmp_path, monkeypatch):
 
 
 def test_a_live_quarantined_worker_keeps_its_lease(tmp_path, monkeypatch):
-    monkeypatch.setattr('operon.engine.coordinator.ABANDON_AFTER_SECONDS', 0.0)
-    monkeypatch.setattr('operon.engine.coordinator.identity_alive', lambda process: True)
+    monkeypatch.setattr('operonsi.engine.coordinator.ABANDON_AFTER_SECONDS', 0.0)
+    monkeypatch.setattr('operonsi.engine.coordinator.identity_alive', lambda process: True)
     executor = LongExecutor()
     store, _, coordinator, _ = make(tmp_path, executor=executor)
     try:

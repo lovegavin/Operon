@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from operon import installation
+from operonsi import installation
 
 
 def _legacy_library(version: Path, name: str = "imported-1") -> Path:
@@ -17,8 +17,8 @@ def _legacy_library(version: Path, name: str = "imported-1") -> Path:
 
 
 def test_desktop_version_tree_uses_the_stable_data_root(tmp_path, monkeypatch):
-    monkeypatch.delenv("OPERON_STABLE_ROOT", raising=False)
-    app = tmp_path / "Operon Studio"
+    monkeypatch.delenv("OPERONSI_STABLE_ROOT", raising=False)
+    app = tmp_path / "OperonSI Studio"
     version = app / "versions" / "6.0.0-abc"
     legacy = _legacy_library(version)
 
@@ -32,24 +32,24 @@ def test_desktop_version_tree_uses_the_stable_data_root(tmp_path, monkeypatch):
 
 def _locator(root: Path, product=None) -> Path:
     record = {"schema_version": 1, "isolated": True,
-              "profile_id": "a" * 32, "product": "Operon"}
+              "profile_id": "a" * 32, "product": "OperonSI"}
     if product is not None:
         record["product"] = product
-    path = root / "operon-install.json"
+    path = root / "operonsi-install.json"
     path.write_text(json.dumps(record), encoding="utf-8")
     return path
 
 
 def test_locator_product_names_are_normalized(tmp_path):
-    app = tmp_path / "Operon Studio"
+    app = tmp_path / "OperonSI Studio"
     app.mkdir()
     locator = _locator(app)
-    assert installation.profile_namespace(app) == ".operon"
+    assert installation.profile_namespace(app) == ".operonsi"
     assert installation.profile_id(app) == "a" * 32
 
     locator.unlink()
-    _locator(app, "Operon")
-    assert installation.profile_namespace(app) == ".operon"
+    _locator(app, "OperonSI")
+    assert installation.profile_namespace(app) == ".operonsi"
 
     locator.unlink()
     _locator(app, "something-else")
@@ -58,8 +58,8 @@ def test_locator_product_names_are_normalized(tmp_path):
 
 
 def test_managed_code_tree_uses_managed_data(tmp_path, monkeypatch):
-    monkeypatch.delenv("OPERON_STABLE_ROOT", raising=False)
-    managed = tmp_path / "Operon" / "managed-v1"
+    monkeypatch.delenv("OPERONSI_STABLE_ROOT", raising=False)
+    managed = tmp_path / "OperonSI" / "managed-v1"
     code = managed / "code-1234"
     _legacy_library(code, "remote-1")
 
@@ -71,7 +71,7 @@ def test_managed_code_tree_uses_managed_data(tmp_path, monkeypatch):
 
 def test_explicit_stable_root_override(tmp_path, monkeypatch):
     stable = tmp_path / "stable-data"
-    monkeypatch.setenv("OPERON_STABLE_ROOT", str(stable))
+    monkeypatch.setenv("OPERONSI_STABLE_ROOT", str(stable))
     version = tmp_path / "app" / "versions" / "6.0.0-abc"
     (version / "runtime").mkdir(parents=True)
     _legacy_library(version, "override-1")
@@ -81,7 +81,7 @@ def test_explicit_stable_root_override(tmp_path, monkeypatch):
 
 
 def test_workspace_defaults_to_the_sibling_of_the_app_root(tmp_path, monkeypatch):
-    monkeypatch.delenv("OPERON_STABLE_ROOT", raising=False)
+    monkeypatch.delenv("OPERONSI_STABLE_ROOT", raising=False)
     version = tmp_path / "app" / "versions" / "6.0.0-abc"
     version.mkdir(parents=True)
     sibling = tmp_path / "workspace"
@@ -93,8 +93,8 @@ def test_workspace_defaults_to_the_sibling_of_the_app_root(tmp_path, monkeypatch
 
 
 def test_sibling_workspace_resolves(tmp_path, monkeypatch):
-    monkeypatch.delenv("OPERON_STABLE_ROOT", raising=False)
-    app = tmp_path / "Operon Studio"
+    monkeypatch.delenv("OPERONSI_STABLE_ROOT", raising=False)
+    app = tmp_path / "OperonSI Studio"
     version = app / "versions" / "6.0.0-abc"
     version.mkdir(parents=True)
     (app / "data").mkdir()
@@ -109,7 +109,7 @@ def test_sibling_workspace_resolves(tmp_path, monkeypatch):
 
 
 def test_workspace_outside_the_installation_parent_is_rejected(tmp_path, monkeypatch):
-    monkeypatch.delenv("OPERON_STABLE_ROOT", raising=False)
+    monkeypatch.delenv("OPERONSI_STABLE_ROOT", raising=False)
     app = tmp_path / "app"
     version = app / "versions" / "6.0.0-abc"
     version.mkdir(parents=True)
@@ -125,8 +125,8 @@ def test_workspace_outside_the_installation_parent_is_rejected(tmp_path, monkeyp
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permissions required to force a migration failure")
 def test_failed_library_migration_keeps_both_trees(tmp_path, monkeypatch):
-    monkeypatch.delenv("OPERON_STABLE_ROOT", raising=False)
-    app = tmp_path / "Operon Studio"
+    monkeypatch.delenv("OPERONSI_STABLE_ROOT", raising=False)
+    app = tmp_path / "OperonSI Studio"
     version = app / "versions" / "6.0.0-abc"
     legacy = _legacy_library(version)
     stable = app / "data" / "library"
@@ -143,7 +143,7 @@ def test_failed_library_migration_keeps_both_trees(tmp_path, monkeypatch):
 
 
 def test_repeated_resolution_does_not_recopy_the_library(tmp_path, monkeypatch):
-    monkeypatch.delenv("OPERON_STABLE_ROOT", raising=False)
+    monkeypatch.delenv("OPERONSI_STABLE_ROOT", raising=False)
     version = tmp_path / "app" / "versions" / "6.0.0-abc"
     _legacy_library(version)
     stable = tmp_path / "app" / "data" / "library"

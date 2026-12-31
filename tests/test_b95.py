@@ -62,7 +62,7 @@ def test_image_blur_matches_scipy():
     ImageGaussianBlurStep().run(ctx, [form])
     from scipy.ndimage import gaussian_filter
     assert np.max(np.abs(ctx["o"].data - gaussian_filter(img, 1.2, mode="reflect"))) < 1e-9
-    const = Form(data=np.ones((8, 8)), dims=["y", "x"], labels={"y": {}, "x": {}})
+    const = Form(data=np.ones((8, 8)), dims=["y", "x"], labels={k: {str(i): i for i in range(8)} for k in ("y", "x")})
     ctx2 = Ctx(output="o", sigma=2.0, truncate=4.0)
     ImageGaussianBlurStep().run(ctx2, [const])
     assert np.allclose(ctx2["o"].data, 1.0)

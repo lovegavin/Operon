@@ -4,7 +4,7 @@ from ._ml_common import _RegressionBase
 
 
 class GradientBoostingRegressorStep(_RegressionBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'gradient_boosting_regressor.GradientBoostingRegressorStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

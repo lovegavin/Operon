@@ -8,8 +8,8 @@ import json
 import numpy as np
 import pytest
 
-from operon.capsules import interpreter, validation
-from operon.libraries.manifest import operator_declaration
+from operonsi.capsules import interpreter, validation
+from operonsi.libraries.manifest import operator_declaration
 from runtime_assets import install
 from scripts import build_partial_library as library
 from scripts.check_form_info import check_writes
@@ -293,7 +293,7 @@ def isolated(tmp_path):
     source = (stage / NAME / "operator.py").read_bytes()
     assert source == library.source(NAME)
     pair = meta, source.decode()
-    interpreter.check_trusted({("operon-partial", "1.0.0", "partial.pearson"): pair})
+    interpreter.check_trusted({("operonsi-partial", "1.0.0", "partial.pearson"): pair})
     receipt = install(data)
     assert meta["environment"] == [meta["python_runtime"]["asset"]] and len(meta["assets"]) == 1
     assert meta["assets"][0]["selector"]["sha256"] == receipt["sha256"]

@@ -74,7 +74,7 @@ def _v1_guard(app, request, capability='plugins'):
 
 
 def mount_environments(app, service):
-    from operon import environment_install, environments
+    from operonsi import environment_install, environments
 
     app.state.environment_tasks = set()
     jobs = {}
@@ -585,7 +585,7 @@ def mount_environments(app, service):
         lines: list[str] = []
         progress = {}
         try:
-            from operon import environment_install
+            from operonsi import environment_install
             progress = environment_install.read_progress(name, source_root()) or {}
         except Exception:
             progress = {}
@@ -600,7 +600,7 @@ def mount_environments(app, service):
             if progress.get('error'):
                 lines.append(f'[{stamp}] error: {progress["error"]}')
         try:
-            from operon import environment_install
+            from operonsi import environment_install
             error_file = environment_install._error_path(name, source_root())
             if error_file.is_file():
                 import json
@@ -970,7 +970,7 @@ def mount_environments(app, service):
             raise HTTPException(404, str(exc)) from exc
         log = log_path(name)
         try:
-            from operon import environment_install
+            from operonsi import environment_install
             durable = environment_install.log_path(name)
         except Exception:
             durable = None

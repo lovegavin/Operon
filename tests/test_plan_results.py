@@ -11,15 +11,15 @@ from urllib.parse import parse_qs, urlsplit
 from fastapi.testclient import TestClient
 import pytest
 
-from operon.contracts.base import ContractError
-from operon.bytecode import io_path
-from operon.contracts.plan_operations import PlanEventsQuery, PlanLogsQuery, PlanPageQuery
-from operon.engine.admission_limits import PrincipalLimiter
-from operon.engine.contracts import CursorExpiredError, EngineError, PoolSpec
-from operon.engine.control import ControlError
-from operon.engine.state import StateStore
-from operon.plan_service import PlanService
-from operon.pool_service import PoolAuthError, PoolControlServer, PoolService
+from operonsi.contracts.base import ContractError
+from operonsi.bytecode import io_path
+from operonsi.contracts.plan_operations import PlanEventsQuery, PlanLogsQuery, PlanPageQuery
+from operonsi.engine.admission_limits import PrincipalLimiter
+from operonsi.engine.contracts import CursorExpiredError, EngineError, PoolSpec
+from operonsi.engine.control import ControlError
+from operonsi.engine.state import StateStore
+from operonsi.plan_service import PlanService
+from operonsi.pool_service import PoolAuthError, PoolControlServer, PoolService
 
 
 @pytest.fixture
@@ -254,7 +254,7 @@ def test_remote_reads_preserve_current_pool_session_and_query(owned):
 
 
 def test_read_api_requires_context_and_rejects_extra_paths_and_large_pages(owned, tmp_path):
-    from operon.headless import create_headless_app
+    from operonsi.headless import create_headless_app
     from src.web.service import Settings
     root = Path(__file__).resolve().parents[1]
     (tmp_path / 'http').mkdir()
@@ -264,7 +264,7 @@ def test_read_api_requires_context_and_rejects_extra_paths_and_large_pages(owned
     attempt = owned.attempts['run-a'][0]['id']
     with TestClient(app, base_url='http://127.0.0.1') as client:
         assert client.get('/api/v1/plans/run-a/events').status_code == 403
-        token = client.post('/api/agent/connect', headers={'X-Operon-Bridge': app.state.bridge.secret},
+        token = client.post('/api/agent/connect', headers={'X-OperonSI-Bridge': app.state.bridge.secret},
                             json={'name': 'Plan reads', 'scopes': ['context']}).json()['token']
         client.headers['Authorization'] = 'Bearer ' + token
         for operation in ('events', 'attempts', 'artifacts'):
@@ -281,7 +281,7 @@ def test_read_api_requires_context_and_rejects_extra_paths_and_large_pages(owned
 
 @pytest.mark.parametrize('operation', ['events', 'attempts', 'artifacts', 'logs'])
 def test_cli_read_operations_only_request_context_and_forward_bounds(tmp_path, monkeypatch, operation):
-    from operon import cli
+    from operonsi import cli
     created, calls = [], []
     class Client:
         def __init__(self, *args, **kwargs): created.append(kwargs)
@@ -298,8 +298,8 @@ def test_cli_read_operations_only_request_context_and_forward_bounds(tmp_path, m
 
 
 def test_plan_read_adapters_never_add_plan_submission_to_mcp():
-    from operon import action_cli, action_mcp, action_registry
-    from operon.mcp_server import tool_definitions
+    from operonsi import action_cli, action_mcp, action_registry
+    from operonsi.mcp_server import tool_definitions
 
     calls = []
 
@@ -317,5 +317,5 @@ def test_plan_read_adapters_never_add_plan_submission_to_mcp():
                      for operation in ('events', 'attempts', 'artifacts', 'logs')]
     retired = {"run_submit_plan", "plan_compile_plan", "studio_prepare", "studio_execute", "plan_submit_export"}
     assert retired.isdisjoint(adapters)
-    assert not any(t.name.startswith(("operon_plan_", "operon_canvas_", "plan__", "canvas__"))
+    assert not any(t.name.startswith(("operonsi_plan_", "operonsi_canvas_", "plan__", "canvas__"))
                    for t in tool_definitions())

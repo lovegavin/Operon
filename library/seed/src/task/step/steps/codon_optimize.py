@@ -20,7 +20,7 @@ from ._codon_design_utils import (
 
 
 class CodonOptimizeStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "codon_optimize.parameters.json"
     definition = {
         'protocol_revision': '1.0',

@@ -10,14 +10,17 @@ using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-namespace OperonSetup
+[assembly: System.Reflection.AssemblyVersion("1.1.1.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.1.1")]
+
+namespace OperonSISetup
 {
     static class Program
     {
         [STAThread]
         static int Main(string[] args)
         {
-            string root = @"C:\Operon";
+            string root = @"C:\OperonSI";
             bool silent = false;
             bool shortcuts = true;
             string adminUser = "admin";
@@ -34,7 +37,7 @@ namespace OperonSetup
             if (!silent && !shortcuts) return 2;
             if (silent)
             {
-                string log = Path.Combine(Path.GetTempPath(), "operon-setup.log");
+                string log = Path.Combine(Path.GetTempPath(), "operonsi-setup.log");
                 Action<string> sink = delegate (string line) { File.AppendAllText(log, line + Environment.NewLine); };
                 int code = Installer.Install(root, sink, log, shortcuts);
                 if (code != 0) return code;
@@ -80,7 +83,7 @@ namespace OperonSetup
                 info.Verb = "runas";
                 Process.Start(info);
             }
-            catch { MessageBox.Show("安装 Operon 需要 Windows 管理员权限。"); }
+            catch { MessageBox.Show("安装 OperonSI 需要 Windows 管理员权限。"); }
         }
     }
 
@@ -108,12 +111,12 @@ namespace OperonSetup
 
         public static int Install(string root, Action<string> log, string logPath, bool shortcuts = true)
         {
-            string temp = Path.Combine(Path.GetTempPath(), "operon-setup-" + Guid.NewGuid().ToString("N"));
+            string temp = Path.Combine(Path.GetTempPath(), "operonsi-setup-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(temp);
             try
             {
                 System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
-                log("Operon 1.0.2 setup");
+                log("OperonSI 1.1.1 setup");
                 log("target : " + root);
                 if (File.Exists(Path.Combine(root, "current.json"))) StopRunning(root, log);
                 log("system : " + Environment.OSVersion + ", .NET " + Environment.Version);
@@ -138,7 +141,7 @@ namespace OperonSetup
                         return 12;
                     }
                 }
-                string[] archives = Directory.GetFiles(payload, "operon-*.zip");
+                string[] archives = Directory.GetFiles(payload, "operonsi-*.zip");
                 if (archives.Length == 0) { log("payload lacks the release archive"); return 13; }
                 string bundled = Path.Combine(payload, "python-runtime");
                 if (!File.Exists(Path.Combine(bundled, "python.exe")))
@@ -166,21 +169,21 @@ namespace OperonSetup
                 if (code != 0) return code;
                 string docs = Path.Combine(payload, "docs");
                 if (Directory.Exists(docs)) CopyTree(docs, Path.Combine(root, "docs"));
-                string desktopExe = Path.Combine(payload, "desktop", "Operon Studio.exe");
+                string desktopExe = Path.Combine(payload, "desktop", "OperonSI Studio.exe");
                 if (File.Exists(desktopExe))
                 {
                     log("desktop: installing " + new FileInfo(desktopExe).Length + " bytes");
-                    File.Copy(desktopExe, Path.Combine(root, "Operon Studio.exe"), true);
-                    log("desktop: Operon Studio.exe ready");
+                    File.Copy(desktopExe, Path.Combine(root, "OperonSI Studio.exe"), true);
+                    log("desktop: OperonSI Studio.exe ready");
                 }
                 else
                 {
                     log("desktop: launcher missing in this package; .cmd fallback only");
                 }
-                string uninstallExe = Path.Combine(payload, "Operon-uninstall.exe");
+                string uninstallExe = Path.Combine(payload, "OperonSI-uninstall.exe");
                 if (File.Exists(uninstallExe))
                 {
-                    File.Copy(uninstallExe, Path.Combine(root, "Operon-uninstall.exe"), true);
+                    File.Copy(uninstallExe, Path.Combine(root, "OperonSI-uninstall.exe"), true);
                     log("desktop: uninstaller ready");
                 }
                 RemoveLegacyLaunchers(root, log);
@@ -203,10 +206,10 @@ namespace OperonSetup
         {
             string[] legacy =
             {
-                Path.Combine(root, "启动 Operon Studio.cmd"),
-                Path.Combine(root, "Uninstall-Operon.cmd"),
-                Path.Combine(root, "bin", "Uninstall-Operon.cmd"),
-                Path.Combine(root, "Operon 卸载.exe"),
+                Path.Combine(root, "启动 OperonSI Studio.cmd"),
+                Path.Combine(root, "Uninstall-OperonSI.cmd"),
+                Path.Combine(root, "bin", "Uninstall-OperonSI.cmd"),
+                Path.Combine(root, "OperonSI 卸载.exe"),
             };
             foreach (string path in legacy)
             {
@@ -220,7 +223,7 @@ namespace OperonSetup
 
         static void CreateShortcuts(string root, Action<string> log)
         {
-            string exe = Path.Combine(root, "Operon Studio.exe");
+            string exe = Path.Combine(root, "OperonSI Studio.exe");
             if (!File.Exists(exe)) return;
             string[] folders = new string[]
             {
@@ -233,7 +236,7 @@ namespace OperonSetup
                 try
                 {
                     Directory.CreateDirectory(folder);
-                    string link = Path.Combine(folder, "Operon Studio.lnk");
+                    string link = Path.Combine(folder, "OperonSI Studio.lnk");
                     CreateShortcut(link, exe, root);
                     log("shortcut: " + link);
                 }
@@ -250,7 +253,7 @@ namespace OperonSetup
             Type shortcutType = shortcut.GetType();
             shortcutType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, shortcut, new object[] { target });
             shortcutType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, shortcut, new object[] { workdir });
-            shortcutType.InvokeMember("Description", BindingFlags.SetProperty, null, shortcut, new object[] { "Operon Studio" });
+            shortcutType.InvokeMember("Description", BindingFlags.SetProperty, null, shortcut, new object[] { "OperonSI Studio" });
             shortcutType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, shortcut, new object[] { target + ",0" });
             shortcutType.InvokeMember("Save", BindingFlags.InvokeMethod, null, shortcut, null);
         }
@@ -354,8 +357,8 @@ namespace OperonSetup
             {
                 var current = ReadRecord(Path.Combine(root, "current.json"));
                 if (!Object.Equals(current["schema"], "installation/1") ||
-                    !Object.Equals(current["product"], "operon") ||
-                    !Object.Equals(current["version"], "1.0.2") ||
+                    !Object.Equals(current["product"], "operonsi") ||
+                    !Object.Equals(current["version"], "1.1.1") ||
                     !(current["build"] is int || current["build"] is long)) return null;
                 long build = Convert.ToInt64(current["build"]);
                 if (build < 0) return null;
@@ -382,7 +385,7 @@ namespace OperonSetup
 
         public SetupForm(string root)
         {
-            Text = "Operon 1.0.2 安装程序";
+            Text = "OperonSI 1.1.1 安装程序";
             Width = 720;
             Height = 670;
             StartPosition = FormStartPosition.CenterScreen;
@@ -456,7 +459,7 @@ namespace OperonSetup
             Controls.Add(_accountPanel);
 
             Label accountTitle = new Label();
-            accountTitle.Text = "设置 Operon 所有者账户（默认用户名为 admin）";
+            accountTitle.Text = "设置 OperonSI 所有者账户（默认用户名为 admin）";
             accountTitle.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
             accountTitle.Location = new Point(20, 0);
             accountTitle.AutoSize = true;
@@ -594,7 +597,7 @@ namespace OperonSetup
         {
             try
             {
-                string name = "operon-setup-" + Guid.NewGuid().ToString("N") + ".log";
+                string name = "operonsi-setup-" + Guid.NewGuid().ToString("N") + ".log";
                 string path = Path.Combine(Path.GetTempPath(), name);
                 using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 using (var writer = new StreamWriter(stream, Encoding.UTF8))

@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from test_studio_analysis_live import live_studio, studio_chrome
+from test_studio_analysis_live import _studio_ca, live_studio, studio_chrome
 from test_studio_operator_catalog_live import official_library, tables
 
 
@@ -18,6 +18,8 @@ GEOMETRY = r"""/* canvas */
   const lang = doc.querySelector('#lang'), samples = [];
   await wait('official catalog', () => buttons().length === 3);
 
+  check(!doc.querySelector('#canvas-sources .catalog-actions, #canvas-category, #canvas-palette [data-reference]'),
+        'no additional source shortcuts');
   function measure(button, zoom) {
     const count = button.querySelector('strong');
     const box = button.getBoundingClientRect(), number = count.getBoundingClientRect();
@@ -46,12 +48,16 @@ GEOMETRY = r"""/* canvas */
       frame.width = width;
       frame.height = height;
       doc.documentElement.style.zoom = zoom;
-      for (const source of ['reader', 'compute', 'writer', 'operators', 'readers', 'installed']) {
-        doc.querySelector('#canvas-sources [data-source="' + source + '"]').click();
+      for (const source of ['reader', 'compute', 'writer', 'installed']) {
+        const key = source === 'installed' ? 'writer' : source;
+        doc.querySelector('#canvas-sources [data-source="' + key + '"]').click();
         await doc.fonts.ready;
         await new Promise(resolve => win.requestAnimationFrame(resolve));
         const active = doc.querySelector('#canvas-sources [aria-pressed="true"]');
-        check(active?.dataset.source === source && win.innerWidth === width, 'rendered source and viewport');
+        check((source === 'installed' ? !active : active?.dataset.source === source) && win.innerWidth === width,
+          'rendered source and viewport');
+        check(!doc.querySelector('#canvas-sources .catalog-actions') && buttons().length === 3,
+          'only three role filters after redraw');
         samples.push({locale, width, zoom, source, tabs:buttons().map(button => measure(button, zoom))});
       }
     }
@@ -63,22 +69,19 @@ GEOMETRY = r"""/* canvas */
 @pytest.mark.parametrize('live_studio', [GEOMETRY], indirect=True, ids=['bilingual'])
 def test_canvas_catalog_titles_and_counts_fit(official_library, live_studio, record_property):
     listing, _ = official_library
-    index = listing['official_catalog']
-    totals = [3, len(listing['operators']) - 6, 3]
-    reference = [len(index['operators']), len(index['readers'])]
+    assert listing['official_catalog']['readers']
+    totals = [1, len(listing['operators']) - 6, 3]
+    assert sum(totals) + 2 == len(listing['operators'])
     labels = {'zh': ['读取器', '算子', '写出器'], 'en': ['Readers', 'Operators', 'Writers']}
-    original = {'zh': ['原库算子', '原库读取器'], 'en': ['Operators', 'Readers']}
     seen = live_studio[0].get(timeout=45)
     assert 'samples' in seen, seen
     record_property('canvas_catalog_geometry', json.dumps(seen, ensure_ascii=False))
-    assert len(seen['samples']) == 2 * 8 * 6
+    assert len(seen['samples']) == 2 * 8 * 4
     for sample in seen['samples']:
         tabs = sample['tabs']
-        browsing = sample['source'] in ('operators', 'readers')
-        expected = ['operators', 'readers'] if browsing else ['reader', 'compute', 'writer']
-        assert [tab['source'] for tab in tabs] == expected
-        assert [tab['label'] for tab in tabs] == (original if browsing else labels)[sample['locale']]
-        assert [tab['count'] for tab in tabs] == (reference if browsing else totals)
+        assert [tab['source'] for tab in tabs] == ['reader', 'compute', 'writer']
+        assert [tab['label'] for tab in tabs] == labels[sample['locale']]
+        assert [tab['count'] for tab in tabs] == totals
         bottoms = [tab['baseline'] for tab in tabs]
         assert max(bottoms) - min(bottoms) <= 1, sample
         for tab in tabs:
@@ -144,9 +147,9 @@ PARAMETERS = r"""/* canvas */
     }
   };
   const open = async (page, name) => {
-    const id = 'operon-seed.' + name;
+    const id = 'operonsi-seed.' + name;
     const selector = (page === 'canvas' ? '#canvas-palette' : '#operator-list') + ' [data-operator="' + id + '"]';
-    await wait('installed ' + page, () => q('#' + page + '-sources [data-source="installed"]'));
+    await wait('installed ' + page, () => q('#' + page + '-sources [data-source="reader"]'));
     change(q('#' + page + '-search'), id, 'input');
     await wait('find ' + id, () => q(selector));
     q(selector).click();
@@ -162,6 +165,13 @@ PARAMETERS = r"""/* canvas */
       const fields = {};
       for (const el of doc.querySelectorAll('#canvas-inspector [data-param]')) {
         const key = el.dataset.param;
+        const format = q('#canvas-inspector [data-param="format"]');
+        const headerless = key === 'column_names' && format;
+        const previous = format?.value;
+        if (headerless) {
+          check(!el.checkVisibility(), 'column names initially hidden for structured input');
+          change(format, 'csv_no_header', 'input');
+        }
         const choices = [...el.options || []].filter(o => !o.disabled).map(o => [o.value, o.label]);
         const initial = el.value;
         const written = choices.map(([value]) => {
@@ -170,6 +180,10 @@ PARAMETERS = r"""/* canvas */
         });
         fields[key] = {choices, initial, written, visible:el.checkVisibility(),
           help:el.closest('label').querySelector('small.muted')?.innerText || ''};
+        if (headerless) {
+          change(format, previous, 'input');
+          check(!el.checkVisibility(), 'no stale headerless field');
+        }
       }
       controls.push({name, version, locale, fields});
     }
@@ -180,7 +194,7 @@ PARAMETERS = r"""/* canvas */
     const version = await open('operator', name);
     await wait('detail ' + name, () => {
       const raw = detail.querySelector('.operator-raw-json');
-      return raw && JSON.parse(raw.textContent).operator_id === 'operon-seed.' + name;
+      return raw && JSON.parse(raw.textContent).operator_id === 'operonsi-seed.' + name;
     });
     for (const locale of languages) {
       language(locale);
@@ -213,22 +227,22 @@ PARAMETERS = r"""/* canvas */
 """
 
 
-def _studio_source(url):
-    with httpx.Client(base_url=url, trust_env=False) as client:
+def _studio_source(url, root):
+    with httpx.Client(base_url=url, trust_env=False, verify=_studio_ca(root)) as client:
         build = client.get('/api/status').raise_for_status().json()['product']['build']
         sources = {name: hashlib.sha256(client.get('/' + name).raise_for_status().content).hexdigest()
                    for name in ('app.js', 'style.css')}
-    if os.getenv('OPERON_TEST_CANVAS_BUILD'):
-        assert build == int(os.environ['OPERON_TEST_CANVAS_BUILD'])
+    if os.getenv('OPERONSI_TEST_CANVAS_BUILD'):
+        assert build == int(os.environ['OPERONSI_TEST_CANVAS_BUILD'])
     return dict(build=build, static=sources, acceptance=False)
 
 
 @pytest.mark.parametrize('live_studio', [PARAMETERS], indirect=True, ids=['bilingual-parameters'])
-def test_installed_parameters_match_canvas_choices_and_fit(official_library, live_studio, record_property):
+def test_installed_parameters_match_canvas_choices_and_fit(official_library, live_studio, tmp_path, record_property):
     listing, wheel = official_library
     observations, _, _, url = live_studio
     seen = observations.get(timeout=60)
-    record_property('studio_parameters', json.dumps(dict(**_studio_source(url), wheel=wheel['sha256'],
+    record_property('studio_parameters', json.dumps(dict(**_studio_source(url, tmp_path), wheel=wheel['sha256'],
                                                         **seen), ensure_ascii=False))
     assert 'details' in seen, seen
     values = {'read_table': {'format': ['csv_header', 'csv_no_header', 'tsv_header', 'tsv_no_header', 'json'],
@@ -257,8 +271,8 @@ def test_installed_parameters_match_canvas_choices_and_fit(official_library, liv
             name, locale = sample['name'], sample['locale']
             assert locale == ('zh', 'en', 'zh')[i % 3]
             assert sample['version'] == wheel['version']
-            identity = dict(library_id='operon-seed', library_version=wheel['version'],
-                            operator_id='operon-seed.' + name)
+            identity = dict(library_id='operonsi-seed', library_version=wheel['version'],
+                            operator_id='operonsi-seed.' + name)
             spec, = [o for o in listing['operators'] if identity.items() <= o.items()]
             desc, = [d for d in listing['operator_descriptions'] if identity.items() <= d.items()]
             hints, params = desc.get('parameter_help', {}), spec['parameters']
@@ -279,9 +293,9 @@ def test_installed_parameters_match_canvas_choices_and_fit(official_library, liv
             if name == 'read_table':
                 assert '001' in fields['info_columns']['help'] and 'id,batch' in fields['info_columns']['help']
                 exact = '大整数' if locale == 'zh' else 'large integers'
-                exact_reader = wheel['version'] in ('2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.4.0', '2.4.1', '2.5.0', '2.6.0')
+                exact_reader = wheel['version'] in ('2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.4.0', '2.4.1', '2.5.0', '2.6.0', '2.7.0', '2.7.1')
                 assert (exact in fields['columns']['help']) == exact_reader
-                assert ('representation' in fields) == (wheel['version'] in ('2.4.0', '2.4.1', '2.5.0', '2.6.0'))
+                assert ('representation' in fields) == (wheel['version'] in ('2.4.0', '2.4.1', '2.5.0', '2.6.0', '2.7.0', '2.7.1'))
                 if 'representation' in fields:
                     assert params['representation'] == {'type': 'string', 'required': False}
                     expected_label = '确认是原始计数' if locale == 'zh' else 'Confirmed source counts'
@@ -301,7 +315,8 @@ def test_installed_parameters_match_canvas_choices_and_fit(official_library, liv
                 expected = values.get(name, {}).get(key, [])
                 assert [c[0] for c in choices] == expected
                 if view == 'controls':
-                    assert field['visible'] and field['help'] == hint.get(locale, ''), sample
+                    expected_help = '' if name == 'read_table' and key == 'format' else hint.get(locale, '')
+                    assert field['visible'] and field['help'] == expected_help, sample
                     assert field['choices'] == choices and field['written'] == expected, sample
                     if expected:
                         assert field['initial'] == (expected[-1] if i % 3 else '')
@@ -333,14 +348,12 @@ READER = r"""/* canvas */
     await wait('saved reader', () => current() && !q('#page-canvas').inert);
     return current();
   };
-  const reader = () => q('#canvas-palette [data-operator="operon-seed.read_table"]');
+  const reader = () => q('#canvas-palette [data-operator="operonsi-seed.read_table"]');
   await wait('installed reader', reader);
-  q('[data-add-input]').click();
-  edit(q('[data-input-name]'), 'counts.csv');
-  edit(q('[data-input-text]'), '001,7,3\n010,8,5\n');
   reader().click();
+  check(!q('[data-reader-text],[data-input-text],[data-connection="text"]'), 'path only');
+  await bindFixture('text', '001,7,3\n010,8,5\n');
   const node = q('[data-node-id]').value;
-  edit(q('[data-connection="text"]'), 'input.csv1', 'change');
   edit(paramControl('format'), 'csv_no_header');
   edit(paramControl('column_names'), 'spot,total,gene');
   edit(paramControl('info_columns'), 'spot,total');
@@ -379,26 +392,26 @@ READER = r"""/* canvas */
 
 @pytest.mark.parametrize('live_studio', [READER], indirect=True, ids=['source-counts'])
 def test_reader_requires_explicit_counts_confirmation(official_library, live_studio, tmp_path, record_property):
-    from operon import analysis
+    from operonsi import analysis
 
     _, wheel = official_library
     observations, _, _, url = live_studio
     seen = observations.get(timeout=60)
     assert 'ordinary' in seen, seen
     graphs = {p.stem: json.loads(p.read_bytes()) for p in (tmp_path / 'data/analysis').glob('*/graphs/*.json')}
-    assert seen['picker'] == (wheel['version'] in ('2.4.0', '2.4.1', '2.5.0', '2.6.0'))
+    assert seen['picker'] == (wheel['version'] in ('2.4.0', '2.4.1', '2.5.0', '2.6.0', '2.7.0', '2.7.1'))
     expected = {'format': 'csv_no_header', 'column_names': 'spot,total,gene', 'info_columns': 'spot,total'}
     graph = graphs[seen['ordinary']]
     reader, = graph['nodes']
-    assert reader['operator'] == dict(library_id='operon-seed', library_version=wheel['version'],
-                                      operator_id='operon-seed.read_table')
+    assert reader['operator'] == dict(library_id='operonsi-seed', library_version=wheel['version'],
+                                      operator_id='operonsi-seed.read_table')
     assert reader['params'] == expected and seen['ordinary'] == analysis._digest(graph)
     if seen['picker']:
         assert seen['ordinary'] == seen['cleared'] != seen['confirmed']
         assert 'representation' in seen['rejection']
         assert graphs[seen['confirmed']] == dict(graph, nodes=[dict(reader, params=dict(expected, representation='counts'))])
     assert len(graphs) == 1 + int(seen['picker'])
-    record_property('reader_confirmation', json.dumps(dict(**_studio_source(url), wheel=wheel['sha256'],
+    record_property('reader_confirmation', json.dumps(dict(**_studio_source(url, tmp_path), wheel=wheel['sha256'],
                                                           graphs=graphs, **seen), ensure_ascii=False))
 
 
@@ -415,9 +428,9 @@ FORM_INFO = r"""/* canvas */
     const list = page === 'canvas' ? '#canvas-palette' : '#operator-list';
     const rows = () => [...q(list).querySelectorAll('[data-operator]')];
     const search = text => change(q('#' + page + '-search'), text, 'input');
-    await wait('installed libraries', () => q('#' + page + '-sources [data-source="installed"]'));
-    search('operon-spatial');
-    check(rows().some(row => row.dataset.library === 'operon-spatial'), 'spatial operators installed');
+    await wait('installed libraries', () => q('#' + page + '-sources [data-source="reader"]'));
+    search('operonsi-spatial');
+    check(rows().some(row => row.dataset.library === 'operonsi-spatial'), 'spatial operators installed');
     found[page] = {};
     for (const word of ['INFO.TRANSFORM', 'info.total', '完整总计数', 'full original totals', '读取器', 'writer',
                         'info.transform=min_max_scale', 'info.transform=softmax', 'info.transform=zscore']) {
@@ -457,20 +470,20 @@ FORM_INFO = r"""/* canvas */
 
 @pytest.fixture
 def form_catalog(official_library, tmp_path):
-    from operon import analysis
-    from operon.libraries import install_library
+    from operonsi import analysis
+    from operonsi.libraries import install_library
     from scripts.build_spatial_library import build
 
-    supplied = os.getenv('OPERON_TEST_SPATIAL_WHEEL')
+    supplied = os.getenv('OPERONSI_TEST_SPATIAL_WHEEL')
     wheel = Path(supplied) if supplied else build(tmp_path / 'dist')
     installed = install_library(tmp_path / 'data', wheel)
-    assert installed['name'] == 'operon-spatial'
+    assert installed['name'] == 'operonsi-spatial'
     return analysis.discover(data=tmp_path / 'data'), installed['digest']
 
 
 @pytest.mark.parametrize('live_studio', [FORM_INFO], indirect=True, ids=['metadata'])
 def test_form_info_descriptions_and_search(form_catalog, live_studio, official_library, tmp_path, record_property):
-    from operon import analysis
+    from operonsi import analysis
 
     def key(row):
         return f"{row['library_id']}@{row['library_version']}:{row['operator_id']}"
@@ -480,19 +493,20 @@ def test_form_info_descriptions_and_search(form_catalog, live_studio, official_l
     seen = observations.get(timeout=75)
     assert 'details' in seen, seen
     record_property('studio_form_info', json.dumps(dict(
-        **seen, seed=official_library[1]['sha256'], spatial=spatial, **_studio_source(url)), ensure_ascii=False))
+        **seen, seed=official_library[1]['sha256'], spatial=spatial, **_studio_source(url, tmp_path)), ensure_ascii=False))
     assert seen['details'] == {key(d): d.get('form_info', {}) for d in listing['operator_descriptions']}
-    assert all(v for k, v in seen['details'].items() if k.startswith('operon-spatial@'))
-    assert all(v for k, v in seen['details'].items() if k.startswith('tables@1.3.0:'))
+    assert all(v for k, v in seen['details'].items() if k.startswith('operonsi-spatial@'))
+    tables = [v for k, v in seen['details'].items() if k.startswith('tables@1.4.2:')]
+    assert len(tables) == 4 and all(tables)
     version = official_library[1]['version']
-    documented = version in ('2.3.2', '2.3.3', '2.4.0', '2.4.1', '2.5.0', '2.6.0')
-    assert all(bool(v) == documented for k, v in seen['details'].items() if k.startswith('operon-seed@'))
+    documented = version in ('2.3.2', '2.3.3', '2.4.0', '2.4.1', '2.5.0', '2.6.0', '2.7.0', '2.7.1')
+    assert all(bool(v) == documented for k, v in seen['details'].items() if k.startswith('operonsi-seed@'))
     assert seen['found']['canvas'] == seen['found']['operator']
     for word, rows in seen['found']['operator'].items():
         matches = analysis.discover(data=tmp_path / 'data', query=word)
         assert rows == sorted(key(op) for op in matches['operators'])
         if word.startswith('info.transform='):
             op = word.split('=')[1]
-            assert rows == ([f'operon-seed@{version}:operon-seed.{op}'] if version in ('2.3.3', '2.4.0', '2.4.1', '2.5.0', '2.6.0') else [])
+            assert rows == ([f'operonsi-seed@{version}:operonsi-seed.{op}'] if version in ('2.3.3', '2.4.0', '2.4.1', '2.5.0', '2.6.0', '2.7.0', '2.7.1') else [])
         else:
             assert rows, word

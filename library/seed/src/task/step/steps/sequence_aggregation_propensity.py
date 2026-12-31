@@ -56,7 +56,7 @@ def hotspot_segments(scores: np.ndarray, *, window: int = 5, threshold: float = 
 
 
 class SequenceAggregationPropensityStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "sequence_aggregation_propensity.SequenceAggregationPropensityStep.parameters.json"
 
     definition = {

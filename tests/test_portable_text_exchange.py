@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from operon import analysis
+from operonsi import analysis
 from runtime_assets import supply_portable
 from test_analysis_exchange_flow import analysis_cli
 from test_codex_library_graph_live import _application, _change
@@ -137,23 +137,23 @@ def _malformed(app, out):
     return results
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEXT_EXCHANGE"), reason="Requires pinned portable assets and an output folder")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEXT_EXCHANGE"), reason="Requires pinned portable assets and an output folder")
 def test_portable_text_exchange(tmp_path, record_property):
     import pandas as pd
 
-    out = Path(os.environ["OPERON_TEXT_EXCHANGE"])
+    out = Path(os.environ["OPERONSI_TEXT_EXCHANGE"])
     out.mkdir()
-    archive = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"])
+    archive = Path(os.environ["OPERONSI_TEST_INITIATOR_ARCHIVE"])
     folder = archive.parent
     manifest = _hash(folder / "SHA256SUMS.txt")
-    assert manifest == os.environ["OPERON_TEST_SUMS_SHA256"]
+    assert manifest == os.environ["OPERONSI_TEST_SUMS_SHA256"]
     sums = _release_sums(folder)
-    wheel, = folder.glob("operon_library-operon-seed-*.whl")
+    wheel, = folder.glob("operonsi_library-operonsi-seed-*.whl")
     assert _hash(wheel) == sums[wheel.name]
     app = _application(tmp_path, record_property)
     assert app.proof["mode"] == "portable" and app.proof["archive_sha256"] == sums[archive.name]
     build = app.call("version")["build"]
-    assert build == int(os.environ["OPERON_TEST_CANVAS_BUILD"])
+    assert build == int(os.environ["OPERONSI_TEST_CANVAS_BUILD"])
     try:
         assert _change(app, "install", "--file", str(wheel))["digest"] == sums[wheel.name]
         runtime = supply_portable(app, tmp_path)

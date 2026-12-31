@@ -7,13 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from operon import _form_info, analysis
-from operon.capsules import documentation, frozen, interpreter
-from operon.graphs.bindings import _identity
-from operon.libraries import uninstall_library
+from operonsi import _form_info, analysis
+from operonsi.capsules import documentation, exchange, frozen, interpreter
+from operonsi.graphs.bindings import _identity, operator_ref
+from operonsi.libraries import uninstall_library
 from scripts import build_official_library as official, build_spatial_library as spatial
+from test_packaged_scientific_replay import _reference_key
 from test_portable_https_spatial import (
-    CSV_SHA256, DOCUMENTED_PLAN_BY_RELEASE, PLAN_BY_RELEASE, PRIOR_DOCUMENTED_PLAN, WRITER_PLAN_BY_RELEASE,
+    CSV_SHA256, CURRENT_DOCUMENTED_PLAN, DOCUMENTED_PLAN_BY_RELEASE, PLAN_BY_RELEASE,
+    PRIOR_DOCUMENTED_PLAN, WRITER_PLAN_BY_RELEASE,
     _description_digests, _reference,
 )
 from test_spatial_capsule import check_domain_csv, check_public_rows, graph, installed
@@ -22,7 +24,7 @@ from test_studio_spatial_live import INPUT_DIGEST, TITLE
 
 def _expected_output_digest(prior, previous_pair, release):
     # Preserve all fields except reviewed Form updates in docs/protocol/form-info.md.
-    assert release == ("2.6.0", "1.3.0")
+    assert release == ("2.7.1", "1.4.1")
     if previous_pair[1] == "1.1.0":
         return prior["outputs_sha256"]
     outputs = prior["outputs"]
@@ -66,6 +68,15 @@ def _check_documented_history(plan, previous_pair, writer, prior_documented):
     assert digest(files) == PRIOR_DOCUMENTED_PLAN[*previous_pair, writer]
 
 
+def test_spatial_replay_uses_original_approved_sources():
+    # The expected Form adjustments below were measured against this earlier implementation.
+    for old, current in ((("operon-seed", "2.6.0"), official), (("operon-spatial", "1.3.0"), spatial)):
+        release = current.LIBRARY["name"], current.LIBRARY["version"]
+        hashes = interpreter._APPROVED
+        original = {_reference_key(k, release): v[1] for k, v in hashes.items() if k[:2] == old}
+        assert original and original == {k: v[1] for k, v in hashes.items() if k[:2] == release}
+
+
 def test_spatial_writer_adds_only_its_own_description(installed):
     inputs = {"counts": "spot,row,col,x,y,total,gene\n001,0,0,0,0,1,1\n", "reference": "spot,label\n001,A\n"}
 
@@ -79,22 +90,22 @@ def test_spatial_writer_adds_only_its_own_description(installed):
         return descriptions
 
     base, expanded = build(False), build(True)
-    key = (official.LIBRARY["name"], official.LIBRARY["version"], "operon-seed.to_csv")
+    key = (official.LIBRARY["name"], official.LIBRARY["version"], "operonsi-seed.to_csv")
     del expanded[f"operators/{analysis._digest(key)}/operator.md"]
     assert expanded == base
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_SPATIAL_INPUTS"), reason="Requires the original 151673 inputs")
+@pytest.mark.skipif(not os.getenv("OPERONSI_SPATIAL_INPUTS"), reason="Requires the original 151673 inputs")
 @pytest.mark.parametrize("previous_pair,variable", [
-    (("2.1.0", "1.0.1"), "OPERON_SPATIAL_SEED_210"),
-    (("2.2.0", "1.0.1"), "OPERON_SPATIAL_SEED_220"),
-    (("2.3.1", "1.0.1"), "OPERON_SPATIAL_SEED_231"),
-    (("2.3.2", "1.0.1"), "OPERON_SPATIAL_SEED_232"),
-    (("2.3.3", "1.0.2"), "OPERON_SPATIAL_SEED_233"),
-    (("2.3.3", "1.0.2"), "OPERON_SPATIAL_DOCUMENTED_233"),
-    (("2.3.3", "1.0.2"), "OPERON_SPATIAL_DOCUMENTED_233_2626"),
-    (("2.4.0", "1.1.0"), "OPERON_SPATIAL_SEED_240"),
-    (("2.4.1", "1.1.0"), "OPERON_SPATIAL_SEED_241"),
+    (("2.1.0", "1.0.1"), "OPERONSI_SPATIAL_SEED_210"),
+    (("2.2.0", "1.0.1"), "OPERONSI_SPATIAL_SEED_220"),
+    (("2.3.1", "1.0.1"), "OPERONSI_SPATIAL_SEED_231"),
+    (("2.3.2", "1.0.1"), "OPERONSI_SPATIAL_SEED_232"),
+    (("2.3.3", "1.0.2"), "OPERONSI_SPATIAL_SEED_233"),
+    (("2.3.3", "1.0.2"), "OPERONSI_SPATIAL_DOCUMENTED_233"),
+    (("2.3.3", "1.0.2"), "OPERONSI_SPATIAL_DOCUMENTED_233_2626"),
+    (("2.4.0", "1.1.0"), "OPERONSI_SPATIAL_SEED_240"),
+    (("2.4.1", "1.1.0"), "OPERONSI_SPATIAL_SEED_241"),
 ], ids=["seed_210", "seed_220", "seed_231", "seed_232", "seed_233", "seed_233_documented",
         "seed_233_documented_2626", "seed_240", "seed_241"])
 @pytest.mark.parametrize("writer", [False, True], ids=["without_writer", "with_writer"])
@@ -106,11 +117,11 @@ def test_old_and_new_spatial_capsules_without_libraries(
     folder = Path(os.environ[variable])
     if writer:
         folder = folder / "writer"
-    prior_documented = variable == "OPERON_SPATIAL_DOCUMENTED_233"
-    old_documented = variable in {"OPERON_SPATIAL_DOCUMENTED_233", "OPERON_SPATIAL_DOCUMENTED_233_2626",
-                                  "OPERON_SPATIAL_SEED_240", "OPERON_SPATIAL_SEED_241"}
+    prior_documented = variable == "OPERONSI_SPATIAL_DOCUMENTED_233"
+    old_documented = variable in {"OPERONSI_SPATIAL_DOCUMENTED_233", "OPERONSI_SPATIAL_DOCUMENTED_233_2626",
+                                  "OPERONSI_SPATIAL_SEED_240", "OPERONSI_SPATIAL_SEED_241"}
     studio, old, reference = _reference(folder, prior_documented=prior_documented)
-    path = Path(os.environ["OPERON_SPATIAL_INPUTS"])
+    path = Path(os.environ["OPERONSI_SPATIAL_INPUTS"])
     raw = {k: (path / (k + ".csv")).read_bytes().decode("utf-8") for k in ("counts", "reference")}
     assert analysis._digest(raw) == INPUT_DIGEST
     ws = installed
@@ -134,14 +145,19 @@ def test_old_and_new_spatial_capsules_without_libraries(
     saved = ws.save(json.dumps(spec))
     cap = ws.build(saved["revision"], json.dumps(raw))["capsule_id"]
     current = (ws.capsules / cap / "plan.json").read_bytes()
-    assert sha256(current).hexdigest() == DOCUMENTED_PLAN_BY_RELEASE[*current_pair, writer]
+    assert sha256(current).hexdigest() == CURRENT_DOCUMENTED_PLAN[*current_pair, writer]
     assert cap != reference["capsule_id"]
     assert saved["revision"] != studio["revision"]
+    def current_ref(op):
+        previous_key = _identity(op)
+        releases = {("operon-seed", previous): official.LIBRARY,
+                    ("operon-spatial", previous_spatial): spatial.LIBRARY}
+        library = releases[previous_key[:2]]
+        return operator_ref(_reference_key(previous_key, (library["name"], library["version"])))
+
     expected_graph = json.loads(json.loads(old)["files"]["graph.json"])
-    versions = {"operon-seed": current_pair[0], "operon-spatial": current_pair[1]}
     for node in expected_graph["nodes"]:
-        op = node["operator"]
-        op["library_version"] = versions[op["library_id"]]
+        node["operator"] = current_ref(node["operator"])
         if node["id"] == "matrix" and previous_spatial != "1.1.0":
             assert "representation" not in node["params"]
             node["params"]["representation"] = "counts"
@@ -149,7 +165,7 @@ def test_old_and_new_spatial_capsules_without_libraries(
             assert node["inputs"]["reference"] == "input.reference"
             node["inputs"]["reference"] = "labels.form"
     expected_graph["nodes"].insert(0, dict(
-        id="labels", operator=dict(library_id="operon-spatial", library_version=current_pair[1],
+        id="labels", operator=dict(library_id="operonsi-spatial", library_version=current_pair[1],
                                    operator_id="spatial.read_reference"),
         inputs={"text": "input.reference"}, params={}))
     expected_graph["outputs"] = {"domains_csv": "write.csv"} if writer else {}
@@ -157,7 +173,7 @@ def test_old_and_new_spatial_capsules_without_libraries(
 
     for package in (official, spatial):
         uninstall_library(ws.data, package.LIBRARY["name"], package.LIBRARY["version"])
-    for library_id in ("operon-seed", "operon-spatial"):
+    for library_id in ("operonsi-seed", "operonsi-spatial"):
         assert not analysis.discover(data=ws.data, library_id=library_id)["operators"]
 
     def unavailable(*args, **kwargs):
@@ -183,12 +199,12 @@ def test_old_and_new_spatial_capsules_without_libraries(
     assert ("operator_documentation" in preview["includes"]) == old_documented
     assert ws.result(old_id, old_run) == reference
     files = ws.export_capsule(old_id, old_run)["files"]
-    assert files["plan.json"]["content"].encode("utf-8") == old
+    assert files[exchange.NAME] == exchange.attachment(old)
     assert files["record.json"]["content"].encode("utf-8") == original_record
     with pytest.raises(analysis.AnalysisError) as rerun:
         ws.run(old_id)
     with pytest.raises(analysis.AnalysisError) as incoming:
-        ws.import_capsule(old.decode("utf-8"), old_id)
+        ws.import_capsule(exchange.pack(old), old_id)
     assert incoming.value.code == rerun.value.code == "invalid_plan"
     assert (old_dir / "plan.json").read_bytes() == old
     record_path, = (old_dir / "runs").iterdir()
@@ -225,7 +241,7 @@ def test_old_and_new_spatial_capsules_without_libraries(
             assert node["operator"]["operator_id"] == "spatial.read_reference"
             continue
         prior = previous_steps.pop(name)
-        assert step["operator"] == dict(prior["operator"], library_version=versions[prior["operator"]["library_id"]])
+        assert step["operator"] == current_ref(prior["operator"])
         assert (prior["metadata_sha256"], prior["source_sha256"]) == interpreter._APPROVED[_identity(prior["operator"])]
         assert (step["source_sha256"] != prior["source_sha256"]) == (name in source_changes)
         if name == "lattice":

@@ -11,33 +11,30 @@ import zipfile
 from fastapi.testclient import TestClient
 import pytest
 
-from operon.analysis import table_library
-from operon.operator_runtime_asset import FILENAME, SHA256, SIZE
+from operonsi.analysis import table_library
+from operonsi.operator_runtime_asset import FILENAME, SHA256, SIZE
 from runtime_assets import runtime_path
-from operon.serve import create_gateway
-from operon.table_data import REGION_DIGEST, REGION_FILE, REGION_SIZE
-from operon.table_wheel import ALL, layout, verified
+from operonsi.serve import create_gateway
+from operonsi.table_data import REGION_DIGEST, REGION_FILE, REGION_SIZE
+from operonsi.table_wheel import ALL, layout, release_bytes, verified
 from scripts import build_operator_runtime, build_portable, install_server, portable_tables
 from test_release_setup import APP, WHEEL, inputs
 from test_release_tables import _cli, _launcher
 
 
-def test_release_and_portable_outputs_feed_a_clean_install_without_manual_restaging(
+def test_private_library_uses_separate_public_assets_and_replays_after_removal(
         inputs, tmp_path, capsys, record_property):
     release = tmp_path / "下载"
     release.mkdir()
-    report = build_portable.publish_table_files(release, inputs / WHEEL)
-    wheel = report["table_library"]
-    csv = report["table_data"]
+    csv = build_portable.publish_table_data(release)
     assert csv == {"name": REGION_FILE, "bytes": REGION_SIZE, "sha256": REGION_DIGEST}
-    assert wheel["name"] == WHEEL.name
-    assert build_portable.publish_table_files(release, inputs / WHEEL) == report
+    assert build_portable.publish_table_data(release) == csv
     runtime = build_operator_runtime.publish(runtime_path(), release)
     assert runtime == {"filename": FILENAME, "size": SIZE, "sha256": SHA256}
-    assert {p.name for p in release.iterdir()} == {WHEEL.name, REGION_FILE, FILENAME}
+    assert {p.name for p in release.iterdir()} == {REGION_FILE, FILENAME}
     with TestClient(create_gateway(tmp_path / "host", releases_dir=release)) as web:
         listing = web.get("/api/downloads").raise_for_status().json()["files"]
-        expected = {row["name"]: row for row in (wheel, csv)}
+        expected = {REGION_FILE: csv}
         expected[FILENAME] = dict(name=FILENAME, bytes=SIZE, sha256=SHA256)
         for lang, title in (("zh", "算子运行时"), ("en", "Operator runtime")):
             page = web.get("/downloads?lang=" + lang).raise_for_status().text
@@ -49,11 +46,13 @@ def test_release_and_portable_outputs_feed_a_clean_install_without_manual_restag
             assert row == {**expected[name], "platform": "any", "build": 0}
             assert row["sha256"] == hashlib.sha256(data).hexdigest() and row["bytes"] == len(data)
             (tmp_path / name).write_bytes(data)
-    assert set(verified(tmp_path / WHEEL.name)) == layout(ALL)
+    local = shutil.copyfile(inputs / WHEEL, tmp_path / WHEEL.name)
+    assert set(verified(local)) == layout(ALL)
     root = tmp_path / "安装"
     assert install_server.main(["install", "--source", str(inputs / APP), "--install-root", str(root)]) == 0
     installer = capsys.readouterr().out
-    assert "tables" in installer and REGION_FILE in installer
+    assert "official operator libraries" in installer and ".whl" in installer
+    assert "path-to-table-wheel" not in installer and REGION_FILE not in installer
     assert not list(root.rglob(FILENAME)) and "Python runtime" in installer
     assert not list(root.rglob(REGION_FILE)) and not list(root.rglob("table.m49_region"))
     manager = root / "bin" / ("tables.cmd" if os.name == "nt" else "tables")
@@ -78,7 +77,7 @@ def test_release_and_portable_outputs_feed_a_clean_install_without_manual_restag
                for name, data in files.items())
     assert not _cli(root, "analysis", "assets", "--capsule", capsule)["files"][0]["verified"]
     with (tmp_path / REGION_FILE).open("rb") as source:
-        result = subprocess.run([_launcher(root, "operon"), "--json", "analysis", "stage-file",
+        result = subprocess.run([_launcher(root, "operonsi"), "--json", "analysis", "stage-file",
                                  "--path", REGION_FILE, "--sha256", REGION_DIGEST, "--csv-stdin"],
                                 stdin=source, cwd=tmp_path, capture_output=True, timeout=40, check=True)
     assert json.loads(result.stdout)["created"] and not (root / "data/assets/blobs").exists()
@@ -110,7 +109,8 @@ def test_release_and_portable_outputs_feed_a_clean_install_without_manual_restag
         assert exported["files"][name]["sha256"] == hashlib.sha256(run["result"][key].encode()).hexdigest()
     assert plan.read_bytes() == frozen
     record_property("separate_installer_inputs", json.dumps({
-        **report, "runtime": runtime, "revision": saved["revision"], "capsule": capsule, "plan_sha256": hashlib.sha256(frozen).hexdigest(),
+        "table_data": csv, "private_wheel_sha256": build_portable.digest(local),
+        "runtime": runtime, "revision": saved["revision"], "capsule": capsule, "plan_sha256": hashlib.sha256(frozen).hexdigest(),
         "staged_only_verified": staged["verified"], "linked_verified": installed["verified"],
         "run_without_wheel": run["run_id"],
         "reader_ports": reader["port_sha256"], "exports": {k: v["sha256"] for k, v in exported["files"].items()},
@@ -120,16 +120,21 @@ def test_release_and_portable_outputs_feed_a_clean_install_without_manual_restag
 
 @pytest.mark.parametrize("damage", ["not-wheel", "identity", "source", "linked", "empty-metadata",
                                     "operator.md", "validation.json", "asset-plan.json"])
-def test_invalid_wheel_never_masks_or_substitutes_for_a_valid_download(inputs, tmp_path, damage):
+def test_gateway_excludes_even_valid_table_wheels_and_preserves_the_local_file(inputs, tmp_path, damage):
     release = tmp_path / "release"
     release.mkdir()
     good = shutil.copyfile(inputs / WHEEL, release / WHEEL.name)
-    bad = good.with_name("operon_table_library-9.0.0-py3-none-any.whl") if damage == "identity" else good
+    bad = good.with_name("operonsi_table_library-9.0.0-py3-none-any.whl") if damage == "identity" else good
     with TestClient(create_gateway(tmp_path / "host", releases_dir=release)) as web:
         def names():
             return [f["name"] for f in web.get("/api/downloads").raise_for_status().json()["files"]]
 
-        assert names() == [good.name]
+        original = release_bytes(good, require_region=True)
+        assert not names()
+        assert web.get("/downloads/" + good.name).status_code == 404
+        for lang in ("zh", "en"):
+            assert good.name not in web.get("/downloads?lang=" + lang).raise_for_status().text
+        assert good.read_bytes() == original
         if damage == "not-wheel":
             bad.write_bytes(b"not a table library")
         elif damage == "identity":
@@ -147,12 +152,14 @@ def test_invalid_wheel_never_masks_or_substitutes_for_a_valid_download(inputs, t
                     if damage == "source" and name.endswith("operator.py"):
                         payload += b"\n"
                     target.writestr(name, payload)
-        assert names() == ([good.name] if damage == "identity" else [])
+        with pytest.raises(ValueError):
+            release_bytes(bad, require_region=True)
+        assert not names()
         assert web.get("/downloads/" + bad.name).status_code == 404
 
 
 @pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16"])
-def test_table_metadata_must_be_readable_before_publication_install_or_repair(
+def test_invalid_local_metadata_cannot_block_m49_or_be_installed_or_repaired(
         inputs, tmp_path, monkeypatch, encoding):
     source = tmp_path / "source"
     member = "library/tables/table.m49_region/operator.json"
@@ -171,11 +178,8 @@ def test_table_metadata_must_be_readable_before_publication_install_or_repair(
     output.mkdir()
     with monkeypatch.context() as env:
         env.setattr(build_portable, "ROOT", source)
-        with pytest.raises(ValueError):
-            build_portable.publish_table_data(output)
-    with pytest.raises(ValueError):
-        build_portable.publish_table_files(output, bad)
-    assert not list(output.iterdir())
+        assert build_portable.publish_table_data(output)["sha256"] == REGION_DIGEST
+    assert list(output.iterdir()) == [output / REGION_FILE]
     target = tmp_path / "installed" / "tables"
     with pytest.raises(ValueError):
         portable_tables.install(bad, target)
@@ -188,13 +192,17 @@ def test_table_metadata_must_be_readable_before_publication_install_or_repair(
     assert table_library(target)["state"] == "ready"
 
 
-@pytest.mark.parametrize("conflict", [WHEEL.name, REGION_FILE])
-def test_conflicting_output_is_never_overwritten_or_partially_published(inputs, tmp_path, conflict):
-    existing = tmp_path / conflict
-    existing.write_bytes(b"original")
-    with pytest.raises(FileExistsError):
-        build_portable.publish_table_files(tmp_path, inputs / WHEEL)
-    assert list(tmp_path.iterdir()) == [existing] and existing.read_bytes() == b"original"
+def test_m49_build_uses_only_the_independent_asset_and_preserves_other_files(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    (source / "assets/tables").mkdir(parents=True)
+    shutil.copyfile(build_portable.ROOT / "assets/tables" / REGION_FILE, source / "assets/tables" / REGION_FILE)
+    monkeypatch.setattr(build_portable, "ROOT", source)
+    out = tmp_path / "output"
+    out.mkdir()
+    local = out / WHEEL.name
+    local.write_bytes(b"original")
+    assert build_portable.publish_table_data(out)["sha256"] == REGION_DIGEST
+    assert set(out.iterdir()) == {out / REGION_FILE, local} and local.read_bytes() == b"original"
 
 
 def test_replaced_csv_and_declaration_cannot_override_the_pinned_reference(tmp_path, monkeypatch):
@@ -214,7 +222,7 @@ def test_replaced_csv_and_declaration_cannot_override_the_pinned_reference(tmp_p
     assert not (tmp_path / REGION_FILE).exists()
 
 
-def test_second_output_collision_preserves_the_other_writers_bytes(inputs, tmp_path, monkeypatch):
+def test_output_collision_preserves_the_other_writers_bytes(tmp_path, monkeypatch):
     link = os.link
 
     def publish(source, destination):
@@ -224,6 +232,6 @@ def test_second_output_collision_preserves_the_other_writers_bytes(inputs, tmp_p
 
     monkeypatch.setattr(os, "link", publish)
     with pytest.raises(FileExistsError):
-        build_portable.publish_table_files(tmp_path, inputs / WHEEL)
+        build_portable.publish_table_data(tmp_path)
     assert (tmp_path / REGION_FILE).read_bytes() == b"other writer"
     assert not (tmp_path / WHEEL.name).exists()

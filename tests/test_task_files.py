@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from operon.documents import CommandError
-from operon.task_files import DEFAULT_FOLDERS, MAX_BINARY_BYTES, MAX_TEXT_BYTES, scaffold, write_binary, write_text
+from operonsi.documents import CommandError
+from operonsi.task_files import DEFAULT_FOLDERS, MAX_BINARY_BYTES, MAX_TEXT_BYTES, scaffold, write_binary, write_text
 from src.web.api import create_app
 from src.web.service import Settings
 
@@ -38,7 +38,7 @@ def test_scaffold_supports_nested_base_and_custom_folders(tmp_path):
     assert not (root / 'project/task2/results').exists()
 
 
-@pytest.mark.parametrize('value', ['', '  ', '../escape', '/absolute', 'C:/absolute', '.studio/jobs', '.operon', 'a/../b'])
+@pytest.mark.parametrize('value', ['', '  ', '../escape', '/absolute', 'C:/absolute', '.studio/jobs', '.operonsi', 'a/../b'])
 def test_scaffold_rejects_unsafe_base_dirs(tmp_path, value):
     root = tmp_path / 'workspace'
     root.mkdir()

@@ -29,7 +29,7 @@ def _info_value(info, key):
 
 
 class VariantImpactSummaryStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "variant_impact_summary.parameters.json"
     definition = {
         'protocol_revision': '1.0',

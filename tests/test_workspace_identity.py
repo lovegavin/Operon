@@ -7,9 +7,10 @@ import os
 
 import pytest
 
-from operon import analysis, analysis_files
-from operon.accounts import Accounts, AccountsError
-from operon.workspace_actions import perform
+from operonsi import analysis, analysis_files
+from operonsi.accounts import Accounts, AccountsError
+from operonsi.workspace_actions import perform
+from runtime_assets import install
 
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -57,13 +58,18 @@ def test_legacy_store_keeps_existing_workspace_and_skips_previously_deleted_dire
     accounts.accounts_path.write_text(json.dumps(legacy), encoding='utf-8')
     started = analysis.Workspace(accounts.data_root, record)
     source = analysis_files.directory(started) / 'old.csv'
-    source.parent.mkdir(parents=True)
+    assert source.parent.is_dir()
     source.write_bytes(b'group,value\nA,2\n')
-    result = started.group(source.read_text(), 'group', 'value')
+    install(accounts.data_root)
+    example = analysis.discover()['example']
+    revision = started.save(json.dumps(example['graph']))['revision']
+    item = analysis_files.inspect_file(started, '~/data/old.csv', graph_inputs=True)
+    capsule = analysis_files.build(started, revision, {'csv': item})['capsule_id']
+    result = started.run(capsule, 'before-account-migration')
     args = {'run': result['run_id'], 'capsule': result['capsule_id']}
     expected = started.export(**args)
     accounts = _accounts(tmp_path)
-    assert perform(accounts, 'user', 'export', args) == expected
+    assert analysis.Workspace(accounts.data_root, accounts.list()[0]).export(**args) == expected
     token = accounts.login_remote('user', password)['session_token']
     assert accounts.verify_remote_binding(token) == ('user', accounts.peer_generation('user'))
     accounts.change_password('user', password, 'replacement-password')
@@ -71,7 +77,8 @@ def test_legacy_store_keeps_existing_workspace_and_skips_previously_deleted_dire
     accounts.disable('user')
     accounts.enable('user')
     assert _accounts(tmp_path).list()[0]['created_at'] == record['created_at']
-    assert perform(_accounts(tmp_path), 'user', 'export', args) == expected
+    reopened = _accounts(tmp_path)
+    assert analysis.Workspace(reopened.data_root, reopened.list()[0]).export(**args) == expected
 
     # Simulate a prior deletion from a store that did not track retired names.
     accounts.accounts_path.write_text(json.dumps({'schema': original['schema'], 'accounts': {}}))
@@ -79,7 +86,7 @@ def test_legacy_store_keeps_existing_workspace_and_skips_previously_deleted_dire
         identity = {'username': 'user', 'created_at': (NOW + timedelta(microseconds=offset)).isoformat(
             timespec='microseconds')}
         workspace = analysis.Workspace(accounts.data_root, identity)
-        folder = analysis_files.directory(workspace)
+        folder = workspace.base / 'inputs'
         folder.mkdir(parents=True)
         (folder / 'old.csv').write_bytes(b'group,value\nB,3\n')
     created = _accounts(tmp_path).create('user')['account']
@@ -93,13 +100,13 @@ def test_bootstrap_honours_the_deleted_accounts_last_workspace_and_precision(tmp
     accounts = _accounts(tmp_path)
     previous = accounts.create('admin')['account']
     folder = analysis_files.directory(analysis.Workspace(accounts.data_root, previous))
-    folder.mkdir(parents=True)
+    assert folder.is_dir()
     (folder / 'not-mine.csv').write_bytes(b'group,value\nA,2\n')
     accounts.delete('admin')
     accounts = _accounts(tmp_path)
     accounts.mint_bootstrap_token()
     new = accounts.bootstrap()['account']
-    assert new['role'] == 'owner'
+    assert new['role'] == 'admin' and new['is_owner']
     assert datetime.fromisoformat(new['created_at']) == NOW + timedelta(microseconds=1)
     assert perform(accounts, 'admin', 'files', {}) == {'files': [], 'directories': []}
 

@@ -29,7 +29,7 @@ def _child_text(clade, *names: str) -> str | None:
 class PhyloXmlReader(Reader):
     """Parse a PhyloXML phylogeny into a node x field table."""
 
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'phyloxml_reader.PhyloXmlReader.parameters.json'
     definition = {
         'protocol_revision': '1.0',

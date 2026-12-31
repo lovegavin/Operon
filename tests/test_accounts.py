@@ -16,7 +16,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from operon.accounts import (
+from operonsi.accounts import (
     ABSOLUTE_SECONDS,
     BOOTSTRAP_TTL_SECONDS,
     ELEVATED_SECONDS,
@@ -77,8 +77,8 @@ def test_bootstrap_token_is_one_time_and_records_no_plaintext(accounts, tmp_path
     password = result["password"]
     secret = result["recovery_secret"]
     account = result["account"]
-    assert account["username"] == "admin" and account["role"] == "owner"
-    assert account["status"] == "active" and account["recovery"] is True
+    assert account["username"] == "admin" and account["role"] == "admin"
+    assert account["is_owner"] and account["status"] == "active" and account["recovery"] is True
     assert len(password) == PASSWORD_LENGTH
     assert not accounts.bootstrap_path.exists()
     assert_code(accounts.bootstrap, "already_initialized")
@@ -111,7 +111,7 @@ def test_bootstrap_requires_a_valid_token(accounts, tmp_path):
 def test_login_token_verify_and_logout(accounts):
     password = bootstrap(accounts)["password"]
     result = accounts.login("admin", password, "127.0.0.1", "cli")
-    assert result["role"] == "owner"
+    assert result["role"] == "admin" and result["account"]["is_owner"]
     token = result["token"]
     assert accounts.verify(token)["username"] == "admin"
     prefix, payload, signature = token.split(".", 2)
@@ -164,21 +164,23 @@ def test_five_failures_lock_and_clock_unlock_and_manual_unlock(accounts, clock, 
 
 
 def test_reset_rotates_password_and_revokes_sessions(accounts):
-    first = bootstrap(accounts)
-    secret = first["recovery_secret"]
-    token = accounts.login("admin", first["password"], "127.0.0.1", "cli")["token"]
+    owner = bootstrap(accounts)["account"]
+    assert_code(lambda: accounts.reset("admin"), "owner_immutable")
+    secret = "ordinary-recovery-secret-001"
+    first = accounts.create("analyst", recovery_secret=secret)
+    token = accounts.login("analyst", first["password"], "127.0.0.1", "cli")["token"]
+    api = accounts.issue_api_key("analyst")["key"]
+    mcp = accounts.issue_mcp_key("analyst")["key"]
 
-    new_password = accounts.reset("admin")
-    assert len(new_password) == PASSWORD_LENGTH
-    assert new_password != first["password"]
+    new_password = accounts.reset("analyst", actor=owner, created_at=first["account"]["created_at"])
+    assert len(new_password) == PASSWORD_LENGTH and new_password != first["password"]
     assert_code(lambda: accounts.verify(token), "invalid_token")
-    assert_code(
-        lambda: accounts.login("admin", first["password"], "127.0.0.1", "cli"),
-        "invalid_credentials",
-    )
-    assert accounts.login("admin", new_password, "127.0.0.1", "cli")["role"] == "owner"
-    accounts.recover("admin", secret, "recovered-pass-1")
-    assert accounts.login("admin", "recovered-pass-1", "127.0.0.1", "cli")["role"] == "owner"
+    assert_code(lambda: accounts.verify_http(api), "invalid_mcp_key")
+    assert_code(lambda: accounts.verify_mcp_key(mcp), "invalid_mcp_key")
+    assert_code(lambda: accounts.login("analyst", first["password"], "127.0.0.1", "cli"), "invalid_credentials")
+    assert accounts.login("analyst", new_password, "127.0.0.1", "cli")["role"] == "user"
+    accounts.recover("analyst", secret, "recovered-pass-1")
+    assert accounts.login("analyst", "recovered-pass-1", "127.0.0.1", "cli")["role"] == "user"
 
 
 def test_change_password_revokes_sessions(accounts):
@@ -195,7 +197,7 @@ def test_change_password_revokes_sessions(accounts):
         lambda: accounts.login("admin", first["password"], "127.0.0.1", "cli"),
         "invalid_credentials",
     )
-    assert accounts.login("admin", "newpass1", "127.0.0.1", "cli")["role"] == "owner"
+    assert accounts.login("admin", "newpass1", "127.0.0.1", "cli")["role"] == "admin"
 
 
 def test_recovery_secret_flow_resets_and_is_audited(accounts, tmp_path):
@@ -210,9 +212,9 @@ def test_recovery_secret_flow_resets_and_is_audited(accounts, tmp_path):
     recovered = accounts.recover(
         "admin", "long-enough-secret", "recovered-pass-2", "192.0.2.1", "https"
     )
-    assert recovered["role"] == "owner"
+    assert recovered["role"] == "admin"
     assert_code(lambda: accounts.verify(token), "invalid_token")
-    assert accounts.login("admin", "recovered-pass-2", "192.0.2.1", "https")["role"] == "owner"
+    assert accounts.login("admin", "recovered-pass-2", "192.0.2.1", "https")["role"] == "admin"
 
     events = [entry["event"] for entry in audit_entries(tmp_path)]
     assert events.count("recovery-set") == 1
@@ -234,7 +236,7 @@ def test_recovery_secret_failures_lock_the_account(accounts, clock):
     )
     clock.advance(seconds=LOCKOUT_SECONDS + 1)
     accounts.recover("admin", first["recovery_secret"], "whatever-pass-3")
-    assert accounts.login("admin", "whatever-pass-3", "127.0.0.1", "cli")["role"] == "owner"
+    assert accounts.login("admin", "whatever-pass-3", "127.0.0.1", "cli")["role"] == "admin"
 
 
 def test_recover_requires_a_configured_secret(accounts):
@@ -359,7 +361,7 @@ def test_disable_enable_delete_effects_on_verify(accounts):
     bootstrap(accounts)
     accounts.create("alice", role="agent", password="alice-pass")
     token = accounts.login("alice", "alice-pass", "127.0.0.1", "cli")["token"]
-    assert accounts.verify(token)["role"] == "agent"
+    assert accounts.verify(token)["role"] == "user"
 
     accounts.disable("alice")
     assert_code(lambda: accounts.verify(token), "invalid_token")
@@ -401,12 +403,35 @@ def test_sessions_slide_on_idle_but_expire_at_the_absolute_limit(accounts, clock
     assert_code(lambda: accounts.verify(token), "invalid_token")
 
 
-def test_owner_protection_depends_on_role_not_username(accounts):
+def test_owner_protection_depends_on_grant(accounts):
     owner = bootstrap(accounts)["account"]
-    assert owner["username"] == "admin" and owner["role"] == "owner"
+    assert owner["username"] == "admin" and owner["role"] == "admin" and owner["is_owner"]
     accounts.create("owner", "agent")
     for action in (accounts.disable, accounts.delete):
         assert_code(lambda: action("admin"), "owner_immutable")
         action("owner")
         assert accounts.list(only="admin") == [owner]
     assert accounts.list(only="owner") == []
+
+
+def test_ordinary_role_is_user_even_for_previously_saved_agent_accounts(tmp_path):
+    from operonsi.accounts import Accounts, ROLES
+    from operonsi.authorization import role_allows
+
+    assert ROLES == ("admin", "user")
+    store = Accounts(tmp_path / "data", tmp_path / "secrets")
+    created = store.create("old", "agent")
+    assert created["account"]["role"] == "user"
+    assert store.create("new")["account"]["role"] == "user"
+    document = store._load_accounts()
+    assert document["accounts"]["old"]["role"] == "user"
+    old = document["accounts"]["old"]
+    old["role"] = "agent"
+    store._save_accounts(document)
+    signed = store.login("old", created["password"], "local", "ui")
+    assert signed["role"] == signed["account"]["role"] == "user"
+    actor = store.verify(signed["token"])
+    assert actor["created_at"] == old["created_at"] and actor["role"] == "user"
+    assert role_allows(actor, ("agent",)) and role_allows(old, ("user",))
+    for account in (actor, old):
+        assert not role_allows(account, ("owner", "admin"))

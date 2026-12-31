@@ -29,7 +29,7 @@
     },
     "groups": {
       "type": "integer",
-      "minimum": 2,
+      "minimum": 3,
       "default": 10,
       "title": "分组顺序",
       "x-ui-group": "basic",

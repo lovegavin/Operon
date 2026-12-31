@@ -1,7 +1,7 @@
 """A registration without an explicit library keeps the running binding."""
 from pathlib import Path
 
-from operon.pool_service import _registration_binding
+from operonsi.pool_service import _registration_binding
 
 
 def test_omitted_library_keeps_the_bound_policy():

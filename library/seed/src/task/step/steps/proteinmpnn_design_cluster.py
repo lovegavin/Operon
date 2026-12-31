@@ -48,7 +48,7 @@ def consensus_sequence(sequences: list[str], members: list[int]) -> str:
 
 
 class ProteinmpnnDesignClusterStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "proteinmpnn_design_cluster.ProteinmpnnDesignClusterStep.parameters.json"
 
     definition = {

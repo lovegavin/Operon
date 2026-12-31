@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from operon import environment_install
-from operon.remote import server
+from operonsi import environment_install
+from operonsi.remote import server
 
 
 class _Plugins:
@@ -36,7 +36,7 @@ def service(tmp_path, monkeypatch):
     server._SNAPSHOT_REFRESHING.clear()
     service = _Service(tmp_path / 'workspace')
     service.root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setattr('operon.environments.root', lambda: tmp_path / 'envs')
+    monkeypatch.setattr('operonsi.environments.root', lambda: tmp_path / 'envs')
     monkeypatch.setattr(environment_install, 'plan',
                         lambda root, descriptors, source='', alive=(): {
                             'core': {'status': 'stale', 'location': str(tmp_path / 'envs' / 'core')},
@@ -44,7 +44,7 @@ def service(tmp_path, monkeypatch):
                         })
     monkeypatch.setattr(environment_install, 'needs_preparation', lambda status: status != 'ready')
     monkeypatch.setattr(environment_install, 'dependency_counts', lambda rows: {'ready': 0, 'total': 0})
-    monkeypatch.setattr('operon.environments.load', lambda: {})
+    monkeypatch.setattr('operonsi.environments.load', lambda: {})
     monkeypatch.setattr(server, 'resource_readiness', lambda names, environment='': (0, 0, []))
     return service
 

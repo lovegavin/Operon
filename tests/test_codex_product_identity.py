@@ -2,7 +2,7 @@
 
 import pytest
 
-from operon import __version__
+from operonsi import __version__
 from test_analysis_http_mcp import gateway
 from test_codex_mcp_live import _codex, _payload, native_client
 

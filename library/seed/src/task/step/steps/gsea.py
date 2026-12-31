@@ -59,7 +59,7 @@ def _enrichment_score(rank_values, hits, weight):
 
 
 class GseaStep(Step):
-    provider = 'operon-expression'
+    provider = 'operonsi-expression'
     parameters_file = 'gsea.GseaStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

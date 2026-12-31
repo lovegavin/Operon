@@ -3,14 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Operon 1.0.2</title>
+<title>OperonSI 1.1.1</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiI+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImJhc2UiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj4KICAgICAgPHN0b3Agc3RvcC1jb2xvcj0iIzFjMWUyOSIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMxMDExMTYiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImFjY2VudCIgeDE9IjAiIHkxPSIwIiB4Mj0iMCIgeTI9IjEiPgogICAgICA8c3RvcCBzdG9wLWNvbG9yPSIjYjhjMGZmIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzgxOGNmOCIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICA8L2RlZnM+CiAgPHJlY3QgeD0iOCIgeT0iOCIgd2lkdGg9IjI0MCIgaGVpZ2h0PSIyNDAiIHJ4PSI1NCIgZmlsbD0idXJsKCNiYXNlKSIvPgogIDxyZWN0IHg9IjguNSIgeT0iOC41IiB3aWR0aD0iMjM5IiBoZWlnaHQ9IjIzOSIgcng9IjUzLjUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLW9wYWNpdHk9Ii4xMiIvPgogIDxnIGZpbGw9Im5vbmUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCI+CiAgICA8cGF0aCBkPSJNOTEgNzdoNzRNMTA4IDEwNWg0ME0xMDggMTUxaDQwTTkxIDE3OWg3NCIgc3Ryb2tlPSJ1cmwoI2FjY2VudCkiIHN0cm9rZS13aWR0aD0iOSIvPgogICAgPHBhdGggZD0iTTg0IDUyYzAgNzYgODggNzYgODggMTUyTTE3MiA1MmMwIDc2LTg4IDc2LTg4IDE1MiIgc3Ryb2tlPSIjZjVmNmZhIiBzdHJva2Utd2lkdGg9IjEzIi8+CiAgPC9nPgogIDxnIGZpbGw9IiNhNWI0ZmMiPgogICAgPGNpcmNsZSBjeD0iODQiIGN5PSI1MiIgcj0iOCIvPgogICAgPGNpcmNsZSBjeD0iMTcyIiBjeT0iMjA0IiByPSI4Ii8+CiAgPC9nPgo8L3N2Zz4K">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=111-files">
 </head>
 <body>
 <svg class="svg-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
   <symbol id="nav-overview" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
-  <symbol id="nav-analysis" viewBox="0 0 24 24"><path d="M3 3v18h18M8 16v-5m5 5V5m5 11V8"/></symbol>
   <symbol id="nav-commands" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3M13 15h4"/></symbol>
   <symbol id="nav-modules" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/></symbol>
   <symbol id="nav-plans" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="3"/><path d="M9 9h6M9 13h6M9 17h4"/></symbol>
@@ -29,16 +28,32 @@
   <symbol id="nav-remotes" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></symbol>
 </svg>
 <header class="topbar">
-  <span class="brand"><img class="brand-mark" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiI+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImJhc2UiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj4KICAgICAgPHN0b3Agc3RvcC1jb2xvcj0iIzFjMWUyOSIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMxMDExMTYiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImFjY2VudCIgeDE9IjAiIHkxPSIwIiB4Mj0iMCIgeTI9IjEiPgogICAgICA8c3RvcCBzdG9wLWNvbG9yPSIjYjhjMGZmIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzgxOGNmOCIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICA8L2RlZnM+CiAgPHJlY3QgeD0iOCIgeT0iOCIgd2lkdGg9IjI0MCIgaGVpZ2h0PSIyNDAiIHJ4PSI1NCIgZmlsbD0idXJsKCNiYXNlKSIvPgogIDxyZWN0IHg9IjguNSIgeT0iOC41IiB3aWR0aD0iMjM5IiBoZWlnaHQ9IjIzOSIgcng9IjUzLjUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLW9wYWNpdHk9Ii4xMiIvPgogIDxnIGZpbGw9Im5vbmUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCI+CiAgICA8cGF0aCBkPSJNOTEgNzdoNzRNMTA4IDEwNWg0ME0xMDggMTUxaDQwTTkxIDE3OWg3NCIgc3Ryb2tlPSJ1cmwoI2FjY2VudCkiIHN0cm9rZS13aWR0aD0iOSIvPgogICAgPHBhdGggZD0iTTg0IDUyYzAgNzYgODggNzYgODggMTUyTTE3MiA1MmMwIDc2LTg4IDc2LTg4IDE1MiIgc3Ryb2tlPSIjZjVmNmZhIiBzdHJva2Utd2lkdGg9IjEzIi8+CiAgPC9nPgogIDxnIGZpbGw9IiNhNWI0ZmMiPgogICAgPGNpcmNsZSBjeD0iODQiIGN5PSI1MiIgcj0iOCIvPgogICAgPGNpcmNsZSBjeD0iMTcyIiBjeT0iMjA0IiByPSI4Ii8+CiAgPC9nPgo8L3N2Zz4K" alt="Operon"><strong>Operon <span class="muted">1.0.2</span></strong></span>
+  <span class="brand"><img class="brand-mark" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiI+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImJhc2UiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj4KICAgICAgPHN0b3Agc3RvcC1jb2xvcj0iIzFjMWUyOSIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMxMDExMTYiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImFjY2VudCIgeDE9IjAiIHkxPSIwIiB4Mj0iMCIgeTI9IjEiPgogICAgICA8c3RvcCBzdG9wLWNvbG9yPSIjYjhjMGZmIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzgxOGNmOCIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICA8L2RlZnM+CiAgPHJlY3QgeD0iOCIgeT0iOCIgd2lkdGg9IjI0MCIgaGVpZ2h0PSIyNDAiIHJ4PSI1NCIgZmlsbD0idXJsKCNiYXNlKSIvPgogIDxyZWN0IHg9IjguNSIgeT0iOC41IiB3aWR0aD0iMjM5IiBoZWlnaHQ9IjIzOSIgcng9IjUzLjUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLW9wYWNpdHk9Ii4xMiIvPgogIDxnIGZpbGw9Im5vbmUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCI+CiAgICA8cGF0aCBkPSJNOTEgNzdoNzRNMTA4IDEwNWg0ME0xMDggMTUxaDQwTTkxIDE3OWg3NCIgc3Ryb2tlPSJ1cmwoI2FjY2VudCkiIHN0cm9rZS13aWR0aD0iOSIvPgogICAgPHBhdGggZD0iTTg0IDUyYzAgNzYgODggNzYgODggMTUyTTE3MiA1MmMwIDc2LTg4IDc2LTg4IDE1MiIgc3Ryb2tlPSIjZjVmNmZhIiBzdHJva2Utd2lkdGg9IjEzIi8+CiAgPC9nPgogIDxnIGZpbGw9IiNhNWI0ZmMiPgogICAgPGNpcmNsZSBjeD0iODQiIGN5PSI1MiIgcj0iOCIvPgogICAgPGNpcmNsZSBjeD0iMTcyIiBjeT0iMjA0IiByPSI4Ii8+CiAgPC9nPgo8L3N2Zz4K" alt="OperonSI"><strong>OperonSI <span class="muted">1.1.1</span></strong></span>
   <span id="connection" class="pill">connecting…</span><span id="connection-state" hidden></span>
   <span class="spacer"></span>
-  <a id="topbar-accounts" class="ghost topbar-accounts" href="#/accounts" hidden>Manage accounts</a>
+  <details id="workspace-navigation" class="workspace-navigation" hidden>
+    <summary aria-label="Resources and management"><svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span>资源与管理</span><svg viewBox="0 0 24 24" class="ui-icon menu-chevron" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg></summary>
+    <nav id="nav" aria-label="Resources and management">
+      <a href="#/canvas"><svg class="nav-icon" aria-hidden="true"><use href="#nav-canvas"></use></svg><span>计算图</span></a>
+      <a href="#/operators"><svg class="nav-icon" aria-hidden="true"><use href="#nav-operators"></use></svg><span>算子</span></a>
+      <a href="#/libraries"><svg class="nav-icon" aria-hidden="true"><use href="#nav-libraries"></use></svg><span>算子库</span></a>
+      <a href="#/assets"><svg class="nav-icon" aria-hidden="true"><use href="#nav-assets"></use></svg><span>资产库</span></a>
+      <a href="#/capsules"><svg class="nav-icon" aria-hidden="true"><use href="#nav-capsules"></use></svg><span>计算胶囊</span></a>
+      <a href="#/receipts"><svg class="nav-icon" aria-hidden="true"><use href="#nav-receipts"></use></svg><span>运行回执</span></a>
+      <a href="#/overview" hidden></a><a href="#/root" hidden></a>
+      <a href="#/commands" hidden></a><a href="#/modules" hidden></a>
+    </nav>
+  </details>
   <div class="profile-menu-wrap">
     <button id="profile-menu-toggle" class="ghost profile-menu-toggle" type="button" aria-haspopup="menu" aria-expanded="false"><span id="profile-menu-title">Profile</span> <span id="whoami" data-no-i18n class="muted"></span> <span aria-hidden="true">▾</span></button>
     <div id="profile-menu" class="profile-menu" role="menu" hidden>
       <div class="profile-menu-row"><span>Current identity</span><strong id="menu-identity" data-no-i18n></strong></div>
       <div class="profile-menu-sep"></div>
+      <a id="menu-remotes" href="#/remotes" role="menuitem">Service URL</a>
+      <a id="menu-workspace" href="#/workspace" role="menuitem" data-no-i18n>工作区</a>
       <a id="menu-profile" href="#/profile" role="menuitem">Profile</a>
+      <a id="menu-preferences" href="#/preferences" role="menuitem">Personalization</a>
+      <a id="menu-update" href="#/update" role="menuitem" hidden>Updates</a>
       <a id="menu-accounts" href="#/accounts" role="menuitem" data-no-i18n hidden></a>
       <div class="profile-menu-sep"></div>
       <button id="logout" type="button" class="ghost profile-menu-signout">Sign out</button>
@@ -49,8 +64,8 @@
 <main>
   <section id="login-view" class="card">
     <div class="login-brand">
-      <img class="login-mark" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiI+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImJhc2UiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj4KICAgICAgPHN0b3Agc3RvcC1jb2xvcj0iIzFjMWUyOSIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMxMDExMTYiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImFjY2VudCIgeDE9IjAiIHkxPSIwIiB4Mj0iMCIgeTI9IjEiPgogICAgICA8c3RvcCBzdG9wLWNvbG9yPSIjYjhjMGZmIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzgxOGNmOCIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICA8L2RlZnM+CiAgPHJlY3QgeD0iOCIgeT0iOCIgd2lkdGg9IjI0MCIgaGVpZ2h0PSIyNDAiIHJ4PSI1NCIgZmlsbD0idXJsKCNiYXNlKSIvPgogIDxyZWN0IHg9IjguNSIgeT0iOC41IiB3aWR0aD0iMjM5IiBoZWlnaHQ9IjIzOSIgcng9IjUzLjUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLW9wYWNpdHk9Ii4xMiIvPgogIDxnIGZpbGw9Im5vbmUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCI+CiAgICA8cGF0aCBkPSJNOTEgNzdoNzRNMTA4IDEwNWg0ME0xMDggMTUxaDQwTTkxIDE3OWg3NCIgc3Ryb2tlPSJ1cmwoI2FjY2VudCkiIHN0cm9rZS13aWR0aD0iOSIvPgogICAgPHBhdGggZD0iTTg0IDUyYzAgNzYgODggNzYgODggMTUyTTE3MiA1MmMwIDc2LTg4IDc2LTg4IDE1MiIgc3Ryb2tlPSIjZjVmNmZhIiBzdHJva2Utd2lkdGg9IjEzIi8+CiAgPC9nPgogIDxnIGZpbGw9IiNhNWI0ZmMiPgogICAgPGNpcmNsZSBjeD0iODQiIGN5PSI1MiIgcj0iOCIvPgogICAgPGNpcmNsZSBjeD0iMTcyIiBjeT0iMjA0IiByPSI4Ii8+CiAgPC9nPgo8L3N2Zz4K" alt="Operon">
-      <div><strong>Operon</strong><span class="muted"> 1.0.2</span></div>
+      <img class="login-mark" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiI+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImJhc2UiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj4KICAgICAgPHN0b3Agc3RvcC1jb2xvcj0iIzFjMWUyOSIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMxMDExMTYiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImFjY2VudCIgeDE9IjAiIHkxPSIwIiB4Mj0iMCIgeTI9IjEiPgogICAgICA8c3RvcCBzdG9wLWNvbG9yPSIjYjhjMGZmIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzgxOGNmOCIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICA8L2RlZnM+CiAgPHJlY3QgeD0iOCIgeT0iOCIgd2lkdGg9IjI0MCIgaGVpZ2h0PSIyNDAiIHJ4PSI1NCIgZmlsbD0idXJsKCNiYXNlKSIvPgogIDxyZWN0IHg9IjguNSIgeT0iOC41IiB3aWR0aD0iMjM5IiBoZWlnaHQ9IjIzOSIgcng9IjUzLjUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLW9wYWNpdHk9Ii4xMiIvPgogIDxnIGZpbGw9Im5vbmUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCI+CiAgICA8cGF0aCBkPSJNOTEgNzdoNzRNMTA4IDEwNWg0ME0xMDggMTUxaDQwTTkxIDE3OWg3NCIgc3Ryb2tlPSJ1cmwoI2FjY2VudCkiIHN0cm9rZS13aWR0aD0iOSIvPgogICAgPHBhdGggZD0iTTg0IDUyYzAgNzYgODggNzYgODggMTUyTTE3MiA1MmMwIDc2LTg4IDc2LTg4IDE1MiIgc3Ryb2tlPSIjZjVmNmZhIiBzdHJva2Utd2lkdGg9IjEzIi8+CiAgPC9nPgogIDxnIGZpbGw9IiNhNWI0ZmMiPgogICAgPGNpcmNsZSBjeD0iODQiIGN5PSI1MiIgcj0iOCIvPgogICAgPGNpcmNsZSBjeD0iMTcyIiBjeT0iMjA0IiByPSI4Ii8+CiAgPC9nPgo8L3N2Zz4K" alt="OperonSI">
+      <div><strong>OperonSI</strong><span class="muted"> 1.1.1</span></div>
       <select id="login-lang" aria-label="Language">
         <option value="zh">简体中文</option>
         <option value="en">English</option>
@@ -59,10 +74,10 @@
     <h1>Sign in</h1>
     <div id="bootstrap-hint" class="muted" hidden>
       <p>To create the owner account for this root, run these commands on the machine hosting the workspace. The owner can also manage libraries and assets.</p>
-      <p>For the portable version, open another terminal in the Operon folder you started Studio from. In both commands, replace operon with .\operon.cmd in PowerShell or ./operon on Linux, even if operon is on PATH.</p>
+      <p>For the portable version, open another terminal in the OperonSI folder you started Studio from. In both commands, replace operonsi with .\operonsi.cmd in PowerShell or ./operonsi on Linux, even if operonsi is on PATH.</p>
       <p>For a custom root, add --root and the same quoted path after the program name in both commands.</p>
-      <pre>operon account bootstrap-token
-operon account bootstrap</pre>
+      <pre>operonsi account bootstrap-token
+operonsi account bootstrap</pre>
       <p>Store the recovery secret securely. Sign in as admin with the one-time password. Here admin is the owner’s default username.</p>
     </div>
     <form id="login-form">
@@ -74,25 +89,9 @@ operon account bootstrap</pre>
   </section>
 
   <section id="app-view" hidden>
-    <details id="workspace-navigation" class="workspace-navigation">
-      <summary><svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span>资源与管理</span><svg viewBox="0 0 24 24" class="ui-icon menu-chevron" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg></summary>
-      <nav id="nav" aria-label="Resources and management">
-        <a href="#/canvas"><svg class="nav-icon" aria-hidden="true"><use href="#nav-canvas"></use></svg><span>计算图</span></a>
-        <a href="#/operators"><svg class="nav-icon" aria-hidden="true"><use href="#nav-operators"></use></svg><span>算子</span></a>
-        <a href="#/libraries"><svg class="nav-icon" aria-hidden="true"><use href="#nav-libraries"></use></svg><span>算子库</span></a>
-        <a href="#/assets"><svg class="nav-icon" aria-hidden="true"><use href="#nav-assets"></use></svg><span>资产库</span></a>
-        <a href="#/capsules"><svg class="nav-icon" aria-hidden="true"><use href="#nav-capsules"></use></svg><span>计算胶囊</span></a>
-        <a href="#/receipts"><svg class="nav-icon" aria-hidden="true"><use href="#nav-receipts"></use></svg><span>运行回执</span></a>
-        <a href="#/remotes"><svg class="nav-icon" aria-hidden="true"><use href="#nav-remotes"></use></svg><span>执行位置</span></a>
-        <a href="#/profile"><svg class="nav-icon" aria-hidden="true"><use href="#nav-profile"></use></svg><span>账户与连接</span></a>
-        <a id="workspace-accounts-link" href="#/accounts"><svg class="nav-icon" aria-hidden="true"><use href="#nav-accounts"></use></svg><span>管理账户</span></a>
-        <a href="#/overview" hidden></a><a href="#/analysis" hidden></a><a href="#/root" hidden></a>
-        <a href="#/commands" hidden></a><a href="#/modules" hidden></a>
-      </nav>
-    </details>
+    <p id="removal-notice" role="status" aria-live="polite" data-no-i18n hidden></p>
     <nav id="legacy-nav" hidden>
       <a href="#/overview"><svg class="nav-icon" aria-hidden="true"><use href="#nav-overview"></use></svg><span>总览</span></a>
-      <a href="#/analysis"><svg class="nav-icon" aria-hidden="true"><use href="#nav-analysis"></use></svg><span>CSV analysis</span></a>
       <a href="#/root"><svg class="nav-icon" aria-hidden="true"><use href="#nav-root"></use></svg><span>根</span></a>
       <a href="#/commands"><svg class="nav-icon" aria-hidden="true"><use href="#nav-commands"></use></svg><span>命令</span></a>
       <a href="#/modules"><svg class="nav-icon" aria-hidden="true"><use href="#nav-modules"></use></svg><span>模块</span></a>
@@ -103,13 +102,12 @@ operon account bootstrap</pre>
       <a href="#/canvas"><svg class="nav-icon" aria-hidden="true"><use href="#nav-canvas"></use></svg><span>画布</span></a>
       <a href="#/capsules"><svg class="nav-icon" aria-hidden="true"><use href="#nav-capsules"></use></svg><span>胶囊</span></a>
       <a href="#/receipts"><svg class="nav-icon" aria-hidden="true"><use href="#nav-receipts"></use></svg><span>回执</span></a>
-      <a href="#/remotes"><svg class="nav-icon" aria-hidden="true"><use href="#nav-remotes"></use></svg><span>计算位置</span></a>
     </nav>
 
     <section id="page-overview" class="overview-page" hidden>
       <div class="overview-hero">
         <div>
-          <p class="eyebrow">OPERON · STUDIO</p>
+          <p class="eyebrow">OPERONSI · STUDIO</p>
           <h1>总览</h1>
           <p class="overview-subtitle">Create graphs, build capsules and view results in this workspace.</p>
           <p id="workspace-identity" class="small" data-no-i18n></p>
@@ -127,260 +125,14 @@ operon account bootstrap</pre>
         <section class="card overview-quick">
           <p class="eyebrow">继续工作</p><h2>从这里开始</h2>
           <div class="quick-grid">
-            <a href="#/analysis"><span class="quick-icon">▥</span><strong>CSV analysis</strong><small id="overview-analysis-hint" data-no-i18n>Compare group means on this root</small></a>
             <a href="#/commands"><span class="quick-icon">⌘</span><strong>运行命令</strong><small>在统一命令目录中查找操作</small></a>
             <a href="#/canvas"><span class="quick-icon">◇</span><strong>构建图</strong><small>连接算子，保存可复用的计算图</small></a>
             <a href="#/capsules"><span class="quick-icon">▣</span><strong>打包与运行胶囊</strong><small>Choose where to run and track progress</small></a>
-            <a href="#/remotes"><span class="quick-icon">◎</span><strong>Compute locations</strong><small>Manage connections and check compute access</small></a>
+            <a href="#/remotes"><span class="quick-icon">◎</span><strong>Service URL</strong><small>Studio, CLI, API and MCP</small></a>
           </div>
         </section>
       </div>
       <pre id="status-json" hidden></pre>
-    </section>
-
-    <section id="page-analysis" hidden>
-      <div class="section-heading">
-        <h1>CSV analysis</h1>
-        <button id="analysis-refresh" class="ghost" type="button">Refresh history</button>
-      </div>
-      <p class="muted">Saving stores the graph only. Building freezes the CSV with the saved revision. Runs stay on this root.</p>
-      <fieldset id="analysis-controls" class="analysis-grid">
-        <div id="analysis-recovery" hidden>
-          <p id="analysis-pending" role="alert" data-no-i18n></p>
-          <p class="small"><span>Request ID</span> · <code id="analysis-request-id"></code></p>
-          <p id="analysis-changed" class="small" hidden>Inputs changed. Restore the original inputs to retry with this ID.</p>
-          <div class="row">
-            <button id="analysis-retry" type="button">Retry with the same ID</button>
-            <button id="analysis-dismiss" type="button" class="ghost">Dismiss retry</button>
-          </div>
-          <p class="small muted">Dismissing does not cancel the request. Starting another run uses a new ID and may repeat the work.</p>
-        </div>
-        <section class="card">
-          <div class="section-heading"><h2>1 · Group data</h2></div>
-          <label>CSV source
-            <select id="analysis-source" autocomplete="off">
-              <option value="browser">Choose a file or paste text</option>
-              <option value="saved">My saved CSV files on this root</option>
-            </select>
-          </label>
-          <div id="analysis-browser">
-            <div id="analysis-drop">
-              <label for="analysis-file"><span>Choose or drop one UTF-8 CSV file here</span></label>
-              <p id="analysis-file-hint" class="small muted">Your browser reads the file locally. Saving a copy, building or analyzing sends it to this workspace. Limit: 1 MiB including JSON.</p>
-            </div>
-            <label>Paste CSV with headers<textarea id="analysis-csv" spellcheck="false" autocomplete="off"></textarea></label>
-            <details id="analysis-copy">
-              <summary>Keep a CSV copy for later</summary>
-              <p class="small muted" id="analysis-copy-hint">A copy stays in this account on this root. Use a new name for different contents.</p>
-              <label>Relative CSV path<input id="analysis-copy-path" autocomplete="off" spellcheck="false" placeholder="monthly/sales.csv" aria-describedby="analysis-copy-hint"></label>
-              <button type="button" class="ghost" id="analysis-import-csv" disabled>Save and use this copy</button>
-            </details>
-          </div>
-          <div id="analysis-storage" hidden>
-            <p class="small"><span>Folder</span> · <code data-no-i18n>inputs/<span id="analysis-folder"></span></code></p>
-            <label>Folders and CSV files<select id="analysis-input" data-no-i18n></select></label>
-            <div class="row">
-              <button id="analysis-up" class="ghost" type="button">Up one folder</button>
-              <button id="analysis-files" class="ghost" type="button">Refresh files</button>
-              <button id="analysis-inspect" type="button" data-no-i18n disabled>Check CSV</button>
-            </div>
-            <p id="analysis-metadata" class="small" data-no-i18n hidden></p>
-            <p class="small muted">Check a CSV, enter its column names, then save and build in step 2. The file stays on this root.</p>
-          </div>
-          <p id="analysis-input-status" class="small" role="status" data-no-i18n hidden></p>
-          <label>Grouping method
-            <select id="analysis-mode">
-              <option value="standard">Original column values</option>
-              <option id="analysis-m49" value="m49">UN M49 regions</option>
-            </select>
-          </label>
-          <p id="analysis-region-hint" class="small muted" hidden>Use three-digit region codes, not country codes. Save and build in step 2, then check the capsule files before running.</p>
-          <div class="analysis-columns">
-            <label>Group column<textarea id="analysis-group" rows="1" autocomplete="off" spellcheck="false"></textarea><code data-no-i18n hidden></code></label>
-            <label>Value column<textarea id="analysis-value" rows="1" autocomplete="off" spellcheck="false"></textarea><code data-no-i18n hidden></code></label>
-          </div>
-          <p class="muted small">Enter two different column names. Blank values are skipped.</p>
-          <button id="analysis-quick" type="button" disabled>Analyze this CSV</button>
-          <p id="analysis-quick-hint" class="muted small">Saves the standard graph, freezes this CSV and runs it here. For a saved graph, use steps 2 and 3.</p>
-          <details><summary>Graph preview</summary><pre id="analysis-graph"></pre></details>
-          <details id="analysis-library">
-            <summary>Find table operators</summary>
-            <label>Search terms<input id="analysis-query" type="search" autocomplete="off"></label>
-            <div class="analysis-columns">
-              <label>Exact library ID<input id="analysis-library_id" autocomplete="off" spellcheck="false"></label>
-              <label>Exact library version<input id="analysis-library_version" autocomplete="off" spellcheck="false"></label>
-            </div>
-            <label>Exact operator ID<input id="analysis-operator_id" autocomplete="off" spellcheck="false"></label>
-            <button type="button" class="ghost" id="analysis-search">Search operators</button>
-            <label>Installed operators<select id="analysis-operator" data-no-i18n></select></label>
-            <p class="small" id="analysis-description" role="status" data-no-i18n></p>
-            <details><summary>Ports, parameters and requirements</summary><pre id="analysis-operator-meta"></pre></details>
-          </details>
-        </section>
-        <section class="card">
-          <h2>2 · Save and build</h2>
-          <p id="analysis-saved-warning" class="small" role="status" data-no-i18n hidden></p>
-          <label>Saved revisions<select id="analysis-saved" data-no-i18n></select></label>
-          <div class="row">
-            <button id="analysis-open" type="button" class="ghost">Open graph</button>
-            <button id="analysis-save" type="button">Save revision</button>
-          </div>
-          <p id="analysis-open-hint" class="small" role="status" hidden>Click “Open graph” before building the selected revision. Your CSV will stay unchanged.</p>
-          <p class="small muted"><span>Current revision</span> · <code id="analysis-revision"></code></p>
-          <div id="analysis-conflict" hidden>
-            <p role="alert">A different revision was saved. Your draft and CSV are still here.</p>
-            <code id="analysis-newer"></code>
-            <div class="row">
-              <button id="analysis-compare" class="ghost" type="button">Review saved graph</button>
-            </div>
-            <pre id="analysis-comparison" hidden></pre>
-            <div class="row">
-              <button id="analysis-adopt" class="ghost" type="button">Replace draft with saved graph</button>
-              <button id="analysis-keep" type="button">Save my draft as another revision</button>
-            </div>
-          </div>
-          <button id="analysis-build" type="button">Build with this CSV</button>
-          <h2 class="analysis-run-heading">3 · Run or look up results</h2>
-          <button id="analysis-find" type="button" class="ghost" disabled>Find runs by the two columns in step 1</button>
-          <p id="analysis-matches-warning" class="small" role="status" data-no-i18n hidden></p>
-          <div id="analysis-history" hidden>
-            <label>Matching runs<select id="analysis-matches" data-no-i18n></select></label>
-            <button id="analysis-open-match" type="button" class="ghost" disabled>Open matching graph</button>
-          </div>
-          <label>Capsule ID<input id="analysis-capsule" list="analysis-capsules" autocomplete="off" spellcheck="false"></label>
-          <datalist id="analysis-capsules" data-no-i18n></datalist>
-          <label>Run ID<input id="analysis-run-id" list="analysis-runs" autocomplete="off" spellcheck="false"></label>
-          <datalist id="analysis-runs" data-no-i18n></datalist>
-          <div id="analysis-watch" class="b80-progress-panel" data-no-i18n hidden>
-            <span id="analysis-progress-text" role="status" class="small"></span>
-            <progress id="analysis-progress" aria-labelledby="analysis-progress-text"></progress>
-          </div>
-          <div id="analysis-checkpoint" data-no-i18n hidden>
-            <p class="small" id="analysis-resume-note"></p>
-            <button id="analysis-resume" type="button" aria-describedby="analysis-resume-note" disabled></button>
-          </div>
-          <div class="row">
-            <button id="analysis-library-files" type="button" class="ghost">Check library files</button>
-            <button id="analysis-capsule-files" type="button" class="ghost" disabled>Check capsule files</button>
-          </div>
-          <pre id="analysis-file-list" role="status" hidden></pre>
-          <div id="analysis-plan-help" data-no-i18n hidden>
-            <p id="analysis-plan-note" class="small"></p>
-            <button id="analysis-save-plan" class="ghost" type="button" disabled></button>
-            <code id="analysis-plan-id" role="status" hidden></code>
-          </div>
-          <div id="analysis-link-controls" hidden>
-            <p class="small muted">Enter paths relative to your account workspace on this server. Use / between folders. Hard links share file contents. Editing a source changes the shared file for everyone.</p>
-            <div id="analysis-sources" data-no-i18n></div>
-            <button id="analysis-link" type="button" disabled>Hard link files to the shared library</button>
-          </div>
-          <div class="row">
-            <button id="analysis-run" type="button">Run locally</button>
-            <button id="analysis-lookup" type="button" class="ghost">Look up result</button>
-          </div>
-          <div class="row">
-            <button id="analysis-queue" type="button" class="ghost" disabled>Queue on this root</button>
-          </div>
-          <details id="analysis-queue-panel">
-            <summary>My background runs</summary>
-            <p class="small muted">The service runs queued capsules even after you sign out. Cancellation takes effect before the next step.</p>
-            <label>Background run<select id="analysis-jobs" data-no-i18n></select></label>
-            <p class="small" id="analysis-job-status" role="status" data-no-i18n></p>
-            <div class="row">
-              <button type="button" class="ghost" id="analysis-job-refresh">Refresh runs</button>
-              <button type="button" class="ghost" id="analysis-job-open" disabled>Use these IDs</button>
-              <button type="button" class="ghost danger" id="analysis-job-cancel" disabled>Cancel selected run</button>
-            </div>
-          </details>
-          <details id="analysis-transfer">
-            <summary>Remote compute · Review and run</summary>
-            <p class="small muted">Check access without sending the plan. Only send a capsule after reviewing the inputs and destination.</p>
-            <label>Location and account to check<select id="analysis-target" data-no-i18n disabled></select></label>
-            <div class="row">
-              <button id="analysis-preview" type="button" class="ghost" disabled>Preview transfer</button>
-              <button id="analysis-review" type="button" class="ghost" disabled>Check plan and access</button>
-              <a class="text-link" href="#/remotes">Compute locations</a>
-            </div>
-            <pre id="analysis-scope" role="status" data-no-i18n hidden></pre>
-            <p id="analysis-remote-status" class="small" role="status" data-no-i18n hidden></p>
-            <div class="row">
-              <button id="analysis-delegate" type="button" data-no-i18n disabled hidden></button>
-              <button id="analysis-collect" type="button" class="ghost" disabled hidden>Collect remote run</button>
-              <button id="analysis-request-assets" type="button" class="ghost" data-no-i18n disabled hidden></button>
-              <button id="analysis-cancel-remote" type="button" class="ghost danger" disabled hidden>Cancel remote run</button>
-            </div>
-          </details>
-        </section>
-      </fieldset>
-      <p id="analysis-status" role="status" data-no-i18n></p>
-      <section id="analysis-result" class="card" hidden>
-        <div class="section-heading"><h2>Group statistics</h2><a id="analysis-download-groups" class="text-link" download="groups.json">Download table (JSON)</a></div>
-        <div class="analysis-scroll"><table>
-          <thead><tr><th>Group label</th><th>Count</th><th>Sum</th><th>Mean</th></tr></thead>
-          <tbody id="analysis-rows" data-no-i18n></tbody>
-        </table></div>
-        <div class="section-heading"><h3>Group means</h3><a id="analysis-download-chart" class="text-link" download="chart.svg">Download SVG</a></div>
-        <div id="analysis-chart-notes" class="small analysis-chart-labels"></div>
-        <p id="analysis-chart-error" class="small muted" role="status" hidden>Chart preview unavailable. See the table above or download the SVG.</p>
-        <div class="analysis-scroll"><img id="analysis-chart" alt="Group means" hidden></div>
-        <div class="section-heading"><h3>Summary report</h3><a id="analysis-download-report" class="text-link" download="report.txt">Download report</a></div>
-        <p id="analysis-report-note" class="small muted">Report values may be rounded. Check the sums and means in the table above.</p>
-        <pre id="analysis-report"></pre>
-      </section>
-      <section id="analysis-named" class="card" hidden>
-        <div class="section-heading">
-          <h2>Graph outputs</h2>
-          <a id="analysis-download-outputs" class="text-link" download="outputs.json">Download all outputs (JSON)</a>
-        </div>
-        <label>Output name<select id="analysis-output-names" data-no-i18n></select></label>
-        <div class="analysis-scroll">
-          <p id="analysis-output-chart-error" class="small muted" role="status" hidden>Chart preview unavailable. Values are shown below.</p>
-          <img id="analysis-output-chart" class="analysis-chart-preview" alt="Group means" hidden>
-          <div id="analysis-output-labels" class="analysis-chart-labels" data-no-i18n></div>
-        </div>
-        <pre id="analysis-output-value" tabindex="0" data-no-i18n></pre>
-        <details id="analysis-output-source" class="analysis-chart-source" hidden><summary>View SVG source</summary></details>
-      </section>
-      <section id="analysis-steps" class="card" hidden>
-        <dl id="analysis-result-identity">
-          <dt>Result revision</dt><dd><code id="analysis-result-revision"></code></dd>
-          <dt>Capsule ID</dt><dd><code id="analysis-result-capsule"></code></dd>
-          <dt>Run ID</dt><dd><code id="analysis-result-run"></code></dd>
-        </dl>
-        <div class="section-heading">
-          <h2>Run steps</h2>
-          <button id="analysis-load-steps" type="button" class="ghost" data-no-i18n
-                  aria-controls="analysis-step-detail" aria-expanded="false">View steps</button>
-        </div>
-        <p class="small muted">View each operator's library, version and outputs for this run. Intermediate outputs may include input data.</p>
-        <p id="analysis-step-status" role="status" data-no-i18n></p>
-        <div id="analysis-step-detail" hidden>
-          <p id="analysis-step-resume" class="small" data-no-i18n hidden></p>
-          <div class="analysis-columns">
-            <label>Execution step<select id="analysis-step" data-no-i18n></select></label>
-            <label>Output port<select id="analysis-step-output" data-no-i18n></select></label>
-          </div>
-          <div class="step-identity">
-            <code id="analysis-step-operator"></code>
-            <span>Library and version</span><code id="analysis-step-version"></code>
-          </div>
-          <div class="analysis-scroll">
-            <p id="analysis-step-chart-error" class="small muted" role="status" hidden>Chart preview unavailable. Values are shown below.</p>
-            <img id="analysis-step-chart" class="analysis-chart-preview" alt="Group means" hidden>
-            <div id="analysis-step-labels" class="analysis-chart-labels" data-no-i18n></div>
-          </div>
-          <pre id="analysis-step-value" tabindex="0" data-no-i18n></pre>
-          <details id="analysis-step-source" class="analysis-chart-source" hidden><summary>View SVG source</summary></details>
-          <details id="analysis-step-digests">
-            <summary>Recorded SHA-256 digests</summary>
-            <dl>
-              <dt>All step outputs</dt><dd><code id="analysis-step-outputs-sha256"></code></dd>
-              <dt>Operator source</dt><dd><code id="analysis-step-source-sha256"></code></dd>
-              <dt>Operator metadata</dt><dd><code id="analysis-step-metadata-sha256"></code></dd>
-            </dl>
-          </details>
-        </div>
-      </section>
     </section>
 
     <section id="page-commands" class="card" hidden>
@@ -402,18 +154,6 @@ operon account bootstrap</pre>
       <p id="modules-status" class="error" hidden></p>
       <div id="modules-root"></div>
     </section>
-    <section id="page-plans" class="card" hidden>
-      <h2>Plans</h2>
-      <div class="row">
-        <button id="refresh-plans" class="ghost" type="button">Refresh</button>
-      </div>
-      <p id="plan-status" class="muted" hidden></p>
-      <table>
-        <thead><tr><th>plan</th><th>sha256</th><th>bytes</th><th>actions</th></tr></thead>
-        <tbody id="plan-rows"></tbody>
-      </table>
-      <pre id="plan-detail" hidden></pre>
-    </section>
     <section id="page-operators" class="card" hidden>
       <h2>Operators</h2>
       <div id="operator-sources" class="catalog-sources" data-no-i18n hidden></div>
@@ -421,7 +161,6 @@ operon account bootstrap</pre>
         <label id="operator-version-filter">Library and version
           <select id="operator-version" data-no-i18n disabled></select>
         </label>
-        <select id="operator-category" class="catalog-category" data-no-i18n hidden></select>
         <button id="refresh-operators" class="ghost" type="button">Refresh</button>
       </div>
       <p id="operator-status" class="muted" role="status" hidden></p>
@@ -435,29 +174,11 @@ operon account bootstrap</pre>
       <pre id="operator-detail" hidden></pre>
     </section>
 
-    <section id="page-profile" class="card" hidden>
-      <div class="profile-head">
-        <div>
-          <h2>Profile</h2>
-          <p class="muted">Manage your account, preferences, and MCP access in one place.</p>
-        </div>
-        <button id="profile-logout" class="ghost profile-logout" type="button">Sign out</button>
-      </div>
-      <p id="profile-message" class="muted" hidden></p>
-      <div class="profile-grid">
+    <section id="page-preferences" class="card" hidden>
         <section class="profile-panel">
-          <h3>Personal data</h3>
-          <table class="profile-data-table">
-            <tbody id="profile-rows"></tbody>
-          </table>
-          <button id="profile-usage" class="ghost" type="button">Check my compute limits</button>
-          <div id="profile-usage-result" class="small" role="status" hidden></div>
-        </section>
-        <section class="profile-panel">
-          <h3>Preferences</h3>
-          <p class="muted small profile-note">Saved in this browser only.</p>
+          <h2>Personalization</h2>
           <div class="profile-preference">
-            <label for="theme">Theme</label>
+            <label for="theme">Appearance</label>
             <select id="theme">
               <option value="auto">System</option>
               <option value="light">Light</option>
@@ -471,6 +192,53 @@ operon account bootstrap</pre>
               <option value="en">English</option>
             </select>
           </div>
+          <div class="profile-preference">
+            <label for="start-page">Start page</label>
+            <select id="start-page" data-no-i18n></select>
+          </div>
+          <p id="preferences-status" class="small muted" role="status" data-no-i18n></p>
+        </section>
+    </section>
+    <section id="page-update" class="card" hidden>
+      <h2>Updates</h2>
+      <section id="studio-update" class="profile-panel" data-no-i18n>
+        <div class="row">
+          <h3 id="studio-release-title">OperonSI Studio</h3>
+          <code>@root/root-packages/</code>
+        </div>
+        <p id="studio-release-status" class="small muted" role="status"></p>
+        <progress id="studio-release-progress" hidden></progress>
+        <p id="studio-package-details" class="small" hidden></p>
+        <div class="row">
+          <button id="studio-check" type="button" class="ghost">Refresh status</button>
+          <button id="studio-install" type="button" hidden>Confirm live update</button>
+        </div>
+        <div id="studio-offline">
+          <button id="studio-import" type="button" class="ghost">Import portable package</button>
+          <label for="studio-checksum" id="studio-checksum-label" class="small muted">SHA-256 (optional)</label>
+          <input id="studio-checksum" autocomplete="off" spellcheck="false" maxlength="64">
+        </div>
+        <p id="studio-offline-note" class="small muted"></p>
+        <p id="studio-update-mode" class="small muted" hidden></p>
+      </section>
+    </section>
+
+    <section id="page-workspace" class="card" data-no-i18n hidden></section>
+    <section id="page-profile" class="card" hidden>
+      <div class="profile-head">
+        <div>
+          <h2>Profile</h2>
+          <p class="muted">Manage your account and MCP access.</p>
+        </div>
+        <button id="profile-logout" class="ghost profile-logout" type="button">Sign out</button>
+      </div>
+      <p id="profile-message" class="muted" hidden></p>
+      <div class="profile-grid">
+        <section class="profile-panel">
+          <h3>Personal data</h3>
+          <table class="profile-data-table">
+            <tbody id="profile-rows"></tbody>
+          </table>
         </section>
       </div>
       <section class="profile-panel">
@@ -483,8 +251,11 @@ operon account bootstrap</pre>
         </form>
       </section>
       <section id="profile-mcp" class="profile-panel profile-mcp">
-        <h3>MCP tokens</h3>
-        <p class="muted">Issue a scoped token for an MCP client. Choose permanent access only when the client should keep working without re-issuing a key.</p>
+        <h3>Personal credentials</h3>
+        <p class="muted">Use a separate key for each program or agent. Each key can be revoked independently.</p>
+        <code id="personal-mcp-endpoint" data-no-i18n hidden></code>
+        <p id="mcp-mapping-hint" class="muted small" data-no-i18n hidden></p>
+        <p id="personal-mcp-status" class="muted small" data-no-i18n role="status"></p>
         <p id="token-status" class="muted" hidden></p>
         <div class="row">
           <button id="refresh-tokens" class="ghost" type="button">Refresh</button>
@@ -497,15 +268,22 @@ operon account bootstrap</pre>
           </table>
         </div>
         <form id="token-issue-form" class="row profile-token-form" hidden>
+          <label class="profile-expiry"><span>Client</span>
+            <select id="token-kind"><option value="mcp">MCP</option><option value="api">HTTP API</option></select>
+          </label>
+          <label class="profile-expiry"><span>Key name</span>
+            <input id="token-name" maxlength="80" autocomplete="off">
+          </label>
           <label class="profile-expiry"><span>Access</span>
             <select id="token-preset">
-              <option value="analysis">CSV analysis assistant</option>
+              <option value="analysis">Analysis history</option>
               <option value="draft">Graph drafting assistant</option>
               <option value="results">Read-only results assistant</option>
+              <option value="all">All current account permissions</option>
               <option value="custom">Custom scope</option>
             </select>
           </label>
-          <input id="token-account" placeholder="account" aria-label="account" required>
+          <input id="token-account" readonly placeholder="account" aria-label="account" required>
           <input id="token-scope" placeholder="scope (e.g. root.read)" aria-label="scope (e.g. root.read)" hidden disabled required>
           <label class="profile-expiry"><span>Expiry</span>
             <select id="token-expires" required>
@@ -513,88 +291,70 @@ operon account bootstrap</pre>
               <option value="30d">30 days</option>
               <option value="90d">90 days</option>
               <option value="365d">1 year</option>
-              <option value="never">Permanent (never)</option>
             </select>
           </label>
           <button type="button" id="token-issue" class="ghost">Issue</button>
-          <p class="muted small" id="token-analysis-note">Allows CSV grouping in this workspace and access to this account’s analysis history, results and exports. No remote or admin tools. Use a dedicated account for separate history.</p>
-          <p class="muted small" id="token-draft-note" hidden>Can discover operators, create new graphs, inspect revisions by ID, build capsules from supplied inputs and preview them. Cannot edit existing graphs, run jobs or read results.</p>
+          <p class="muted small" id="token-analysis-note">Discover operators and read your own analysis results and exports.</p>
+          <p class="muted small" id="token-draft-note" hidden>Can discover operators, create new graphs, inspect revisions by ID and preview existing capsules. Cannot edit existing graphs, run jobs or read results.</p>
+          <p class="muted small" id="token-all-note" hidden>Includes all commands available to this account, including file exchange and running jobs. Role changes take effect on the next call. Required approvals still apply.</p>
           <p class="muted small" id="token-results-note" hidden>Can search this account’s entire analysis history, read results and export them. Cannot run analyses or use remote or admin tools.</p>
         </form>
         <pre id="token-detail" hidden></pre>
         <div id="token-client-config" class="profile-service" hidden>
-          <h3>MCP client configuration</h3>
-          <p class="muted">Copy this configuration into your MCP client. The configuration contains the new token and is shown only this time.</p>
+          <h3>Client configuration</h3>
+          <p class="muted">Copy the configuration now. The secret is shown only once.</p>
           <pre id="token-client-config-text"></pre>
-          <button id="token-activate" type="button" hidden>Enable this token for MCP</button>
           <button id="token-copy-config" class="ghost" type="button" disabled>Copy config</button>
-        </div>
-        <div id="mcp-service-card" class="profile-service">
-          <h3>MCP service</h3>
-          <p class="muted">Select an active token in the list with <strong>Use for MCP</strong>. The built-in MCP endpoint then accepts that token (Bearer).</p>
-          <p id="mcp-service-state" class="muted"></p>
-          <p class="muted small profile-service-line">Endpoint: <code id="mcp-service-url"></code> · <code>Authorization: Bearer &lt;selected token&gt;</code></p>
-          <button id="mcp-service-disable" class="ghost" type="button">Disable MCP service</button>
         </div>
       </section>
     </section>
     <section id="page-accounts" class="card" hidden>
-      <h2>Accounts</h2>
+      <h2>Manage accounts</h2>
       <p id="account-status" class="muted" hidden></p>
-      <div class="row"><button id="refresh-accounts" class="ghost" type="button">Refresh</button></div>
+      <div class="row"><button id="refresh-accounts" class="ghost" type="button">Refresh</button><button id="create-account" type="button">Create user</button></div>
       <table>
         <thead><tr><th>account</th><th>role</th><th>status</th><th>created</th><th>action</th></tr></thead>
         <tbody id="account-rows"></tbody>
       </table>
-      <form id="compute-limits" hidden>
-        <h3><span>Compute limits</span> · <span id="limits-user" data-no-i18n></span></h3>
-        <p class="muted small">Enter whole numbers. Zero blocks new work. Reducing limits can stop active work after the current step. This does not enable network submissions.</p>
-        <div class="limits-grid">
-          <label>Stored plan bytes<input name="max_plan_bytes" type="text" inputmode="numeric" autocomplete="off" required></label>
-          <label>Total accepted runs<input name="max_runs" type="text" inputmode="numeric" autocomplete="off" required></label>
-          <label>Concurrent runs<input name="max_running" type="text" inputmode="numeric" autocomplete="off" required></label>
-          <label>Total operator steps<input name="step_budget" type="text" inputmode="numeric" autocomplete="off" required></label>
-        </div>
-        <div class="row">
-          <button id="limits-submit" type="submit">Review and set limits</button>
-          <button id="limits-cancel" class="ghost" type="button">Cancel</button>
-        </div>
-      </form>
-      <form id="account-create-form" class="row" hidden>
-        <input id="account-name" placeholder="account name" aria-label="Account name" autocomplete="off" required>
-        <select id="account-role" aria-label="Role" aria-describedby="account-role-note"><option value="agent">普通用户</option><option value="admin">管理员</option></select>
-        <button type="submit" id="account-create" class="ghost">Create</button>
-        <p id="account-role-note" class="muted small" role="status" data-no-i18n hidden></p>
-      </form>
-      <form id="account-unlock-form" class="row" data-no-i18n hidden>
-        <label id="account-unlock-label" for="account-unlock-name"></label>
-        <input id="account-unlock-name" autocomplete="off" required maxlength="64" spellcheck="false" disabled>
-        <button type="submit" id="account-unlock" class="ghost" disabled></button>
-      </form>
+      <section id="storage-controls" data-no-i18n hidden></section>
       <pre id="account-detail" role="status" data-no-i18n hidden></pre>
     </section>
     <section id="page-libraries" class="card" hidden>
       <div class="row">
         <h2>Libraries</h2>
-        <button id="library-store-toggle" type="button" aria-controls="library-store-panel" aria-expanded="false">Operator library store</button>
-        <a id="library-release" href="https://github.com/lovegavin/Operon/releases/tag/operator-libraries" target="_blank" rel="noopener noreferrer">Official release page</a>
       </div>
-      <div id="library-store-panel" hidden>
-        <div class="row">
-          <input id="library-store-filter" type="search" class="path-input" aria-label="Find a library or version" placeholder="Find a library or version">
-          <button id="library-store-refresh" type="button" class="ghost">Refresh</button>
+      <div id="library-installer" data-no-i18n hidden>
+        <div class="asset-step">
+          <div class="asset-step-body">
+            <h3 id="library-install-title">安装算子库</h3>
+            <div class="row">
+              <button id="library-browse" class="ghost" type="button">选择共享算子库包</button>
+              <input id="library-file" class="path-input" aria-label=".whl" readonly placeholder="@root/operator-packages/">
+              <button id="library-install" type="button" disabled>确认安装</button>
+            </div>
+          </div>
         </div>
-        <p id="library-store-status" class="muted small" role="status" data-no-i18n></p>
-        <div id="library-store-tree" data-no-i18n></div>
-      </div>
-      <div id="library-installer" hidden>
-        <h3>Import a local file</h3>
-        <div class="row">
-          <input id="library-file" class="path-input" placeholder="D:\path\to\library.whl">
-          <button id="library-browse" class="ghost" type="button">Choose file</button>
-          <button id="library-install" class="ghost" type="button">Install</button>
+        <div class="asset-step">
+          <div class="asset-step-body">
+            <h3 id="library-adopt-title">从共享胶囊提取算子</h3>
+            <div class="row">
+              <button id="library-adopt-browse" class="ghost" type="button">选择共享胶囊</button>
+              <label for="library-adopt-name" id="library-name-label">集合名称</label>
+              <input id="library-adopt-name" class="path-input" autocomplete="off" spellcheck="false" disabled>
+              <button id="library-adopt" type="button" disabled>确认提取</button>
+            </div>
+          </div>
         </div>
-        <input id="library-picker" type="file" accept=".whl" hidden>
+        <section id="library-review" class="asset-step" hidden>
+          <div class="asset-step-body">
+            <p id="library-review-note" class="small muted"></p>
+            <code id="library-origin"></code>
+            <code id="library-sha256"></code>
+            <details><summary id="library-reviewed-count"></summary>
+              <ul id="library-reviewed-operators"></ul>
+            </details>
+          </div>
+        </section>
       </div>
       <h3>Installed workspace libraries</h3>
       <div class="library-scroll"><table>
@@ -624,16 +384,27 @@ operon account bootstrap</pre>
     </section>
 
     <section id="page-canvas" class="card canvas-shell" hidden>
+      <div id="canvas-tabs" data-no-i18n>
+        <div id="canvas-tab-list" role="tablist" aria-label="Canvas"></div>
+        <button type="button" class="ghost" id="canvas-tab-new" aria-label="New canvas">＋</button>
+        <span role="status" id="canvas-tab-status"></span>
+        <button type="button" class="ghost" id="canvas-tab-fork" hidden></button>
+        <button type="button" class="ghost" id="canvas-tab-fetch" hidden></button>
+      </div>
       <div class="canvas-topbar">
         <div class="canvas-identity">
-          <span class="canvas-eyebrow">OPERON / WORKSPACE</span>
           <div class="canvas-title-line">
             <h1>Computation graph</h1>
             <span class="canvas-state-indicator"><span></span><span id="canvas-document-state" data-no-i18n>Draft</span></span>
           </div>
           <div class="canvas-document-fields">
-            <label class="canvas-graph-label"><span>Graph ID</span><input id="canvas-graph-id" value="canvas_graph" size="14"></label>
-            <label class="canvas-graph-label"><span>Graph name</span><input id="canvas-name" size="14"></label>
+            <label class="canvas-graph-label"><span>Graph name</span><input id="canvas-name" autocomplete="off" size="20"></label>
+            <button id="canvas-details" class="ghost" type="button" popovertarget="canvas-identity-panel">Graph details</button>
+            <div id="canvas-identity-panel" popover="auto">
+              <label class="canvas-graph-label"><span>Graph ID</span><input id="canvas-graph-id" autocomplete="off" spellcheck="false" size="38"></label>
+              <small>Generated automatically. Renaming the graph keeps its ID.</small>
+              <button type="button" id="canvas-duplicate" class="ghost">Duplicate as a new graph</button>
+            </div>
           </div>
           <div class="canvas-meta">
             <code id="canvas-revision"></code>
@@ -666,14 +437,13 @@ operon account bootstrap</pre>
           <span class="canvas-action-separator" aria-hidden="true"></span>
           <span id="canvas-status" class="canvas-status" role="status" aria-live="polite" hidden></span>
           <span id="canvas-binding" class="canvas-binding" role="status" data-no-i18n hidden></span>
-          <button id="canvas-use" type="button" class="ghost" hidden disabled>Open capsule in analysis</button>
+          <button id="canvas-use" type="button" class="ghost" hidden disabled>Review on canvas</button>
           <details class="canvas-edit-menu">
             <summary aria-label="More graph actions" title="More graph actions"><svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></summary>
             <div class="canvas-edit-menu-content">
               <button id="canvas-undo" class="ghost" type="button" disabled><svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="M9 7 4 12l5 5"/><path d="M4 12h9a6 6 0 0 1 6 6"/></svg><span>Undo</span><kbd>Ctrl Z</kbd></button>
               <button id="canvas-redo" class="ghost" type="button" disabled><svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="m15 7 5 5-5 5"/><path d="M20 12h-9a6 6 0 0 0-6 6"/></svg><span>Redo</span><kbd>Ctrl ⇧ Z</kbd></button>
               <button id="canvas-import-graph" class="ghost" type="button"><svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="M4 15v4h16v-4M12 3v11m-5-5 5 5 5-5"/></svg><span>Import .opgraph</span></button>
-              <input id="canvas-graph-file" type="file" accept=".opgraph" hidden>
               <button id="canvas-export-graph" class="ghost" type="button" disabled><svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="M4 15v4h16v-4M12 14V3m-5 5 5-5 5 5"/></svg><span>Export .opgraph</span></button>
               <button id="canvas-autolayout" class="ghost" type="button"><svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><rect x="9" y="3.5" width="6" height="5" rx="1"/><rect x="3" y="15.5" width="6" height="5" rx="1"/><rect x="15" y="15.5" width="6" height="5" rx="1"/><path d="M12 8.5v3M6 15.5v-4h12v4"/></svg><span>Arrange graph</span></button>
               <button id="canvas-clear" class="ghost" type="button"><svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="M5 7h14M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg><span>Clear graph</span></button>
@@ -682,6 +452,7 @@ operon account bootstrap</pre>
         </div>
       </div>
       <div id="canvas-saved-pool" class="canvas-saved-pool" popover="auto" aria-label="Saved graph revisions">
+        <div id="canvas-graph-files" class="personal-files" data-no-i18n></div>
         <div class="canvas-saved-head">
           <div><strong>My saved revisions</strong></div>
           <div class="canvas-saved-controls">
@@ -700,10 +471,9 @@ operon account bootstrap</pre>
       </div>
       <div class="canvas-layout">
         <aside class="palette canvas-panel">
-          <div class="panel-heading"><svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><circle cx="6" cy="6" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="m8 7 2.6 8m5.4-8-2.6 8M8 6h8"/></svg><span>Operators &amp; inputs</span><span class="panel-hint" data-no-i18n></span></div>
+          <div class="panel-heading"><svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><circle cx="6" cy="6" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="m8 7 2.6 8m5.4-8-2.6 8M8 6h8"/></svg><span>Operator palette</span><span class="panel-hint" data-no-i18n></span></div>
           <div id="canvas-sources" class="catalog-sources" data-no-i18n hidden></div>
           <input id="canvas-search" type="search" placeholder="Search operators" autocomplete="off">
-          <select id="canvas-category" class="catalog-category" data-no-i18n hidden></select>
           <div id="canvas-palette" class="palette-list"></div>
           <div id="canvas-pages" class="catalog-pages" data-no-i18n hidden></div>
         </aside>
@@ -719,7 +489,7 @@ operon account bootstrap</pre>
               <span class="empty-workflow-target"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg></span>
               <span class="empty-workflow-target"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></span>
             </div>
-            <button id="canvas-empty-add" class="primary-button" type="button">Add operator</button>
+            <button id="canvas-empty-add" class="primary-button" type="button">Choose reader</button>
           </div>
           <div class="canvas-bottomline">
             <div class="zoom-controls">
@@ -734,46 +504,50 @@ operon account bootstrap</pre>
       </div>
       <p id="canvas-result" class="canvas-result" hidden role="status" aria-live="polite"></p>
       <section id="canvas-queue" aria-labelledby="canvas-queue-title" hidden data-no-i18n>
-        <div class="canvas-jobs">
-          <div class="canvas-jobs-head">
+        <div class="canvas-jobs-head">
+          <button type="button" id="canvas-toggle-queue" class="ghost" aria-expanded="true" aria-controls="canvas-queue-body">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
             <strong id="canvas-queue-title"></strong>
             <small id="canvas-job-count"></small>
-            <button type="button" id="canvas-reload-jobs" class="ghost"></button>
-          </div>
-          <p id="canvas-queue-note" role="status" hidden></p>
-          <div id="canvas-job-list"></div>
+            <small id="canvas-job-failures" hidden></small>
+          </button>
+          <button type="button" id="canvas-reload-jobs" class="ghost"></button>
         </div>
-        <section id="canvas-receipt" class="canvas-receipt" aria-live="polite"></section>
+        <div id="canvas-queue-body">
+          <div class="canvas-jobs">
+            <p id="canvas-queue-note" role="status" hidden></p>
+            <div id="canvas-job-list"></div>
+          </div>
+          <section id="canvas-receipt" class="canvas-receipt" aria-live="polite"></section>
+        </div>
       </section>
     </section>
     <dialog id="canvas-review-dialog" class="canvas-review-dialog" aria-labelledby="canvas-review-title" data-no-i18n></dialog>
 
     <section id="page-capsules" class="card" hidden>
       <h2>Capsules</h2>
-      <div class="flow" aria-label="Build flow">
-        <span class="flow-step">Saved graph</span><span class="flow-arrow">→</span>
-        <span class="flow-step">Pick a visible graph</span><span class="flow-arrow">→</span>
-        <span class="flow-step">Build capsule on this root</span>
+      <div class="personal-file-pair">
+        <div id="capsule-graph-files" class="personal-files" data-no-i18n></div>
+        <div id="capsule-files" class="personal-files" data-no-i18n></div>
       </div>
-      <p class="muted">Build a capsule from a saved graph in this workspace.</p>
-      <h3>Build capsule</h3>
       <div class="row">
         <label id="capsule-graph-label" hidden>Graph <select id="capsule-graph"><option value="">No graph</option></select></label>
       </div>
       <div id="capsule-graph-picker" class="capsule-graph-picker" data-no-i18n>
-        <div id="capsule-graph-context" class="capsule-target-context" role="status"></div>
+        <div id="capsule-graph-context" class="capsule-target-context" role="status" hidden></div>
         <div class="capsule-graph-search-row">
-          <label id="capsule-graph-search-label" class="capsule-graph-search-label" for="capsule-graph-search">Search visible graphs on this root</label>
+          <label id="capsule-graph-search-label" class="capsule-graph-search-label" for="capsule-graph-search">Build from a saved revision</label>
           <input id="capsule-graph-search" type="search" autocomplete="off" placeholder="Filter by graph id, name or revision…" />
           <button id="capsule-graph-clear" class="ghost" type="button" hidden>Clear search</button>
         </div>
         <div class="capsule-graph-meta">
           <span id="capsule-graph-count" class="muted small" role="status"></span>
         </div>
-        <div id="capsule-graph-candidates" class="capsule-graph-candidates" role="listbox" aria-label="Saved graphs visible to this account on this root"></div>
+        <div id="capsule-graph-candidates" class="capsule-graph-candidates" role="listbox"></div>
         <p id="capsule-graph-source-note" class="muted small"></p>
       </div>
       <p id="capsule-binding" class="muted small" role="status" data-no-i18n hidden></p>
+      <label class="local-data-option" data-no-i18n><input type="checkbox" id="capsule-local-inputs" autocomplete="off"><span></span></label>
       <fieldset id="capsule-inputs"></fieldset>
       <div class="row">
         <button id="build-capsule" type="button" disabled>Build capsule</button>
@@ -782,7 +556,7 @@ operon account bootstrap</pre>
       <p id="capsule-build-hint" class="muted small" hidden></p>
       <pre id="capsule-result" hidden></pre>
       <div id="capsule-local-pool">
-        <h3 id="capsule-local-heading">Local capsules</h3>
+        <h3 id="capsule-local-heading" data-no-i18n></h3>
         <p id="capsule-scope-note" class="muted small" data-no-i18n></p>
         <div class="ledger-wrap">
           <table class="ledger-table">
@@ -793,20 +567,14 @@ operon account bootstrap</pre>
       </div>
       <div id="capsule-detail" class="capsule-detail" hidden></div>
 
-      <h2>Run a capsule</h2>
-      <div class="flow" aria-label="Run flow">
-        <span class="flow-step">Pick capsule</span><span class="flow-arrow">→</span>
-        <span class="flow-step">Choose compute location</span><span class="flow-arrow">→</span>
-        <span class="flow-step">Run</span>
-      </div>
-      <p class="muted">Choose a capsule to check which signed-in locations can run it. Nothing is sent until you confirm.</p>
+      <h3>Run a capsule</h3>
       <div class="row">
         <label>Capsule <select id="run-capsule"><option value="">No capsule available</option></select></label>
-        <label>Run on <select id="run-target" data-no-i18n></select></label>
+        <button id="run-personal-capsule" class="ghost" type="button">从个人工作区打开 .opcapsule</button>
       </div>
       <div class="row">
         <button id="run-capsule-start" type="button" disabled>Run capsule</button>
-        <a class="text-link" href="#/remotes">Compute locations</a>
+        <a class="text-link" href="#/remotes">Service URL</a>
         <button id="refresh-runs" class="ghost" type="button">Refresh</button>
       </div>
       <p id="run-hint" class="muted small" hidden></p>
@@ -815,18 +583,18 @@ operon account bootstrap</pre>
     </section>
 
     <section id="page-remotes" class="card" hidden>
-      <h2>Compute locations</h2>
+      <h2>Service URL</h2>
       <p id="remote-workspace" data-no-i18n></p>
-      <p>Sign in with your account on the computing root. Choose where to run on the Capsules page.</p>
-      <div id="remote-management" hidden>
-        <h3>Add a shared location</h3>
-        <div class="row">
-          <label>Name <input id="remote-name" placeholder="lab"></label>
-          <label id="remote-service">Service address <input id="remote-url" type="url" placeholder="https://lab.example:8443" autocomplete="off" spellcheck="false" aria-describedby="remote-address-hint"></label>
+      <div id="compute-service" hidden data-no-i18n>
+        <div id="studio-listener" class="listener" hidden>
+          <div><strong>Studio</strong><small id="studio-bind"></small></div>
+          <code id="studio-url"></code>
+          <button id="studio-copy" class="ghost" type="button"></button>
         </div>
-        <p id="remote-address-hint" class="muted small">Enter an HTTPS host and optional port. Studio verifies the destination before asking you to sign in.</p>
-        <div class="row">
-          <button id="remote-add" type="button">Add and connect</button>
+        <div id="mcp-listener" class="listener" hidden>
+          <div><strong>MCP</strong><small id="mcp-bind"></small></div>
+          <code id="mcp-url"></code>
+          <button id="mcp-copy" class="ghost" type="button"></button>
         </div>
       </div>
       <div class="row">
@@ -834,242 +602,82 @@ operon account bootstrap</pre>
         <a class="text-link" href="#/capsules">Run a capsule</a>
       </div>
       <p id="remote-status" class="muted small" role="status" hidden></p>
-      <div id="remote-rows" class="remote-tree" data-no-i18n aria-label="Compute locations"></div>
+      <div id="remote-rows" class="remote-tree" data-no-i18n aria-label="Service URL"></div>
     </section>
 
-    <section id="page-assets" class="card assets-page" hidden>
-      <div class="assets-hero">
-        <div>
-          <p class="eyebrow">资产工作台</p>
-          <h2>资产</h2>
-          <p class="muted">从算子库或胶囊提取资产计划，也可以上传已有计划。保存后可核验本根已安装的文件。</p>
-        </div>
-        <div id="asset-dependencies" class="assets-installed"></div>
-      </div>
-
-      <div class="assets-steps">
-        <article class="asset-step">
-          <div class="asset-step-no">01</div>
-          <div class="asset-step-body">
-            <div class="asset-step-heading"><div><h3>按本根算子库提取</h3><p class="muted">选择已安装的算子库，勾选需要的算子。提取时只保存计划。</p></div></div>
-            <div class="asset-step-controls">
-              <label class="asset-control">算子库 <select id="asset-plan-library"><option value="">正在读取已安装算子库…</option></select></label>
-              <label class="asset-control asset-grow">筛选算子 <input id="asset-operator-filter" placeholder="筛选算子名称或标题" size="22"></label>
-              <button id="asset-select-visible" class="ghost" type="button">筛选结果全选</button>
-              <button id="asset-clear-operators" class="ghost" type="button">清空选择</button>
-              <button id="asset-resolve-library" class="primary" type="button">从算子库提取资产计划</button>
-            </div>
-            <div class="asset-picker-head">
-              <span id="asset-operator-count" class="muted small"></span>
-              <button id="asset-operators-toggle" class="ghost asset-mini" type="button" aria-expanded="true">折叠清单</button>
-            </div>
-            <div id="asset-operators" class="operator-picker asset-operator-list"></div>
-          </div>
-        </article>
-
-        <article class="asset-step">
-          <div class="asset-step-no">02</div>
-          <div class="asset-step-body">
-            <div class="asset-step-heading"><div><h3>按本根胶囊提取</h3><p class="muted">提取后可下载胶囊中的计划原件。编辑和部署使用本根的副本。</p></div></div>
-            <p id="asset-history-warning" class="small" role="status" data-no-i18n hidden></p>
-            <div class="asset-step-controls">
-              <label class="asset-control asset-grow">胶囊 <select id="asset-plan-capsule"><option value="">正在读取本根胶囊…</option></select></label>
-              <button id="asset-resolve-capsule" class="primary" type="button">从胶囊提取资产计划</button>
-            </div>
-          </div>
-        </article>
-      </div>
-
-      <p id="asset-status" class="asset-notice small" hidden></p>
-      <pre id="asset-result" hidden></pre>
-
-      <section class="asset-saved" aria-label="已保存的资产计划">
-        <div class="section-heading">
-          <div>
-            <p class="eyebrow">03 · 按本根查询计划</p>
-            <h3>已保存的资产计划</h3>
-          </div>
-          <span id="asset-saved-count" class="muted small"></span>
-        </div>
-        <p id="asset-saved-access-note" class="muted small" data-no-i18n></p>
-        <details id="asset-requests" class="asset-manual-load" hidden>
-          <summary>本根收到的缺件请求</summary>
-          <p class="small muted">资产补齐后仍保留请求记录。查看原件或建立副本不会自动部署或重跑。</p>
+    <section id="page-assets" class="card assets-page" hidden data-no-i18n>
+      <h2 id="asset-title">资产库</h2>
+      <p id="asset-guidance" class="small muted"></p>
+      <section id="asset-authoring" class="asset-step" hidden>
+        <div class="asset-step-body">
           <div class="asset-step-controls">
-            <label class="asset-control asset-grow">
-              <span>请求账户与运行号</span>
-              <select id="asset-requests-list" data-no-i18n disabled></select>
-            </label>
-            <button id="asset-requests-refresh" type="button" class="ghost">刷新请求</button>
+            <label class="asset-control asset-grow"><span id="asset-library-label">原始算子库与版本</span>
+              <select id="asset-plan-library"></select></label>
+            <label class="asset-control asset-grow"><span id="asset-filter-label">筛选算子或安装集合</span>
+              <input id="asset-operator-filter" type="search" size="22"></label>
           </div>
-          <p id="asset-requests-warning" class="asset-notice small error" role="status" hidden>部分请求无法核验，列表可能不完整。</p>
-          <p id="asset-requests-status" class="small muted" role="status" data-no-i18n></p>
-          <pre id="asset-requests-preview" data-no-i18n hidden></pre>
+          <div id="asset-collections" class="asset-notice small" hidden></div>
+          <div class="asset-picker-head">
+            <span id="asset-operator-count" class="muted small"></span>
+            <button id="asset-operators-toggle" class="ghost asset-mini" type="button" aria-expanded="true">折叠清单</button>
+          </div>
+          <div id="asset-operators" class="operator-picker asset-operator-list"></div>
           <div class="asset-step-controls">
-            <a id="asset-requests-download" class="text-link" download="asset-plan.json" hidden>下载计划原件（JSON）</a>
-            <button id="asset-requests-copy" type="button" class="ghost" disabled hidden>建立或打开本根副本</button>
+            <button id="asset-select-visible" class="ghost" type="button">筛选结果全选</button>
+            <button id="asset-clear-operators" class="ghost" type="button">清空选择</button>
+            <button id="asset-resolve-library" class="primary" type="button" disabled>生成资产计划</button>
           </div>
-        </details>
-        <p id="asset-saved-warning" class="asset-notice small error" role="status" data-no-i18n hidden></p>
-        <div class="asset-step-controls asset-saved-toolbar">
-          <button id="asset-saved-refresh" class="ghost" type="button">刷新列表</button>
-          <span id="asset-saved-status" class="muted small"></span>
-        </div>
-        <div id="asset-saved-rows" class="asset-plan-rows"></div>
-        <p class="muted small">“清单完整”表示已列出全部资源。打开计划，核验本根已安装的资产。</p>
-        <details class="asset-manual-load">
-          <summary>按计划编号载入</summary>
-          <div class="asset-step-controls">
-            <input id="asset-saved-id" placeholder="输入计划编号" size="58">
-            <button id="asset-saved-load" class="ghost" type="button">按编号载入</button>
-          </div>
-        </details>
-
-        <details class="asset-upload" id="asset-upload-panel">
-          <summary>上传资产计划到本根</summary>
-          <p class="muted small">上传 JSON 文件即可创建自己的计划。更新已有计划需要原作者、所有者或管理员权限，作者和计划编号保持不变。</p>
-          <div class="asset-step-controls">
-            <label class="asset-control" for="asset-upload-file"><span>计划文件（.json）</span></label>
-            <button id="asset-upload-submit" class="ghost" type="button">上传计划到本根</button>
-          </div>
-          <p id="asset-upload-status" class="asset-notice small" hidden></p>
-        </details>
-
-        <details id="asset-deployment" data-no-i18n hidden>
-          <summary id="asset-request-title"></summary>
-          <p class="small muted" id="asset-request-note"></p>
-          <div class="asset-step-controls">
-            <label class="asset-control">
-              <span id="asset-request-label"></span>
-              <input id="asset-request-id" type="text" autocomplete="off" spellcheck="false"
-                     aria-describedby="asset-request-note" dir="ltr">
-            </label>
-            <button id="asset-request-check" class="ghost" type="button" aria-controls="asset-request-report"></button>
-          </div>
-          <div id="asset-request-report" class="asset-notice small" role="status" aria-live="polite" aria-atomic="true" hidden></div>
-        </details>
-
-        <div id="asset-plan-editor" class="asset-editor" hidden>
-          <header class="asset-editor-head">
-            <div>
-              <p class="eyebrow">计划编辑</p>
-              <h3 id="asset-editor-title"></h3>
-              <p id="asset-plan-edit-summary" class="muted small"></p>
-            </div>
-            <div class="asset-editor-head-actions">
-              <span id="asset-editor-kind" class="asset-badge"></span>
-              <button id="asset-editor-close" class="ghost" type="button">关闭编辑</button>
-            </div>
-          </header>
-          <p id="asset-original" class="asset-notice small" role="status" data-no-i18n hidden>
-            <span id="asset-copy-note"></span>
-            <a id="asset-original-download" class="text-link" download="asset-plan.json" hidden></a>
-          </p>
-          <p id="asset-editor-note" class="asset-editor-note small"></p>
-          <p id="asset-editor-access" class="asset-editor-access small" hidden></p>
-
-          <section class="asset-subsection" aria-label="依赖">
-            <div class="section-heading">
-              <div><p class="eyebrow">上段</p><h4>依赖 <span id="asset-deps-count" class="asset-count"></span></h4></div>
-              <span id="asset-deps-meta" class="muted small"></span>
-            </div>
-            <p class="muted small">可按名称搜索或按算子库版本筛选。点击查看按钮可核对该算子所需的资产，资源来源可在下方编辑。</p>
-            <div class="asset-dep-toolbar">
-              <label class="asset-control asset-grow">搜索依赖 <input id="asset-dep-filter" placeholder="搜索依赖名称、库名或标题" size="34"></label>
-              <label class="asset-control">版本 <select id="asset-dep-version-filter"><option value="">全部版本</option></select></label>
-              <button id="asset-deps-toggle" class="ghost" type="button" aria-expanded="true">折叠依赖</button>
-            </div>
-            <div id="asset-dep-editor" class="asset-dep-editor" hidden>
-              <div class="asset-dep-editor-head"><strong id="asset-dep-editor-title"></strong><span id="asset-dep-editor-meta" class="muted small"></span></div>
-              <ul id="asset-dep-editor-selector" class="muted small"></ul>
-              <div class="asset-inline-actions">
-                <button id="asset-dep-editor-cancel" class="ghost" type="button">关闭详情</button>
-              </div>
-            </div>
-            <div id="asset-deps-list" class="asset-dep-list"></div>
-            <p id="asset-deps-empty" class="asset-empty small" hidden></p>
-            <p id="asset-deps-foot" class="muted small"></p>
-          </section>
-
-          <section class="asset-subsection" aria-label="资源">
-            <div class="section-heading">
-              <div><p class="eyebrow">下段</p><h4>资源 <span id="asset-res-count" class="asset-count"></span></h4></div>
-              <span class="muted small">文件 / 文件夹条目</span>
-            </div>
-            <p id="asset-file-guidance" class="muted small" hidden></p>
-            <p id="asset-source-guidance" class="muted small">每条资源右侧的“编辑”可在下载源与本根已有路径之间切换；链接可手填本机绝对路径。保存仍以服务端的路径校验与权限检查为准。</p>
-            <div id="asset-resources-list" class="asset-resource-list"></div>
-            <p id="asset-res-empty" class="asset-empty small" hidden></p>
-            <button id="asset-plan-verify" type="button" class="ghost" aria-controls="asset-verification" data-no-i18n hidden></button>
-            <div id="asset-verification" class="asset-notice small" role="status" aria-live="polite" aria-atomic="true" data-no-i18n hidden></div>
-            <div id="asset-offline" data-no-i18n hidden>
-              <div class="asset-modebar">
-                <label class="asset-mode-option"><input type="checkbox" id="asset-offline-use" aria-controls="asset-offline-fields" autocomplete="off" disabled><span id="asset-offline-label"></span></label>
-              </div>
-              <div id="asset-offline-fields" hidden>
-                <div class="asset-step-controls">
-                  <label class="asset-control asset-grow"><span id="asset-offline-path-label"></span>
-                    <input id="asset-offline-path" size="20" spellcheck="false" autocomplete="off" aria-describedby="asset-offline-hint" disabled>
-                  </label>
-                  <button id="asset-offline-default" type="button" class="ghost" disabled></button>
-                </div>
-                <p id="asset-offline-hint" class="muted small"></p>
-                <p id="asset-offline-error" class="error small" role="status" hidden></p>
-              </div>
-            </div>
-            <div class="asset-resource-footer">
-              <button id="asset-plan-add-entry" class="ghost" type="button">＋ 添加资源条目</button>
-              <span class="asset-footer-spacer"></span>
-              <button id="asset-plan-save" type="button">保存计划</button>
-              <button id="asset-plan-run" data-no-i18n class="primary" type="button" hidden disabled>保存并部署</button>
-            </div>
-            <p id="asset-plan-edit-status" class="asset-notice small" hidden></p>
-            <button id="asset-request-jump" class="ghost" type="button" aria-controls="asset-deployment" data-no-i18n hidden></button>
-          </section>
-
         </div>
       </section>
-
-      <details class="asset-fetched">
-        <summary>下载记录与文件核验</summary>
-        <p class="muted">选择算子库版本，查看下载记录或离线核对目录中的文件。已部署的资产可在上方已保存的计划中核验。</p>
-        <p id="fetch-hint" class="muted small" data-no-i18n hidden></p>
-        <div id="fetch-controls" class="asset-step-controls" hidden>
-          <label class="asset-control asset-grow">算子库与版本 <select id="fetch-library" data-no-i18n></select></label>
-          <label class="asset-control asset-grow">下载目录 <input id="fetch-dest" placeholder="data/asset-files" autocomplete="off" size="22"></label>
-          <button id="fetch-status-btn" type="button" disabled>查看下载记录</button>
-          <button id="verify-assets-btn" type="button" disabled>核验全部文件</button>
+      <p id="asset-status" class="asset-notice small" role="status" hidden></p>
+      <section id="asset-inventory" class="asset-saved" hidden>
+        <div class="row">
+          <h3 id="asset-saved-title">共享资产计划</h3>
+          <span id="asset-saved-count" class="muted small"></span>
+          <button id="asset-saved-refresh" class="ghost" type="button">刷新</button>
         </div>
-        <p id="fetch-summary" class="asset-notice small" role="status" aria-live="polite" data-no-i18n hidden></p>
-        <details id="fetch-files" hidden>
-          <summary>逐件核验明细</summary>
-          <div class="asset-step-controls">
-            <label class="asset-control asset-grow">按文件名或资源编号筛选 <input id="fetch-filter" type="search" autocomplete="off"></label>
-            <label class="small"><input id="fetch-problems" type="checkbox"> 仅显示未核实的文件</label>
+        <p id="asset-saved-warning" class="asset-notice small error" role="status" hidden></p>
+        <div id="asset-saved-rows" class="asset-plan-rows"></div>
+        <section id="asset-deployment" class="asset-step" hidden>
+          <div class="asset-step-body">
+            <h3 id="asset-preview-title"></h3>
+            <p id="asset-preview-summary"></p>
+            <code id="asset-preview-path"></code>
+            <code id="asset-preview-digest"></code>
+            <details><summary id="asset-preview-count"></summary><ul id="asset-preview-items"></ul></details>
+            <button id="asset-plan-run" class="primary" type="button" disabled>确认部署</button>
           </div>
-          <p id="fetch-tally" class="muted small" role="status" data-no-i18n></p>
-          <ul id="fetch-rows" class="small" data-no-i18n></ul>
-          <button id="fetch-more" class="ghost" type="button" hidden>显示更多文件</button>
-        </details>
-        <details id="fetch-raw" hidden>
-          <summary>查看原始报告（JSON）</summary>
-          <pre id="fetch-result" hidden></pre>
-        </details>
-      </details>
+        </section>
+      </section>
     </section>
 
     <section id="page-receipts" class="receipts-page" hidden>
       <div class="overview-hero">
         <div>
-          <p class="eyebrow">执行记录</p>
           <h1>回执</h1>
-          <p class="overview-subtitle">这里显示当前账户可见的执行记录。普通账户只看到自己的任务与回执；本根所有者/管理员可查看本根全部账户的记录。打开任务即可查看实际执行到哪一步。</p>
         </div>
         <button id="receipts-refresh" class="ghost" type="button">刷新记录</button>
       </div>
+      <div class="card receipts-task-card" data-no-i18n>
+        <div class="section-heading">
+          <h2 id="personal-run-title">个人运行回执</h2>
+          <div class="row">
+            <button id="personal-run-prev" type="button" class="ghost" disabled>上一页</button>
+            <span class="small" id="personal-run-page"></span>
+            <button id="personal-run-next" type="button" class="ghost" disabled>下一页</button>
+          </div>
+        </div>
+        <p class="muted small" role="status" id="personal-run-message"></p>
+        <div class="ledger-wrap">
+          <table class="ledger-table" aria-labelledby="personal-run-title">
+            <thead><tr><th>运行 / 胶囊</th><th>状态</th><th>步骤</th><th></th></tr></thead>
+            <tbody id="personal-run-rows"></tbody>
+          </table>
+        </div>
+      </div>
       <div class="card receipts-task-card">
         <div class="section-heading">
-          <div><p class="eyebrow">后台任务</p><h2>任务与实时步骤</h2></div>
+          <h2>后台任务</h2>
           <span id="receipts-updated" class="muted small"></span>
         </div>
         <div class="ledger-wrap">
@@ -1082,8 +690,7 @@ operon account bootstrap</pre>
       </div>
       <div class="card receipts-command-card">
         <div class="section-heading">
-          <div><p class="eyebrow">命令回执</p><h2>已签发的回执</h2></div>
-          <span class="muted small">点击一行查看结构化详情</span>
+          <h2>命令回执</h2>
         </div>
         <div id="receipt-family-tabs" class="receipt-tabs" role="tablist" aria-label="回执类型"></div>
         <div id="receipt-pager" class="receipt-pager">
@@ -1122,6 +729,6 @@ operon account bootstrap</pre>
     </div>
   </form>
 </dialog>
-<script src="app.js"></script>
+<script src="app.js?v=111-files"></script>
 </body>
 </html>

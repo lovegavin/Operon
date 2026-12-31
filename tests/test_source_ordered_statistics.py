@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 from statistics import median
 import subprocess
-import warnings
 
 import numpy as np
 import pytest
@@ -62,7 +61,7 @@ def records(case):
 def compute_controls():
     inputs = {c: [r[1] for r in records(c)[1] if r[1] is not None] for c in DISTRIBUTIONS}
     text = "".join(",".join(map(str, row))+"\n" for row in inputs.values())
-    result = subprocess.run([os.environ["OPERON_NORTEST_R"], "--vanilla", "--slave", "-f", str(SCRIPT)],
+    result = subprocess.run([os.environ["OPERONSI_NORTEST_R"], "--vanilla", "--slave", "-f", str(SCRIPT)],
                             input=text, capture_output=True, check=True, text=True, timeout=60)
     header, *answers = result.stdout.splitlines()
     r, nortest = header.split()
@@ -299,20 +298,11 @@ def test_archived_ordered_statistics(name, case, isolated_runtime, record_proper
                          "Both sums of squares are zero.", coefficients=[0, coefficient, 0],
                          residual_sum_of_squares=0, difference_sum_of_squares=0)
             expected = "reject undefined ratio with zero residual sum of squares"
-            with warnings.catch_warnings(record=True) as caught:
-                warnings.simplefilter("always")
+            with pytest.raises(StepError, match="zero residual sum of squares") as exc:
                 step.run(ctx, [form])
-            log = step.export(ctx)
-            assert list(ctx) == ["measured"] and log["n"] == len(a)
-            if math.isnan(log["dw"]):
-                assert np.isnan(ctx["measured"].data[0, 0])
-                log = dict(log, dw="NaN")
-            else:
-                assert case == "perfect_fit" and math.isfinite(log["dw"])
-                assert ctx["measured"].data[0, 0] == np.float32(log["dw"])
-            actual = dict(form=_snapshot(ctx["measured"]), log=log,
-                          warnings=[str(w.message) for w in caught])
-            outcome = "discrepancy"
+            assert not ctx
+            actual = str(exc.value)
+            outcome = "rejected"
         else:
             step.run(ctx, [form])
             assert list(ctx) == ["measured"]
@@ -324,7 +314,7 @@ def test_archived_ordered_statistics(name, case, isolated_runtime, record_proper
     assert before == _snapshot(form) and params == ctx.step_params
     proof.update(conclusion=outcome, expected=expected, observed=actual, errors=errors)
     record_property("source_ordered", json.dumps(proof, ensure_ascii=False, sort_keys=True, allow_nan=False))
-    assert outcome == ("discrepancy" if case in PERFECT else "rejected" if case in REASONS else "pass")
+    assert outcome == ("rejected" if case in PERFECT or case in REASONS else "pass")
 
 
 def test_nortest_reference(record_property):
@@ -334,7 +324,7 @@ def test_nortest_reference(record_property):
     for case, data in control["cases"].items():
         assert data["values"] == [row[1] for row in records(case)[1] if row[1] is not None]
         assert 0 < data["statistic"] <= 1 and 0 <= data["p"] <= 1
-    live = bool(os.getenv("OPERON_NORTEST_R"))
+    live = bool(os.getenv("OPERONSI_NORTEST_R"))
     if live:
         assert compute_controls() == control
     record_property("ordered_controls", json.dumps(dict(

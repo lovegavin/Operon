@@ -179,7 +179,7 @@ def _ligand_rmsd(model: AtomTable, native: AtomTable, receptor_chains: set[str],
 
 
 class StructureDockqStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_dockq.StructureDockqStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

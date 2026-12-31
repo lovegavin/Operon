@@ -7,9 +7,9 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 import pytest
 
-from operon.accounts import Accounts
-from operon.remote.runtime import RemoteJobLedger, RemoteRuntime
-from operon.capsule.identity import make_identity, write_identity
+from operonsi.accounts import Accounts
+from operonsi.remote.runtime import RemoteJobLedger, RemoteRuntime
+from operonsi.capsule.identity import make_identity, write_identity
 from src.web.api import create_app
 from src.web.service import Settings
 
@@ -41,9 +41,9 @@ def _snapshot(folder):
 
 @pytest.fixture
 def studio(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPERON_ROOT", str(tmp_path))
-    monkeypatch.delenv("OPERON_FIXED_ROOT", raising=False)
-    monkeypatch.delenv("OPERON_TREE_FP", raising=False)
+    monkeypatch.setenv("OPERONSI_ROOT", str(tmp_path))
+    monkeypatch.delenv("OPERONSI_FIXED_ROOT", raising=False)
+    monkeypatch.delenv("OPERONSI_TREE_FP", raising=False)
     accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
     workspace = tmp_path / "workspace"
     settings = Settings(workspace, workspace / ".studio", ROOT / "frontend" / "dist",
@@ -85,7 +85,7 @@ def archive(studio):
 
 @pytest.mark.parametrize("role", ["owner", "admin", "agent"])
 def test_real_session_role_restricted_reads_and_retired_routes(studio, archive, role, monkeypatch):
-    from operon.capsule.service import CapsuleService
+    from operonsi.capsule.service import CapsuleService
 
     def forbidden(*args, **kwargs):
         pytest.fail("History must not start a service, query a peer or rewrite the job ledger")
@@ -194,7 +194,7 @@ def test_linked_damaged_and_mismatched_history_is_left_untouched(studio, archive
 
 
 def test_current_gateway_does_not_mount_historical_studio_routes(tmp_path):
-    from operon.serve import create_gateway
+    from operonsi.serve import create_gateway
 
     with TestClient(create_gateway(tmp_path)) as current:
         for url in READS:

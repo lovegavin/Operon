@@ -15,11 +15,11 @@ def environment_python(name: str) -> str:
     engine: on Windows that interpreter is the application runtime, which does not
     contain the operator's dependencies and produces ``WinError 193`` style failures.
     """
-    override = os.environ.get(f"OPERON_ENV_{name.upper()}")
+    override = os.environ.get(f"OPERONSI_ENV_{name.upper()}")
     if override:
         return override
     try:
-        from operon import environments
+        from operonsi import environments
     except Exception:  # noqa: BLE001 - the pipeline may run without the app package
         return ""
     try:

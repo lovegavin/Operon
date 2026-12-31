@@ -1,5 +1,5 @@
 {
-  "format": "operon.task-parameters",
+  "format": "operonsi.task-parameters",
   "params": {},
   "sources": {
     "freq": {},

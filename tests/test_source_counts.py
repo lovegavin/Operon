@@ -10,8 +10,8 @@ from zipfile import ZipFile
 
 import pytest
 
-from operon import analysis
-from operon.libraries import LibraryError, install_library, library_path, list_libraries, uninstall_library
+from operonsi import analysis
+from operonsi.libraries import LibraryError, install_library, library_path, list_libraries, uninstall_library
 from scripts import build_official_library as seed, build_spatial_library as spatial
 from test_official_form_formats import _node
 from test_spatial_capsule import installed
@@ -108,21 +108,21 @@ def test_normalization_preserves_unrelated_metadata_and_case_distinct_annotation
 
 
 PREVIOUS = {
-    "operon-seed": ("2.3.3", "31e80707455165fa4bf8e5182472b9b4c9e03336377ff1c2c8130011c8ace066"),
-    "operon-spatial": ("1.0.2", "6cde1f3d7caaea7cf1e2b8b3a332e486755e3e0a0926cf78b5031fa8a994e25d"),
+    "operonsi-seed": ("2.3.3", "31e80707455165fa4bf8e5182472b9b4c9e03336377ff1c2c8130011c8ace066"),
+    "operonsi-spatial": ("1.0.2", "6cde1f3d7caaea7cf1e2b8b3a332e486755e3e0a0926cf78b5031fa8a994e25d"),
 }
 
 
-@pytest.mark.parametrize("prior", [("operon-seed",), ("operon-spatial",), tuple(PREVIOUS)])
+@pytest.mark.parametrize("prior", [("operonsi-seed",), ("operonsi-spatial",), tuple(PREVIOUS)])
 def test_existing_old_installations_cannot_supply_bindings_or_hide_current_ones(tmp_path, prior, record_property):
-    directory = os.getenv("OPERON_TEST_PREVIOUS_LIBRARIES")
+    directory = os.getenv("OPERONSI_TEST_PREVIOUS_LIBRARIES")
     if not directory:
         pytest.skip("Supply the previous seed and spatial wheels")
     ws = analysis.Workspace(tmp_path / "data", {"username": "alice", "created_at": "test"})
     snapshots, releases = {}, []
     for name in prior:
         version, digest = PREVIOUS[name]
-        wheel = Path(directory) / f"operon_library-{name}-{version}-py3-none-any.whl"
+        wheel = Path(directory) / f"operonsi_library-{name}-{version}-py3-none-any.whl"
         assert sha256(wheel.read_bytes()).hexdigest() == digest
         with pytest.raises(LibraryError) as rejected:
             install_library(ws.data, wheel)
@@ -133,11 +133,11 @@ def test_existing_old_installations_cannot_supply_bindings_or_hide_current_ones(
         with ZipFile(wheel) as archive:
             for item in archive.namelist():
                 target = dest / item
-                assert item.startswith(f"operon_library/{name}/") and target.resolve().is_relative_to(dest.resolve())
+                assert item.startswith(f"operonsi_library/{name}/") and target.resolve().is_relative_to(dest.resolve())
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(archive.read(item))
         (dest / "wheel.sha256").write_text(digest + "\n", encoding="utf-8")
-        manifest = json.loads((dest / "operon_library" / name / "library.json").read_bytes())
+        manifest = json.loads((dest / "operonsi_library" / name / "library.json").read_bytes())
         assert manifest["library"] == {"name": name, "version": version}
         releases.append(dict(manifest["library"], package_sha256=manifest["package_sha256"]))
         snapshots.update({f: f.read_bytes() for f in dest.rglob("*") if f.is_file()})
@@ -153,7 +153,7 @@ def test_existing_old_installations_cannot_supply_bindings_or_hide_current_ones(
     assert all(op["library_version"] == current[op["library_id"]]
                for op in listing["operators"] if op["library_id"] in current)
     nodes = [_node("read_table", "input.raw", **PARAMS, representation="counts"),
-             dict(id="depth", operator=dict(library_id="operon-spatial", library_version=current["operon-spatial"],
+             dict(id="depth", operator=dict(library_id="operonsi-spatial", library_version=current["operonsi-spatial"],
                                             operator_id="spatial.normalize"),
                   inputs={"form": "read_table.form"}, params={"target": 100})]
     for name in prior:
@@ -227,7 +227,7 @@ def test_frozen_counts_after_library_removal(installed, case, success, record_pr
         exported, raw = _export_csv(ws, nodes, raw)
         reread = params if case == "reconfirmed_csv" else PARAMS
         nodes = [dict(_node("read_table", "input.raw", **reread), id="again")]
-    operator = dict(library_id="operon-spatial", library_version=version, operator_id="spatial.normalize")
+    operator = dict(library_id="operonsi-spatial", library_version=version, operator_id="spatial.normalize")
     nodes.append(dict(id="depth", operator=operator, inputs={"form": nodes[-1]["id"] + ".form"},
                       params={"target": 100}))
     capsule = _freeze(ws, "source_counts", nodes, raw)

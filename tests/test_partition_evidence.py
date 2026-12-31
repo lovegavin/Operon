@@ -10,7 +10,7 @@ import runpy
 
 import pytest
 
-from operon.capsules.validation import canonical
+from operonsi.capsules.validation import canonical
 from scripts import build_partition_library as library
 from scripts.check_form_info import check_writes
 

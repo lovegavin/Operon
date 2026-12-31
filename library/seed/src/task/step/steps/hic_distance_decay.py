@@ -12,7 +12,7 @@ _FIELDS = ["distance_start", "distance_end", "n_contacts", "n_pairs", "mean_coun
 
 
 class HicDistanceDecayStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "hic_distance_decay.parameters.json"
     definition = {
         'protocol_revision': '1.0',

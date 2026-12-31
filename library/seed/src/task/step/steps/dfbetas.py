@@ -11,7 +11,7 @@ from ._influence66_common import influence_ols
 
 
 class DfbetasStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'dfbetas.DfbetasStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

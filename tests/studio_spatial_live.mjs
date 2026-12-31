@@ -216,13 +216,15 @@ export async function runSpatial(send, inputs) {
       .map(el => [el.dataset.source, Number(el.querySelector("strong").innerText)])));
   if (inputs.writer) {
     await click('#canvas-sources [data-source="writer"]');
-    await point('#canvas-palette [data-operator="operon-seed.to_csv"]');
+    await point('#canvas-palette [data-operator="operonsi-seed.to_csv"]');
   }
   const node = key => '.workflow-node[data-node="' + key + '"]';
   const draft = inputs.author;
   if (draft) {
     await capture("workspace");
+    await click("#canvas-details");
     await edit("#canvas-graph-id", draft.graph_id);
+    await click("#canvas-details");
     await edit("#canvas-name", draft.name);
     for (const [key, entry] of Object.entries(draft.inputs)) {
       await click("[data-add-input]");

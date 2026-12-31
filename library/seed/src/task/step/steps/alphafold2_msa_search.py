@@ -97,12 +97,12 @@ def database_path(
         expected = folder / HHBLITS_DATABASE[1]
         raise StepError(
             f"{where}: hhblits needs {expected}.ffdata and {expected}.ffindex under data_dir "
-            f"{data_dir}; run operon resources link alphafold2 first"
+            f"{data_dir}; run operonsi resources link alphafold2 first"
         )
     database = data_dir / JACKHMMER_DATABASE[0] / JACKHMMER_DATABASE[1]
     if not database.is_file():
         raise StepError(
-            f"{where}: jackhmmer needs {database}; run operon resources link alphafold2 first"
+            f"{where}: jackhmmer needs {database}; run operonsi resources link alphafold2 first"
         )
     return str(database)
 
@@ -236,7 +236,7 @@ def a3m_stats(path: Path) -> dict:
 class Alphafold2MsaSearchStep(Step):
     """Build a multiple sequence alignment with jackhmmer or hhblits."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
 
     parameters_file = "alphafold2_msa_search.Alphafold2MsaSearchStep.parameters.json"
 

@@ -49,7 +49,7 @@ def cluster_frames(matrix: np.ndarray, cutoff: float) -> tuple[np.ndarray, int]:
 
 
 class StructureMdConformationalClustersStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_md_conformational_clusters.StructureMdConformationalClustersStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

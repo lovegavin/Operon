@@ -4,21 +4,12 @@ from __future__ import annotations
 import numpy as np
 
 from src.core import Form, StepError
+from ._observed_values import observed_matrix
 
 
 def rating_matrix(form: Form, subject_dim: str, rater_dim: str, label: str):
     """Return ratings as subjects x raters plus category counts."""
-    if form.data.ndim != 2:
-        raise StepError(f"{label}: input must be 2D")
-    if subject_dim not in form.dims or rater_dim not in form.dims:
-        raise StepError(f"{label}: expected dims {subject_dim!r}, {rater_dim!r}, got {form.dims}")
-    if subject_dim == rater_dim:
-        raise StepError(f"{label}: subject_dim and rater_dim must be distinct")
-    if len(form.dims) != 2:
-        raise StepError(f"{label}: input must have exactly two dimensions")
-    matrix = np.asarray(form.data, dtype=np.float64)
-    if form.dims.index(subject_dim) != 0:
-        matrix = matrix.T
+    matrix = observed_matrix(form, subject_dim, rater_dim, label)
     if matrix.shape[0] < 2 or matrix.shape[1] < 2:
         raise StepError(f"{label}: need at least two subjects and two raters")
     finite = np.isfinite(matrix)

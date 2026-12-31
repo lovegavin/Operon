@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import hashlib
 
-from operon.accounts import Accounts
-from operon.mailbox import Mailbox
-from operon.root_loop import RootLoop
+from operonsi.accounts import Accounts
+from operonsi.mailbox import Mailbox
+from operonsi.root_loop import RootLoop
 
 from legacy_graph_fixture import seed_graph
 from test_root_modules import graph_document

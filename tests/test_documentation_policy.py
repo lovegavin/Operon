@@ -19,11 +19,14 @@ def test_protocol_only_documentation_policy():
     assert "sole product specification" in result.stdout
 
 
-def test_signed_set_contains_eight_protocols_and_their_index():
+def test_signed_set_contains_eleven_protocols_and_their_index():
     names = {p.name for p in (ROOT / "docs/protocol").iterdir() if p.is_file()}
     assert names == {"README.md", "operator.md", "form-info.md", "operator-library.md", "graph.md",
-                     "capsule.md", "asset-library.md", "asset-plan.md", "capsule-run.md"}
-    assert hashlib.sha256((ROOT / "docs/protocol/README.md").read_bytes()).hexdigest() == "603ce222804c89933079e7a01036305348741108e4158ab79451526555c1046a"
+                     "capsule.md", "asset-library.md", "asset-plan.md", "capsule-run.md",
+                     "identity.md", "remote-connection.md", "security.md"}
+    for name in names:
+        assert (ROOT / "docs/protocol" / name).read_text(encoding="utf-8").startswith("# OperonSI ")
+    assert hashlib.sha256((ROOT / "docs/protocol/README.md").read_bytes()).hexdigest() == "0693e9ddbb21b92244d2f0ecb9bd0fd737d80c338a6a78624660ef77fcda03cb"
 
 
 def test_agent_policy_forbids_recreating_deleted_documents():
@@ -38,7 +41,7 @@ def test_keyword_reference_and_conflicting_definitions():
     source = path.read_text(encoding="utf-8")
     for name in ("README.md", "operator.md"):
         assert "(form-info.md)" in (path.parent / name).read_text(encoding="utf-8")
-    assert form_info_projection(source) == (ROOT / "operon/_form_info.py").read_bytes()
+    assert form_info_projection(source) == (ROOT / "operonsi/_form_info.py").read_bytes()
     with pytest.raises(ValueError, match="duplicate.*spot"):
         form_info_projection(source + "| `spot` | - | Another meaning | 同名冲突 |\n")
     with pytest.raises(ValueError, match="Invalid Form info row"):

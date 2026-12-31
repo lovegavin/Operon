@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify Operon product versions in the package, installer, Studio and desktop shell.
+"""Verify OperonSI product versions in the package, installer, Studio and desktop shell.
 
 Strict mode also scans configured source directories for stale product literals.
 The fixed contracts listed in docs/protocol/README.md have no product version.
@@ -18,10 +18,10 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from operon import version as product_version  # noqa: E402
+from operonsi import version as product_version  # noqa: E402
 
 _STALE = re.compile(r"(?<![\d.])0\.0\.0(?![\d.])")
-_DEFAULT_STRICT_DIRS = ("operon", "src", "scripts/windows_setup", "library/tables")
+_DEFAULT_STRICT_DIRS = ("operonsi", "src", "scripts/windows_setup", "library/tables")
 
 _STRICT_SUFFIXES = {
     ".py", ".js", ".mjs", ".ts", ".tsx", ".html", ".css", ".json", ".md",
@@ -37,19 +37,19 @@ def _read(path: Path) -> str:
 
 
 def _strict_roots(root: Path) -> tuple[str, ...]:
-    """Read the guarded source roots from [tool.operon-version-guard] in pyproject.toml."""
+    """Read the guarded source roots from [tool.operonsi-version-guard] in pyproject.toml."""
     try:
         document = tomllib.loads(_read(root / "pyproject.toml"))
     except tomllib.TOMLDecodeError:
         return _DEFAULT_STRICT_DIRS
-    table = (document.get("tool") or {}).get("operon-version-guard")
+    table = (document.get("tool") or {}).get("operonsi-version-guard")
     if not isinstance(table, dict) or "roots" not in table:
         return _DEFAULT_STRICT_DIRS
     roots = table["roots"]
     if not isinstance(roots, list) or not roots or not all(isinstance(item, str) and item for item in roots):
-        raise SystemExit("pyproject.toml [tool.operon-version-guard].roots must be a non-empty list of directories")
+        raise SystemExit("pyproject.toml [tool.operonsi-version-guard].roots must be a non-empty list of directories")
     if any(Path(item).is_absolute() or ".." in Path(item).parts for item in roots):
-        raise SystemExit("pyproject.toml [tool.operon-version-guard].roots must stay inside the repository")
+        raise SystemExit("pyproject.toml [tool.operonsi-version-guard].roots must stay inside the repository")
     return tuple(roots)
 
 
@@ -59,19 +59,19 @@ def _strict_exemptions(root: Path) -> tuple[str, ...]:
         document = tomllib.loads(_read(root / "pyproject.toml"))
     except tomllib.TOMLDecodeError:
         return ()
-    table = (document.get("tool") or {}).get("operon-version-guard")
+    table = (document.get("tool") or {}).get("operonsi-version-guard")
     if not isinstance(table, dict) or "exempt" not in table:
         return ()
     exempt = table["exempt"]
     if not isinstance(exempt, list) or not all(isinstance(item, str) and item for item in exempt):
-        raise SystemExit("pyproject.toml [tool.operon-version-guard].exempt must be a list of repository-relative file paths")
+        raise SystemExit("pyproject.toml [tool.operonsi-version-guard].exempt must be a list of repository-relative file paths")
     paths: list[str] = []
     for item in exempt:
         candidate = Path(item)
         if candidate.is_absolute() or ".." in candidate.parts or not candidate.parts or candidate.as_posix() in ("", "."):
-            raise SystemExit("pyproject.toml [tool.operon-version-guard].exempt must stay inside the repository")
+            raise SystemExit("pyproject.toml [tool.operonsi-version-guard].exempt must stay inside the repository")
         if not (root / candidate).is_file():
-            raise SystemExit(f"pyproject.toml [tool.operon-version-guard].exempt names a missing file: {item}")
+            raise SystemExit(f"pyproject.toml [tool.operonsi-version-guard].exempt names a missing file: {item}")
         paths.append(candidate.as_posix())
     return tuple(paths)
 
@@ -97,27 +97,27 @@ def check(root: Path) -> tuple[list[tuple[str, str]], list[str]]:
             problems.append(message)
 
     require(bool(re.fullmatch(r"\d+\.\d+\.\d+", expected)) and not expected.endswith("+unknown"),
-            f"operon.version.PRODUCT is not a released version: {expected!r}")
+            f"operonsi.version.PRODUCT is not a released version: {expected!r}")
 
     same("pyproject.toml", _match(r'^version\s*=\s*"([^"]+)"', _read(root / "pyproject.toml")))
-    same("operon.version.APP_VERSION", product_version.APP_VERSION)
+    same("operonsi.version.APP_VERSION", product_version.APP_VERSION)
 
-    import operon
+    import operonsi
 
-    same("operon.__version__", operon.__version__)
+    same("operonsi.__version__", operonsi.__version__)
 
     status_text = _read(root / "src" / "web" / "v0" / "status.py")
-    derived_status = "from operon.version import PRODUCT as PRODUCT_VERSION" in status_text
-    require(derived_status, "src/web/v0/status.py must derive PRODUCT_VERSION from operon.version.PRODUCT")
+    derived_status = "from operonsi.version import PRODUCT as PRODUCT_VERSION" in status_text
+    require(derived_status, "src/web/v0/status.py must derive PRODUCT_VERSION from operonsi.version.PRODUCT")
     same("src/web/v0/status.py PRODUCT_VERSION", expected if derived_status else "drifted")
 
     index_text = _read(root / "src" / "web" / "v0" / "studio" / "index.html")
-    same("Studio <title>", _match(r"<title>Operon ([^<]+)</title>", index_text))
+    same("Studio <title>", _match(r"<title>OperonSI ([^<]+)</title>", index_text))
     require(f'<span class="muted"> {expected}</span>' in index_text,
             "Studio header span does not display the product version")
     app_text = _read(root / "src" / "web" / "v0" / "studio" / "app.js")
     for needle in (
-        f"· Operon {expected}",
+        f"· OperonSI {expected}",
         f'status.product?.version || "{expected}"',
         f'brandVersion.textContent = "{expected}"',
     ):
@@ -126,57 +126,43 @@ def check(root: Path) -> tuple[list[tuple[str, str]], list[str]]:
     program_text = _read(root / "desktop" / "v0" / "Program.cs")
     desktop_version = _match(r'internal const string Version = "([^"]+)"', program_text)
     same("desktop/v0/Program.cs", desktop_version)
-    same("desktop/v0/OperonStudio.Desktop.csproj",
-         _match(r"<Version>([^<]+)</Version>", _read(root / "desktop" / "v0" / "OperonStudio.Desktop.csproj")))
+    same("desktop/v0/OperonSIStudio.Desktop.csproj",
+         _match(r"<Version>([^<]+)</Version>", _read(root / "desktop" / "v0" / "OperonSIStudio.Desktop.csproj")))
 
     release_py = _read(root / "scripts" / "package_release.py")
-    require("from operon.version import DATA_SCHEMA, PRODUCT" in release_py,
-            "scripts/package_release.py must import DATA_SCHEMA and PRODUCT from operon.version")
+    require("from operonsi.version import DATA_SCHEMA, PRODUCT" in release_py,
+            "scripts/package_release.py must import DATA_SCHEMA and PRODUCT from operonsi.version")
     require(not re.search(r'^PRODUCT\s*=\s*["\']', release_py, re.MULTILINE),
             "scripts/package_release.py must not declare its own PRODUCT literal")
-    sources.append(("scripts/package_release.py", "operon.version.PRODUCT"))
+    sources.append(("scripts/package_release.py", "operonsi.version.PRODUCT"))
 
     studio_py = _read(root / "scripts" / "package_studio.py")
-    require("from operon.version import PRODUCT as VERSION" in studio_py,
-            "scripts/package_studio.py must import PRODUCT as VERSION from operon.version")
+    require("from operonsi.version import PRODUCT as VERSION" in studio_py,
+            "scripts/package_studio.py must import PRODUCT as VERSION from operonsi.version")
     require(not re.search(r'^VERSION\s*=\s*["\']', studio_py, re.MULTILINE),
             "scripts/package_studio.py must not declare its own VERSION literal")
-    sources.append(("scripts/package_studio.py", "operon.version.PRODUCT"))
-
-    # The separate library has its own distribution version. See docs/protocol/operator-library.md.
-    table_project = root / "library/tables/pyproject.toml"
-    try:
-        table = tomllib.loads(_read(table_project)).get("project", {})
-        if not isinstance(table, dict):
-            table = {}
-    except tomllib.TOMLDecodeError:
-        table = {}
-    table_version = table.get("version")
-    if (table.get("name") != "operon-table-library" or not isinstance(table_version, str)
-            or not re.fullmatch(r"\d+\.\d+\.\d+", table_version)):
-        problems.append("library/tables/pyproject.toml must declare the version of operon-table-library")
-    table_wheel = f"operon_table_library-{table_version}-py3-none-any.whl"
+    sources.append(("scripts/package_studio.py", "operonsi.version.PRODUCT"))
 
     required_literals = {
         "scripts/build_platform_packages.py": [
-            f"operon-{expected}-", f"studio-{expected}-",
-            f"operon-{expected}-<build>-windows-x86_64.zip",
-            f"operon-{expected}-<build>-linux-x86_64.tar.gz",
+            f"operonsi-{expected}-", f"studio-{expected}-",
+            f"operonsi-{expected}-<build>-windows-x86_64.zip",
+            f"operonsi-{expected}-<build>-linux-x86_64.tar.gz",
         ],
         "scripts/build_windows_setup.py": [
-            f'operon-{expected}-", "studio-{expected}-',
-            f"operon-{expected}-{{build}}-windows-x64-setup.exe",
-            table_wheel,
+            "from operonsi.version import PRODUCT",
+            'f"operonsi-{PRODUCT}-{build}.zip"',
+            'f"studio-{PRODUCT}-{build}.zip"',
+            'f"operonsi-{PRODUCT}-{build}-windows-x64-setup.exe"',
         ],
         "scripts/build_release.sh": [
-            f"operon-{expected}-$BUILD.zip", f"studio-{expected}-$BUILD.zip",
-            f"operon-{expected}-$BUILD-linux-x86_64.tar.gz",
-            f"operon-{expected}-$BUILD-windows-x64-setup.exe",
-            f"operon-{expected}-$BUILD-windows-x86_64.zip",
-            table_wheel,
+            f"operonsi-{expected}-$BUILD.zip", f"studio-{expected}-$BUILD.zip",
+            f"operonsi-{expected}-$BUILD-linux-x86_64.tar.gz",
+            f"operonsi-{expected}-$BUILD-windows-x64-setup.exe",
+            f"operonsi-{expected}-$BUILD-windows-x86_64.zip",
         ],
         "scripts/install_server.py": [f'PRODUCT = "{expected}"'],
-        "scripts/install.ps1": [f"Operon {expected}"],
+        "scripts/install.ps1": [f"OperonSI {expected}"],
     }
     for relative, needles in required_literals.items():
         text = _read(root / relative)

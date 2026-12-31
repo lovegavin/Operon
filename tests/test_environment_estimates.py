@@ -1,5 +1,5 @@
 """Install-size estimates for declared isolated environments."""
-from operon import environment_estimates
+from operonsi import environment_estimates
 
 
 def test_every_builtin_environment_has_a_positive_estimate(tmp_path):

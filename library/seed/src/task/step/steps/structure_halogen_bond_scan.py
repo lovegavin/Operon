@@ -104,7 +104,7 @@ def halogen_bonds(
 
 
 class StructureHalogenBondScanStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_halogen_bond_scan.StructureHalogenBondScanStep.parameters.json"
 
     definition = {

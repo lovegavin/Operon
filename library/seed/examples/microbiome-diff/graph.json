@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "microbiome_diff",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/microbiome_diff",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/microbiome_diff",
     "nodes": [
       {
         "id": "meta",
@@ -65,7 +65,7 @@
         "id": "filter_min_1",
         "kind": "operator",
         "operator": "filter_min",
-        "library": "operon-expression",
+        "library": "operonsi-expression",
         "library_version": "1.0.0",
         "title": "低表达过滤",
         "position": {
@@ -85,7 +85,7 @@
         "id": "normalize_2",
         "kind": "operator",
         "operator": "normalize",
-        "library": "operon-expression",
+        "library": "operonsi-expression",
         "library_version": "1.0.0",
         "title": "归一化",
         "position": {
@@ -105,7 +105,7 @@
         "id": "ancom_bc_3",
         "kind": "operator",
         "operator": "ancom_bc",
-        "library": "operon-microbiome",
+        "library": "operonsi-microbiome",
         "library_version": "1.0.0",
         "title": "Log-ratio differential abundance",
         "position": {
@@ -129,7 +129,7 @@
         "id": "aldex2_4",
         "kind": "operator",
         "operator": "aldex2",
-        "library": "operon-microbiome",
+        "library": "operonsi-microbiome",
         "library_version": "1.0.0",
         "title": "Compositional differential abundance",
         "position": {
@@ -156,7 +156,7 @@
         "id": "describe_5",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {
@@ -171,7 +171,7 @@
         "id": "describe_6",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {
@@ -186,7 +186,7 @@
         "id": "transpose_7",
         "kind": "operator",
         "operator": "transpose",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "维度转置",
         "position": {
@@ -207,7 +207,7 @@
         "id": "barplot_8",
         "kind": "operator",
         "operator": "barplot",
-        "library": "operon-microbiome",
+        "library": "operonsi-microbiome",
         "library_version": "1.0.0",
         "title": "Composition barplot",
         "position": {

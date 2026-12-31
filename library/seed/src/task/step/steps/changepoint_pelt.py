@@ -7,10 +7,9 @@ import math
 import numpy as np
 
 from src.core.errors import StepError
-from src.core.forms.form import Form
 from src.task.step.base import Step
 
-from ._b82_common import column, row_names, table
+from ._b82_common import data_table, table
 
 
 class ChangepointPeltStep(Step):
@@ -26,31 +25,30 @@ class ChangepointPeltStep(Step):
         params = ctx.step_params
         penalty = float(params.get("penalty", 3.0))
         min_size = int(params.get("min_size", 2))
-        if penalty <= 0 or min_size < 1:
+        if not math.isfinite(penalty) or penalty <= 0 or min_size < 1:
             raise StepError("penalty must be positive and min_size >= 1")
-        form = inputs[0]
-        x = column(form, form.data.shape[1] - 1)
+        data, _, _ = data_table(inputs[0], params)
+        x = data[:, -1]
+        if not np.isfinite(x).all():
+            raise StepError("finite series required")
         n = int(x.size)
         if n < 2 * min_size:
             raise StepError("series is too short for the requested min_size")
-        prefix = np.concatenate([[0.0], np.cumsum(x)])
-        prefix2 = np.concatenate([[0.0], np.cumsum(x * x)])
-
-        def cost(i, j):
-            count = j - i
-            total = prefix[j] - prefix[i]
-            square = prefix2[j] - prefix2[i]
-            return float(square - total * total / count)
-
         best = np.full(n + 1, np.inf)
         best[0] = -penalty
         previous = np.zeros(n + 1, dtype=int)
         for j in range(min_size, n + 1):
-            for i in range(0, j - min_size + 1):
-                value = best[i] + cost(i, j) + penalty
-                if value < best[j]:
-                    best[j] = value
-                    previous[j] = i
+            # Center each candidate series and update SSE without subtracting two large sums.
+            centered = x[:j][::-1] - x[j - 1]
+            counts = np.arange(1, j + 1)
+            means = np.cumsum(centered) / counts
+            costs = np.zeros(j)
+            costs[1:] = np.cumsum((centered[1:] - means[:-1]) ** 2 * counts[:-1] / counts[1:])
+            values = best[:j - min_size + 1] + costs[min_size - 1:][::-1] + penalty
+            previous[j] = np.argmin(values)
+            best[j] = values[previous[j]]
+        if not np.isfinite(best[n]):
+            raise StepError("segment cost exceeds numeric range")
         cuts = []
         end = n
         while end > 0:
@@ -63,7 +61,9 @@ class ChangepointPeltStep(Step):
         for index, (start, end) in enumerate(cuts):
             segment = x[start:end]
             entry.append("segment_{}".format(index))
-            rows.append([float(start), float(end), float(end - start), float(segment.mean()), float(segment.std())])
+            offset = segment - segment[0]
+            rows.append([float(start), float(end), float(end - start),
+                         float(segment[0] + offset.mean()), float(offset.std())])
         ctx[str(params.get("output", "output"))] = table(
             entry, rows, ["start_index", "end_index", "length", "mean", "std"]
         )

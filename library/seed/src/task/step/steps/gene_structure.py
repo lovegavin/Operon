@@ -39,7 +39,7 @@ _STAT_LABELS = ("n_exons", "n_introns", "gene_length", "cds_total", "strand")
 
 class GeneStructureStep(Step):
     """Per-gene exon/intron/CDS summary for GFF3/GTF."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'gene_structure.parameters.json'
     definition = {
         'protocol_revision': '1.0',

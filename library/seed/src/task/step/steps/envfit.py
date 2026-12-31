@@ -10,7 +10,7 @@ from ._ext_common import labels_in_order, reorder, require_dims
 
 
 class EnvfitStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'envfit.EnvfitStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

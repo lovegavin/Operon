@@ -41,7 +41,7 @@ _STATISTICS = (
 class GenomeGeneDensityStep(Step):
     """Gene (or CDS) density in fixed windows along each sequence."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "genome_gene_density.parameters.json"
     definition = {
         'protocol_revision': '1.0',

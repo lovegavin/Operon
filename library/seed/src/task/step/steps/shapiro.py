@@ -4,14 +4,14 @@ from __future__ import annotations
 import numpy as np
 from scipy import stats
 
-from src.core import Form, StepError
+from src.core import Form
 from src.task.context import Context
 from src.task.step.base import Step
-from ._matrix_common import matrix
+from ._matrix_common import observations
 
 
 class ShapiroStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'shapiro.ShapiroStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -50,12 +50,10 @@ class ShapiroStep(Step):
         form = inputs[0]
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         feature_dim = ctx.step_params.get("feature_dim", "feature")
-        X, _samples, features = matrix(form, sample_dim, feature_dim)
-        if X.shape[0] < 3:
-            raise StepError("shapiro needs at least three samples per feature")
+        X, _samples, features = observations(form, sample_dim, feature_dim, 3)
         rows = []
         for i in range(len(features)):
-            w, p = stats.shapiro(X[:, i])
+            w, p = stats.shapiro(X[np.isfinite(X[:, i]), i])
             rows.append([float(w), float(p)])
         ctx[ctx.step_params.get("output", self.name)] = Form(
             data=np.asarray(rows, dtype=np.float32),
@@ -64,6 +62,8 @@ class ShapiroStep(Step):
             info={"missing_code": np.nan},
         )
         self._export_data = {"n_features": len(features), "n_samples": int(X.shape[0])}
+        if np.isnan(X).any():
+            self._export_data["n_used"] = np.isfinite(X).sum(axis=0).tolist()
         print(f"[shapiro] {len(features)} features")
 
     def export(self, ctx: Context) -> dict:

@@ -6,8 +6,8 @@ import ssl
 
 import pytest
 
-from operon import analysis
-from test_analysis_http_mcp import connect, gateway
+from operonsi import analysis
+from test_analysis_http_mcp import _group_graph, _stage, connect, gateway
 from test_analysis_surfaces import provisioned
 
 
@@ -22,8 +22,16 @@ def test_result_inspection_cli_https_and_read_only_mcp(gateway, tmp_path, record
     def post(verb, **args):
         return web.post("/api/execute", headers=headers, json={"command": "analysis." + verb, "args": args})
 
+    removed = post("group", csv="team,total\nEast,7\n", group="team", value="total")
+    assert removed.status_code == 404 and removed.json()["error"]["code"] == "unknown_command"
+    graph = _group_graph(cli("analysis", "discover"), "team", "total")
+    saved = cli("analysis", "save", graph=graph, create_only=True)
+
     def run(value):
-        return post("group", csv=f"team,total\nEast,{value}\n", group="team", value="total").raise_for_status().json()
+        item = _stage(web, f"team,total\nEast,{value}\n", name=f"team-{value}.csv")
+        packed = post("build-files", revision=saved["revision"], files={"csv": item}).raise_for_status().json()
+        assert packed["ok"], packed.get("error")
+        return post("run", capsule=packed["result"]["capsule_id"]).raise_for_status().json()
 
     failed = run("wrong")
     assert not failed["ok"] and failed["error"]["code"] == "step_failed"
@@ -38,8 +46,8 @@ def test_result_inspection_cli_https_and_read_only_mcp(gateway, tmp_path, record
     assert grouped["port_sha256"]["groups"] == analysis._digest(grouped["outputs"]["groups"])
     assert chart["outputs"] == {"svg": success["result"]["chart"]}
     assert report["outputs"] == {"report": success["result"]["report"]}
-    assert cli("logout")["logged_out"]
-    assert cli("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")["logged_in"]
+    assert cli("logout")["ok"]
+    assert cli("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")["account"]["username"] == "alice"
     before = cli("analysis", "list")
 
     async def inspect():

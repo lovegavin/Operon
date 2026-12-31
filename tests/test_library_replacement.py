@@ -10,8 +10,8 @@ from threading import Barrier
 
 import pytest
 
-from operon import analysis
-from operon.libraries import (
+from operonsi import analysis
+from operonsi.libraries import (
     LibraryError, install_library, installer, library_path,
     list_libraries, list_operators, read_library_wheel, resolve_library, show_operator, uninstall_library,
 )
@@ -211,8 +211,8 @@ def test_index_write_failure_rolls_back_and_allows_retry(tmp_path, wheels, monke
 
 @pytest.mark.parametrize("action", ["replace", "remove"])
 @pytest.mark.parametrize("extra", [
-    "notes.csv", "operon_library/notes.csv",
-    "operon_library/prices/notes.csv", "operon_library/prices/empty",
+    "notes.csv", "operonsi_library/notes.csv",
+    "operonsi_library/prices/notes.csv", "operonsi_library/prices/empty",
 ])
 def test_unowned_data_cannot_be_discarded(tmp_path, wheels, action, extra):
     root = tmp_path / "data"
@@ -325,15 +325,16 @@ def test_rechecking_a_pinned_wheel_detects_a_change_before_staging(tmp_path, whe
 
 
 def test_replacement_rollback_and_removal_leave_saved_work_unchanged(tmp_path, wheels, monkeypatch):
-    from operon.analysis import Workspace
+    from operonsi.analysis import Workspace
 
     from runtime_assets import install
 
     root = tmp_path / "data"
     install(root)
     ws = Workspace(root, {"username": "alice", "created_at": "fixture"})
-    first = ws.group("组,数\nA,2\nA,3\n", "组", "数", "original")
-    capsule = first["capsule_id"]
+    revision = ws.save(json.dumps(analysis._group_graph("组", "数")))["revision"]
+    capsule = ws.build(revision, json.dumps({"csv": "组,数\nA,2\nA,3\n"}))["capsule_id"]
+    first = ws.run(capsule, "original")
     original = ws.export(capsule, first["run_id"])
     saved = [*ws.graphs.glob("*.json"), *ws.graphs.glob("current/*"),
              ws.capsules / capsule / "plan.json",
@@ -435,11 +436,11 @@ def test_uninstall_still_requires_an_explicit_override_for_a_live_reference(tmp_
 
 def test_frozen_operator_keeps_its_original_metadata_and_source_after_removal(tmp_path, wheels):
     from historical_capsule import historical_plan
-    from operon.capsules.frozen import freeze, verify
+    from operonsi.capsules.frozen import freeze, inspect_history, verify
 
     root = tmp_path / "data"
     install = Path(install_library(root, wheels[0])["path"])
-    entry = install / "operon_library/prices/operators/count.py"
+    entry = install / "operonsi_library/prices/operators/count.py"
     source = entry.read_bytes().decode("utf-8")
     declaration = show_operator(root, "prices", "prices.count")["declaration"]
     key = ("prices", "2.0.0", "prices.count")
@@ -470,4 +471,35 @@ def test_frozen_operator_keeps_its_original_metadata_and_source_after_removal(tm
     assert saved.read_bytes() == original
     uninstall_library(root, "prices", "2.0.0")
     assert saved.read_bytes() == original
-    assert verify(json.loads(original)) == (graph, inputs, operators)
+    assert inspect_history(json.loads(original)) == (graph, inputs, operators)
+    with pytest.raises(ValueError, match="Incomplete operator evidence"):
+        verify(json.loads(original))
+
+
+def test_complete_frozen_operator_remains_verifiable_after_removal(tmp_path):
+    from library_fixtures import counting_wheel
+    from operonsi.capsules.frozen import verify
+
+    root = tmp_path / "data"
+    source, _ = make_package(tmp_path)
+    install_library(root, counting_wheel(source))
+    key = ("prices", "2.0.0", "prices.count")
+    expected = (show_operator(root, "prices", "prices.count")["declaration"],
+                (source / "operators/count.py").read_bytes().decode("utf-8"))
+    graph = {
+        "graph_id": "counts", "inputs": {"csv": {"type": "text"}},
+        "nodes": [{"id": "count", "operator": {"library_id": key[0], "library_version": key[1],
+                                               "operator_id": key[2]},
+                   "params": {}, "inputs": {"csv": "input.csv"}}],
+        "outputs": {},
+    }
+    inputs = {"csv": "value\n1\n2\n"}
+    ws = analysis.Workspace(root, {"username": "alice", "created_at": "fixture"})
+    revision = ws.save(json.dumps(graph))["revision"]
+    capsule = ws.build(revision, json.dumps(inputs))["capsule_id"]
+    saved = ws.capsules / capsule / "plan.json"
+    original = saved.read_bytes()
+    assert verify(json.loads(original)) == (graph, inputs, {key: expected})
+    uninstall_library(root, "prices", "2.0.0")
+    assert saved.read_bytes() == original
+    assert verify(json.loads(saved.read_bytes())) == (graph, inputs, {key: expected})

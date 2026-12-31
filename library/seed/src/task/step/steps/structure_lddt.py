@@ -72,7 +72,7 @@ def lddt_table(mobile: np.ndarray, reference: np.ndarray, labels: list[str], *, 
 
 
 class StructureLddtStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_lddt.StructureLddtStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

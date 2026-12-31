@@ -31,7 +31,7 @@ _LABELS = (
 
 class AtacPeakQualityStep(Step):
     """Fraction of reads in peaks and peak width statistics."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'atac_peak_quality.parameters.json'
     definition = {
         'protocol_revision': '1.0',

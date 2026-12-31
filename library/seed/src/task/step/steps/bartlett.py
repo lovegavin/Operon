@@ -10,11 +10,11 @@ from scipy import stats
 from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
-from ._matrix_common import grouped
+from ._matrix_common import observed_feature, observed_groups
 
 
 class BartlettStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'bartlett.BartlettStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -64,14 +64,14 @@ class BartlettStep(Step):
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         group_dim = ctx.step_params.get("group_dim", "sample")
         group_label = ctx.step_params["group_label"]
-        columns, features, groups = grouped(
+        columns, features, groups = observed_groups(
             data, meta, sample_dim, feature_dim, group_dim, group_label
         )
         if len(groups) < 2:
             raise StepError("bartlett needs at least two groups")
         rows = []
         for i in range(len(features)):
-            values = [col[:, i] for col in columns]
+            values = observed_feature(columns, i)
             try:
                 statistic, pvalue = stats.bartlett(*values)
             except ValueError:

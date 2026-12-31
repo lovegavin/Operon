@@ -1,4 +1,4 @@
-namespace Operon.Setup;
+namespace OperonSI.Setup;
 
 internal static class SetupInvocation
 {
@@ -8,7 +8,7 @@ internal static class SetupInvocation
 
     internal static string[] Normalize(string[] args, string executable, string baseDirectory)
     {
-        if (!string.Equals(Path.GetFileNameWithoutExtension(executable), "Operon_Uninstall", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(Path.GetFileNameWithoutExtension(executable), "OperonSI_Uninstall", StringComparison.OrdinalIgnoreCase))
             return args;
         var result = args.ToList();
         if (!result.Contains("--uninstall") && !result.Contains("--install")) result.Add("--uninstall");

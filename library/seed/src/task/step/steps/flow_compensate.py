@@ -11,7 +11,7 @@ from ._ext_common import labels_in_order, reorder, require_dims
 
 
 class FlowCompensateStep(Step):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'flow_compensate.FlowCompensateStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

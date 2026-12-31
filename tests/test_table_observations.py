@@ -14,8 +14,9 @@ from xml.etree import ElementTree
 
 import pytest
 
-from operon import analysis
-from operon.assets import local_files
+from operonsi import analysis
+from operonsi.assets import local_files
+from operonsi.capsules import exchange
 from runtime_assets import stage_runtime
 from scripts.build_operator_runtime import SHA256
 
@@ -125,7 +126,7 @@ def execute(tmp_path_factory):
         _install_assets(workspace, capsule, regions=source == "forest")
         plan = workspace.capsules / capsule / "plan.json"
         before = _sha(plan.read_bytes())
-        inspection = workspace.inspect_capsule(plan.read_text(encoding="utf-8"))
+        inspection = workspace.inspect_capsule(exchange.pack(plan.read_bytes()))
         validations = {}
         for operator in inspection["operators"]:
             name = operator["operator_id"]
@@ -219,7 +220,7 @@ def test_step(execute, source, field, node, request):
         expected=[[k, n, str(t), str(m)] for k, n, t, m in expected])).decode()))
     step, = [s for s in record["steps"] if s["id"] == node]
     assert step["status"] == "succeeded"
-    assert step["operator"] == {"library_id": "tables", "library_version": "1.4.1", "operator_id": OPERATORS[node]}
+    assert step["operator"] == {"library_id": "tables", "library_version": "1.4.2", "operator_id": OPERATORS[node]}
     folder = ROOT / "library/tables" / OPERATORS[node]
     assert step["source_sha256"] == _sha((folder / "operator.py").read_bytes())
     assert step["metadata_sha256"] == _sha(_encode(json.loads((folder / "operator.json").read_bytes())))

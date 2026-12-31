@@ -10,7 +10,7 @@ from ._xml20_common import attributes, children, descendants, frame_form, numeri
 
 
 class PepxmlReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'pepxml_reader.PepxmlReader.parameters.json'
     definition = {
         'protocol_revision': '1.0',

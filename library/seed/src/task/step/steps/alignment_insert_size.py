@@ -33,7 +33,7 @@ _FLAG_SUPPLEMENTARY = 0x800
 
 class AlignmentInsertSizeStep(Step):
     """Summarise insert sizes of primary, properly mapped read pairs."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'alignment_insert_size.parameters.json'
     definition = {
         'protocol_revision': '1.0',

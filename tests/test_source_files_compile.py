@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_every_python_module_compiles() -> None:
     broken: list[str] = []
-    for base in ("operon", "scripts", "src", "installer"):
+    for base in ("operonsi", "scripts", "src", "installer"):
         for path in (ROOT / base).rglob("*.py"):
             try:
                 compile(path.read_text(encoding="utf-8"), str(path), "exec")

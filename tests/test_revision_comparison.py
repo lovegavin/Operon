@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from operon import analysis
+from operonsi import analysis
 from test_analysis_surfaces import analysts
 from test_spatial_factorial import _base, _case, CONDITIONS
 
@@ -104,16 +104,16 @@ def test_invalid_baseline_digest_blocks_review(tmp_path):
     assert ws.show(upper["revision"]) == upper
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_GRID_REVIEW_OUT"), reason="Needs both frozen spatial series")
+@pytest.mark.skipif(not os.getenv("OPERONSI_GRID_REVIEW_OUT"), reason="Needs both frozen spatial series")
 def test_compare_saved_revisions_with_frozen_grid(analysts, tmp_path, record_property):
-    from operon.capsules import exchange
-    from operon.libraries import install_library
+    from operonsi.capsules import exchange
+    from operonsi.libraries import install_library
     from test_delivered_operator_inventory import _wheels
     from test_spatial_factorial import _changes, _design, _hash, _inputs, _verify, _write
 
     alice, _ = analysts
     for wheel in _wheels(tmp_path):
-        if wheel.name.startswith("operon_library-"):
+        if wheel.name.startswith("operonsi_library-"):
             install_library(tmp_path / "data", wheel)
     design, raw = _design(), _inputs()
     baseline = alice.http("save", graph=json.dumps(_base()), create_only=True)["revision"]
@@ -122,7 +122,7 @@ def test_compare_saved_revisions_with_frozen_grid(analysts, tmp_path, record_pro
     cases = []
     for index, expected in enumerate(design["variants"]):
         platform = ("LINUX", "WINDOWS")[index % 2]
-        folder = Path(os.environ["OPERON_SPATIAL_" + platform]) / expected["case"]
+        folder = Path(os.environ["OPERONSI_SPATIAL_" + platform]) / expected["case"]
         proof = json.loads((folder / "proof.json").read_bytes())
         assert all(proof[k] == v for k, v in expected.items())
         assert proof["package"]["platform"] == ("linux", "win32")[index % 2]
@@ -154,5 +154,5 @@ def test_compare_saved_revisions_with_frozen_grid(analysts, tmp_path, record_pro
     output = dict(baseline=baseline, input_sha256=design["input_sha256"], cases=cases,
                   surfaces=["cli", "http", "mcp"], researcher_review=None,
                   retrospective=True, acceptance=False)
-    _write(Path(os.environ["OPERON_GRID_REVIEW_OUT"]), output)
+    _write(Path(os.environ["OPERONSI_GRID_REVIEW_OUT"]), output)
     record_property("grid_review", json.dumps(output, ensure_ascii=False))

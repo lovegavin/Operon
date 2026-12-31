@@ -4,7 +4,7 @@ from ._ml_common import _RegressionBase
 
 
 class LassoRegressionStep(_RegressionBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'lasso_regression.LassoRegressionStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

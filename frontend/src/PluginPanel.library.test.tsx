@@ -48,18 +48,18 @@ function choose(name: string) {
 }
 
 const legacyMessage = 'This library bundle uses the legacy 8.x format.\n'
-  + 'Install an operon-library-v0.0.x bundle built for Operon 5.0.0.';
+  + 'Install an operonsi-library-v0.0.x bundle built for OperonSI 5.0.0.';
 const libraryState: PluginState = {
   generation: '1',
-  packages: [{name: 'operon-core', version: '0.0.0', sha256: 'a'}],
+  packages: [{name: 'operonsi-core', version: '0.0.0', sha256: 'a'}],
   descriptors: [
-    {id: 'pca', kind: 'operator', title: 'PCA', distribution: 'operon-core'},
-    {id: 'table', kind: 'reader', title: 'Table', distribution: 'operon-core'},
+    {id: 'pca', kind: 'operator', title: 'PCA', distribution: 'operonsi-core'},
+    {id: 'table', kind: 'reader', title: 'Table', distribution: 'operonsi-core'},
   ],
   library_release: {version: '0.0.0', sha256: 'b'},
 };
 const libraryList: LibraryList = {count: 2, libraries: [
-  {name: 'operon-main', library_version: '0.0.0', sha256: 'a', installed_at: '2026-11-13T12:00:00Z', packages: 1, descriptors: 2, operators: 1, readers: 1},
+  {name: 'operonsi-main', library_version: '0.0.0', sha256: 'a', installed_at: '2026-11-13T12:00:00Z', packages: 1, descriptors: 2, operators: 1, readers: 1},
   {name: 'fork-v0.0.0', library_version: '0.1.0', sha256: 'b', installed_at: '2026-11-13T13:00:00Z', packages: 2, descriptors: 34, operators: 30, readers: 4},
 ]};
 
@@ -76,7 +76,7 @@ afterEach(() => {vi.unstubAllGlobals();});
 
 it('shows the legacy 8.x message verbatim instead of a generic failure', async () => {
   vi.mocked(api.installLibrary).mockRejectedValue(new ApiError(legacyMessage, undefined, 400));
-  choose('operon-library-v8.0.9.zip');
+  choose('operonsi-library-v8.0.9.zip');
   await vi.waitFor(() => expect(hooks.values).toContain(legacyMessage));
   const tree = elements(render());
   expect(tree.find(item => item.type === LegacyLibraryAlert)?.props.message).toBe(legacyMessage);
@@ -88,11 +88,11 @@ it('reports the library version and counts returned by the install operation', a
   vi.mocked(api.installLibrary).mockResolvedValue({
     library_version: '0.0.0', packages: 12, descriptors: 34, installed: true, idempotent: false,
   });
-  choose('operon-library-v0.0.0.operon-library.zip');
+  choose('operonsi-library-v0.0.0.operon-library.zip');
   const message = '已导入算子库 v0.0.0：34 个算子 / Reader。';
   await vi.waitFor(() => expect(hooks.values).toContain(message));
   expect(api.installLibrary).toHaveBeenCalledWith(
-    expect.objectContaining({name: 'operon-library-v0.0.0.operon-library.zip'}));
+    expect.objectContaining({name: 'operonsi-library-v0.0.0.operon-library.zip'}));
 });
 
 it('offers the two bundle files when no operator library is installed', () => {
@@ -109,7 +109,7 @@ it('lists every installed library with counts, package count and a delete button
   const text = tree
     .map(item => typeof item.props.children === 'string' ? item.props.children : '')
     .join('|');
-  expect(text).toContain('operon-main');
+  expect(text).toContain('operonsi-main');
   expect(text).toContain('fork-v0.0.0');
   expect(text).toContain('30 个算子 · 4 个 Reader');
   expect(text).toContain('2 个包');
@@ -128,17 +128,17 @@ it('install dialog leaves library identity in the bundle instead of passing a la
   tree = elements(render());
   const field = tree.find(item => item.type === 'input' && item.props.type === 'file')!;
   (field.props.onChange as (event: unknown) => void)({
-    target: {files: [{name: 'operon-library-v0.0.0.operon-library.zip'}], value: ''},
+    target: {files: [{name: 'operonsi-library-v0.0.0.operon-library.zip'}], value: ''},
   });
   await vi.waitFor(() => expect(api.installLibrary).toHaveBeenCalled());
   expect(api.installLibrary).toHaveBeenCalledWith(
-    expect.objectContaining({name: 'operon-library-v0.0.0.operon-library.zip'}));
+    expect.objectContaining({name: 'operonsi-library-v0.0.0.operon-library.zip'}));
 });
 
 it('shows structured conflicts from a rejected install instead of a bare status', async () => {
   const conflict = '算子库包含冲突：operator pca（fork-v0.0.0）';
   vi.mocked(api.installLibrary).mockRejectedValue(new ApiError(conflict, undefined, 409));
-  choose('operon-library-v0.0.0.operon-library.zip');
+  choose('operonsi-library-v0.0.0.operon-library.zip');
   await vi.waitFor(() => expect(hooks.values).toContain(conflict));
   const tree = elements(render());
   expect(tree.find(item => item.props.role === 'alert')?.props.children).toBe(conflict);

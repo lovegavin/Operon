@@ -14,7 +14,7 @@ from ._assembly_utils import contig_records
 
 class AssemblyLengthBinsStep(Step):
     id = "assembly_length_bins"
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "assembly_length_bins.parameters.json"
     definition = {
         'protocol_revision': '1.0',
@@ -27,7 +27,7 @@ class AssemblyLengthBinsStep(Step):
         "kind": "operator",
         "title": "Contig length bins",
         "description": "Bin assembly contigs by length and report counts and bases per bin.",
-        "provider": "operon-core",
+        "provider": "operonsi-core",
         "category": "Genome",
         "icon": "BarChart3",
         "resources": {

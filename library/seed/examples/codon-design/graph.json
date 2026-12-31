@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Codon design and GC harmonisation",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/codon_design",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/codon_design",
     "nodes": [
       {
         "id": "proteins",
@@ -53,7 +53,7 @@
         "id": "codon_optimize_1",
         "kind": "operator",
         "operator": "codon_optimize",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Codon optimisation",
         "position": {
@@ -77,7 +77,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -102,7 +102,7 @@
         "id": "codon_design_qc_3",
         "kind": "operator",
         "operator": "codon_design_qc",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Codon design QC",
         "position": {
@@ -122,7 +122,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -147,7 +147,7 @@
         "id": "codon_gc_harmonize_5",
         "kind": "operator",
         "operator": "codon_gc_harmonize",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Codon GC harmonisation",
         "position": {
@@ -169,7 +169,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -194,7 +194,7 @@
         "id": "codon_design_qc_7",
         "kind": "operator",
         "operator": "codon_design_qc",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Codon design QC",
         "position": {
@@ -214,7 +214,7 @@
         "id": "export_results_8",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

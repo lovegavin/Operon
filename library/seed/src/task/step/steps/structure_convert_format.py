@@ -12,7 +12,7 @@ from src.reader import read_source
 from src.task.context.base import Context
 from src.task.step.base import Step
 from src.task.step.steps._native_results import output_directory, remember_native, result_file
-from operon.bytecode import io_path
+from operonsi.bytecode import io_path
 
 _COORDINATES = ('x', 'y', 'z')
 _SOLVENT = frozenset({'HOH', 'WAT', 'DOD', 'SO4', 'GOL', 'EDO', 'LIG', 'ACT', 'MSE'})
@@ -147,7 +147,7 @@ def _fmt_atom(name, resname, chain, number, x, y, z, occ, b, element, altloc, co
 
 
 class StructureConvertFormatStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'structure_convert_format.StructureConvertFormatStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

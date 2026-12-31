@@ -13,13 +13,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon import analysis
-from operon.accounts import Accounts
-from operon.analysis import AnalysisError, Workspace
-from operon.analysis_delegation import Inbox, Outbox
-from operon.assets import AssetError, blob_store, local_files
-from operon.capsules import interpreter, python_runtime
-from operon.graphs.bindings import validate_declaration
+from operonsi import analysis
+from operonsi.accounts import Accounts
+from operonsi.analysis import AnalysisError, Workspace
+from operonsi.analysis_delegation import Inbox, Outbox
+from operonsi.assets import AssetError, blob_store, local_files
+from operonsi.capsules import interpreter, python_runtime
+from operonsi.graphs.bindings import validate_declaration
 from runtime_assets import install as install_runtime
 from scripts.build_operator_runtime import FILENAME, SHA256, runtime_declaration
 
@@ -55,8 +55,8 @@ def lookup_files(tmp_path_factory):
     import csv
     from io import StringIO
     import platform
-    from operon.assets import plan
-    from operon.capsules import validation, documentation
+    from operonsi.assets import plan
+    from operonsi.capsules import validation, documentation
 
     form = {"dims": ["sample", "feature"], "data": [[2, 4.0, 2.0], [1, 2.0, 2.0]],
             "labels": {"sample": {"A": 0, "B": 1}, "feature": {"count": 0, "sum": 1, "mean": 2}},
@@ -114,7 +114,7 @@ def sample(tmp_path, monkeypatch, lookup_files):
         "graph_id": "sales",
         "inputs": {"sales": {"type": "text", "file": "sales.csv"}},
         "nodes": [
-            {"id": "totals", "operator": {"library_id": "tables", "library_version": "1.4.1", "operator_id": "table.group"},
+            {"id": "totals", "operator": {"library_id": "tables", "library_version": "1.4.2", "operator_id": "table.group"},
              "params": {"group": "store", "value": "price"}, "inputs": {"csv": "input.sales"}},
             {"id": "names", "operator": {"library_id": key[0], "library_version": key[1], "operator_id": key[2]},
              "params": {}, "inputs": {"groups": "totals.form"}},
@@ -354,10 +354,6 @@ def test_destination_requires_its_own_verified_library(sample, tmp_path):
     accounts.create("owner", "owner")
     accounts.create("worker")
     token = accounts.issue_remote_session("worker")["session_token"]
-    accounts.set_compute_grant("worker", "peer", granted=True, actor="owner")
-    accounts.set_compute_limits("worker", "peer", actor="owner",
-                                binding=accounts.compute_binding("worker", "peer"),
-                                limits=dict(max_plan_bytes=4194304, max_runs=3, max_running=1, step_budget=6))
     peer, out = Inbox(accounts, "peer", token), Outbox(workspace)
 
     def submit():
@@ -547,10 +543,10 @@ def test_hardlink_across_real_volumes_cannot_fall_back_to_copy(tmp_path, record_
     import os
     import tempfile
 
-    peer = os.environ.get("OPERON_TEST_SECOND_VOLUME")
+    peer = os.environ.get("OPERONSI_TEST_SECOND_VOLUME")
     if not peer:
         pytest.skip("a second writable test volume is required")
-    with tempfile.TemporaryDirectory(dir=peer, prefix="operon-volume-") as directory:
+    with tempfile.TemporaryDirectory(dir=peer, prefix="operonsi-volume-") as directory:
         source = Path(directory) / "目录.csv"
         source.write_bytes(_LABELS)
         assert source.stat().st_dev != tmp_path.stat().st_dev

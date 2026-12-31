@@ -52,7 +52,7 @@ def missing_residue_rows(residues: list[dict]) -> tuple[list[dict], dict]:
 class StructureMissingResiduesStep(Step):
     """Count internal residue-number gaps for every polymer chain."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_missing_residues.parameters.json"
 
     definition = {

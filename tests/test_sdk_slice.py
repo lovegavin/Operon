@@ -21,9 +21,9 @@ def _load():
 
 def _source(tmp_path, body="VERSION = '1'\n"):
     source = tmp_path / "sdk-src"
-    (source / "operon_sdk").mkdir(parents=True, exist_ok=True)
-    (source / "operon_sdk" / "__init__.py").write_text(body, encoding="utf-8")
-    (source / "operon_sdk" / "steps.py").write_text("class Step:\n    pass\n", encoding="utf-8")
+    (source / "operonsi_sdk").mkdir(parents=True, exist_ok=True)
+    (source / "operonsi_sdk" / "__init__.py").write_text(body, encoding="utf-8")
+    (source / "operonsi_sdk" / "steps.py").write_text("class Step:\n    pass\n", encoding="utf-8")
     return source
 
 
@@ -34,7 +34,7 @@ def test_build_is_deterministic_and_hashes_every_file(tmp_path):
     second = module.build(source, tmp_path / "out2", "6.0.0", "1")
     assert first["schema"] == "sdk-slice/1"
     assert first["sdk_tree_sha256"] == second["sdk_tree_sha256"]
-    assert set(first["files"]) == {"operon_sdk/__init__.py", "operon_sdk/steps.py", "shims/README.md"}
+    assert set(first["files"]) == {"operonsi_sdk/__init__.py", "operonsi_sdk/steps.py", "shims/README.md"}
     for rel, digest in first["files"].items():
         payload = (tmp_path / "out1" / rel).read_bytes()
         assert digest == hashlib.sha256(payload).hexdigest()

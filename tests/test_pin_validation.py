@@ -34,8 +34,8 @@ def test_unreadable_generation_is_classified():
 
 def test_pin_conflict_keeps_its_error_subclass(monkeypatch):
     """A CommandError conflict keeps its code when the missing pins are appended."""
-    from operon import pins
-    from operon.documents import CommandError
+    from operonsi import pins
+    from operonsi.documents import CommandError
 
     def requirements(graph, replacements=None, state=None):
         raise CommandError('pin_conflict', '未满足的插件版本')
@@ -58,18 +58,18 @@ def test_released_replacement_compares_operator_version_not_package_version():
     import json
     from pathlib import Path
 
-    from operon import pins
+    from operonsi import pins
     from src.web.models import Graph
 
     root = Path(__file__).resolve().parents[1]
-    history = json.loads((root / 'operon/bundled_history.json').read_text(encoding='utf-8'))
+    history = json.loads((root / 'operonsi/bundled_history.json').read_text(encoding='utf-8'))
     package = next(item for item in history['packages']
                    if 'describe' in item['operators']
                    and any(release['tag'] == 'v0.5.1' for release in item['releases']))
     old = package['implementation']
     current = {
         'id': 'describe', 'version': '1.0.0', 'origin': 'bundled',
-        'distribution': 'operon-core',
+        'distribution': 'operonsi-core',
         'implementation': {**old, 'version': '1.0.4', 'code_sha': 'c' * 64},
     }
     graph = Graph.model_validate({

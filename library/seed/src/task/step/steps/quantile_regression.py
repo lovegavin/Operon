@@ -5,7 +5,7 @@ from ._ml_common import _RegressionBase
 
 
 class QuantileRegressionStep(_RegressionBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'quantile_regression.QuantileRegressionStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

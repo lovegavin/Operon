@@ -204,7 +204,7 @@ def run_flye(
 
 
 class FlyeAssembleStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "flye_assemble.FlyeAssembleStep.parameters.json"
 
     definition = {

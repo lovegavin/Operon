@@ -9,7 +9,7 @@ from ._matrix_common import matrix, projection
 
 
 class IcaStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'ica.IcaStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

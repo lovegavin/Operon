@@ -4,11 +4,11 @@ import json
 
 import pytest
 
-from operon.assets import AssetError, plan
-from operon.assets.download import Downloader
-from operon.assets.install import install_plan
-from operon.assets.materialize import materialize
-from operon.assets.store import AssetStore
+from operonsi.assets import AssetError, plan
+from operonsi.assets.download import Downloader
+from operonsi.assets.install import install_plan
+from operonsi.assets.materialize import materialize
+from operonsi.assets.store import AssetStore
 from test_assets_download import FakeResponse
 from test_library_acquisition import _sha
 

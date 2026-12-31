@@ -84,7 +84,7 @@ def salt_bridge_rows(distances: np.ndarray, acids: list[tuple], bases: list[tupl
 
 
 class StructureMdSaltBridgeOccupancyStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_md_salt_bridge_occupancy.StructureMdSaltBridgeOccupancyStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

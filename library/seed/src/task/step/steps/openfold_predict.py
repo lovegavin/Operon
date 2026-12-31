@@ -83,7 +83,7 @@ def find_prediction(out_dir: Path) -> Path:
 
 
 class OpenfoldPredictStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "openfold_predict.OpenfoldPredictStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

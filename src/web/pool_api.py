@@ -17,7 +17,7 @@ def _read(path: Path):
 
 
 def mount_pool(app, service):
-    from operon import managed_pool
+    from operonsi import managed_pool
 
     @app.get('/api/pool')
     def pool_status():

@@ -62,7 +62,7 @@ def reconstruction_errors(
 
 
 class EsmEmbeddingAutoencoderStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "esm_embedding_autoencoder.EsmEmbeddingAutoencoderStep.parameters.json"
 
     definition = {

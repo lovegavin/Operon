@@ -1,7 +1,7 @@
 """The remote snapshot must report required dependencies apart from optional ones."""
 
-from operon import environment_install
-from operon.remote import server
+from operonsi import environment_install
+from operonsi.remote import server
 
 
 def test_a_ready_environment_does_not_count_an_optional_gap_as_missing(monkeypatch):

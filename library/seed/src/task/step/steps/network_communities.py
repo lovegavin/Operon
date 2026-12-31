@@ -10,7 +10,7 @@ from ._network_utils import adjacency, greedy_communities, modularity, read_edge
 
 
 class NetworkCommunitiesStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "network_communities.parameters.json"
     definition = {
         'protocol_revision': '1.0',

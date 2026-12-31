@@ -3,14 +3,14 @@
 
 The install-round E2E must drive the *installed* application through its own
 MCP server instead of editing product state by hand, so this helper speaks the
-subset of the MCP JSON-RPC protocol that ``operon mcp`` implements:
+subset of the MCP JSON-RPC protocol that ``operonsi mcp`` implements:
 ``initialize``, ``tools/list`` and ``tools/call``.
 
 Example (Windows)::
 
-    python scripts/mcp_e2e.py --exe C:\\...\\bin\\operon.cmd \
-        --profile C:\\Users\\me\\.operon\\profiles\\<id> \
-        --tool operon_environments --args '{"brief": true}'
+    python scripts/mcp_e2e.py --exe C:\\...\\bin\\operonsi.cmd \
+        --profile C:\\Users\\me\\.operonsi\\profiles\\<id> \
+        --tool operonsi_environments --args '{"brief": true}'
 
 Use ``--list`` to print the tool names and input schemas the installed server
 advertises.
@@ -71,7 +71,7 @@ class Client:
         result = self.request('initialize', {
             'protocolVersion': '2024-11-05',
             'capabilities': {},
-            'clientInfo': {'name': 'operon-e2e', 'version': '6.0.0'},
+            'clientInfo': {'name': 'operonsi-e2e', 'version': '6.0.0'},
         })
         self.notify('notifications/initialized')
         return result
@@ -104,8 +104,8 @@ def _utf8_stdio() -> None:
 def main(argv: list[str] | None = None) -> int:
     _utf8_stdio()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--exe', required=True, help='installed bin/operon.cmd or python launcher')
-    parser.add_argument('--profile', help='profile directory passed to `operon mcp`')
+    parser.add_argument('--exe', required=True, help='installed bin/operonsi.cmd or python launcher')
+    parser.add_argument('--profile', help='profile directory passed to `operonsi mcp`')
     parser.add_argument('--workspace', help='workspace override passed to the CLI')
     parser.add_argument('--tool', help='tool name to call')
     parser.add_argument('--args', default='{}', help='JSON object with the tool arguments')

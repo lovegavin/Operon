@@ -1,6 +1,8 @@
 """Passing-Bablok regression for two measurement methods."""
 from __future__ import annotations
 
+import numpy as np
+
 from src.task.context import Context
 from src.task.step.base import Step
 from src.task.step.steps._stats20_common import scalar_form
@@ -11,7 +13,7 @@ _NAMES = ["slope", "intercept", "n"]
 
 
 class PassingBablokStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'passing_bablok.PassingBablokStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -56,7 +58,7 @@ class PassingBablokStep(Step):
             "passing_bablok",
         )
         slope, intercept, n = passing_bablok(x, y)
-        form = scalar_form([slope, intercept, float(n)], _NAMES, "passing_bablok")
+        form = scalar_form([slope, intercept, float(n)], _NAMES, "passing_bablok", dtype=np.float64)
         form.info.update({"method": "Passing-Bablok", "ci_method": "none", "n": n})
         ctx[ctx.step_params.get("output", self.name)] = form
         self._export = {"slope": slope, "intercept": intercept, "n": n}

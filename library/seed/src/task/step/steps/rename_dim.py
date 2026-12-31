@@ -17,7 +17,7 @@ class RenameDimStep(Step):
         to     : new dim name
         output : context key for the result
     """
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'rename_dim.parameters.json'
     definition = {
         'protocol_revision': '1.0',

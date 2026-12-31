@@ -83,7 +83,7 @@ def _helix(chain: str, origin=(0.0, 0.0, 0.0), count: int = 8, bend_deg: float =
 class ForeignEncoder:
     """Stands in for the reader package's own LabelEncoder class.
 
-    Reader packages ship their copy (operon_core.readers._encoder), so the step
+    Reader packages ship their copy (operonsi_core.readers._encoder), so the step
     must not depend on class identity when decoding wire encoders.
     """
 

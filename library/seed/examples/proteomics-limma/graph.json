@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "proteomics_limma",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/proteomics_limma",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/proteomics_limma",
     "nodes": [
       {
         "id": "mapping",
@@ -96,7 +96,7 @@
         "id": "protein_rollup_1",
         "kind": "operator",
         "operator": "protein_rollup",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Peptide to protein rollup",
         "position": {
@@ -118,7 +118,7 @@
         "id": "missing_2",
         "kind": "operator",
         "operator": "missing",
-        "library": "operon-genetics",
+        "library": "operonsi-genetics",
         "library_version": "1.0.0",
         "title": "缺失值过滤",
         "position": {
@@ -137,7 +137,7 @@
         "id": "impute_3",
         "kind": "operator",
         "operator": "impute",
-        "library": "operon-expression",
+        "library": "operonsi-expression",
         "library_version": "1.0.0",
         "title": "缺失值填补",
         "position": {
@@ -157,7 +157,7 @@
         "id": "normalize_4",
         "kind": "operator",
         "operator": "normalize",
-        "library": "operon-expression",
+        "library": "operonsi-expression",
         "library_version": "1.0.0",
         "title": "归一化",
         "position": {
@@ -177,7 +177,7 @@
         "id": "limma_de_5",
         "kind": "operator",
         "operator": "limma_de",
-        "library": "operon-expression",
+        "library": "operonsi-expression",
         "library_version": "1.0.0",
         "title": "Moderated t differential analysis",
         "position": {
@@ -201,7 +201,7 @@
         "id": "volcano_6",
         "kind": "operator",
         "operator": "volcano",
-        "library": "operon-plots",
+        "library": "operonsi-plots",
         "library_version": "1.0.0",
         "title": "Volcano",
         "position": {
@@ -230,7 +230,7 @@
         "id": "ma_plot_7",
         "kind": "operator",
         "operator": "ma_plot",
-        "library": "operon-plots",
+        "library": "operonsi-plots",
         "library_version": "1.0.0",
         "title": "MA plot",
         "position": {

@@ -91,7 +91,7 @@ def _linux_archive(work, manifest_digest, archive_digest):
 
 
 def test_physical_archive_requires_both_pins(tmp_path):
-    archive = tmp_path / "operon-1.0.1-portable-linux-x86_64.tar.gz"
+    archive = tmp_path / "operonsi-1.0.1-portable-linux-x86_64.tar.gz"
     archive.write_bytes(b"portable")
     digest = _hash(archive)
     sums = tmp_path / "SHA256SUMS.txt"
@@ -116,15 +116,15 @@ def _linux():
     dest = work / ("pair-" + config["nonce"])
     dest.mkdir()
     for key in list(os.environ):
-        if key.startswith("OPERON_"):
+        if key.startswith("OPERONSI_"):
             del os.environ[key]
-    os.environ.update(OPERON_CASE_LINUX=str(work / "driver" / config["baseline"]),
-                      OPERON_SPATIAL_INPUTS=str(work / "driver/spatial"),
-                      OPERON_PUBLIC_INPUTS=str(work / "driver/public"),
-                      OPERON_TEST_INITIATOR_ARCHIVE=str(archive),
-                      OPERON_TEST_INITIATOR_SHA256=config["linux_sha256"],
-                      OPERON_TEST_SUMS_SHA256=config["linux_sums_sha256"],
-                      OPERON_TEST_CANVAS_BUILD=str(config["build"]))
+    os.environ.update(OPERONSI_CASE_LINUX=str(work / "driver" / config["baseline"]),
+                      OPERONSI_SPATIAL_INPUTS=str(work / "driver/spatial"),
+                      OPERONSI_PUBLIC_INPUTS=str(work / "driver/public"),
+                      OPERONSI_TEST_INITIATOR_ARCHIVE=str(archive),
+                      OPERONSI_TEST_INITIATOR_SHA256=config["linux_sha256"],
+                      OPERONSI_TEST_SUMS_SHA256=config["linux_sums_sha256"],
+                      OPERONSI_TEST_CANVAS_BUILD=str(config["build"]))
     _run(dest, _pipe(sys.stdin.buffer, sys.stdout.buffer), config["ports"], config["nonce"])
 
 
@@ -135,30 +135,30 @@ def _ports():
         return dict(linux=a.getsockname()[1], win32=b.getsockname()[1])
 
 
-@pytest.mark.skipif(sys.platform != "win32" or not os.getenv("OPERON_PHYSICAL_OUT"),
+@pytest.mark.skipif(sys.platform != "win32" or not os.getenv("OPERONSI_PHYSICAL_OUT"),
                     reason="Requires a separate provisioned Linux host and Windows portable archive")
 def test_physical_pair(record_property):
     from test_codex_portable_peer_live import SSH
 
-    dest = Path(os.environ["OPERON_PHYSICAL_OUT"])
+    dest = Path(os.environ["OPERONSI_PHYSICAL_OUT"])
     dest.mkdir()
-    host = os.environ["OPERON_TEST_SSH_ALIAS"]
-    bundle = os.environ["OPERON_TEST_SSH_BUNDLE"]
-    baseline = os.environ["OPERON_PHYSICAL_BASELINE"]
+    host = os.environ["OPERONSI_TEST_SSH_ALIAS"]
+    bundle = os.environ["OPERONSI_TEST_SSH_BUNDLE"]
+    baseline = os.environ["OPERONSI_PHYSICAL_BASELINE"]
     assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", host)
-    assert re.fullmatch(r"operon-check-[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", bundle)
+    assert re.fullmatch(r"operonsi-check-[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", bundle)
     assert re.fullmatch(r"[a-z][a-z0-9_-]+", baseline)
     config = dict(nonce=secrets.token_hex(16), ports=_ports(), baseline=baseline,
-                  linux_sha256=os.environ["OPERON_TEST_SSH_SHA256"],
-                  linux_sums_sha256=os.environ["OPERON_TEST_SSH_SUMS_SHA256"],
-                  build=int(os.environ["OPERON_TEST_CANVAS_BUILD"]))
+                  linux_sha256=os.environ["OPERONSI_TEST_SSH_SHA256"],
+                  linux_sums_sha256=os.environ["OPERONSI_TEST_SSH_SUMS_SHA256"],
+                  build=int(os.environ["OPERONSI_TEST_CANVAS_BUILD"]))
     _write(dest / "connection.json", config)
     cmd = list(SSH)
     for flag, system in (("-L", "linux"), ("-R", "win32")):
         port = config["ports"][system]
         cmd += [flag, f"127.0.0.1:{port}:127.0.0.1:{port}"]
     cmd += [host, f'set -e; umask 077; cd "$HOME/{bundle}"; '
-                  'exec Operon/python/bin/python3 -I -B -X utf8 -u driver/tests/test_physical_delegation.py']
+                  'exec OperonSI/python/bin/python3 -I -B -X utf8 -u driver/tests/test_physical_delegation.py']
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as proc:
         try:
             proc.stdin.write(json.dumps(config).encode("ascii") + b"\n")

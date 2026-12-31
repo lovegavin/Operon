@@ -10,36 +10,37 @@ from pathlib import Path
 import re
 import sys
 import tempfile
-from zipfile import ZipFile
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from operon import table_wheel
-from operon.capsules import documentation, interpreter, validation
-from operon.libraries.manifest import operator_declaration, operator_entries
-from operon.libraries.package import build_library_wheel, file_sha256, read_library_wheel, wheel_filename
+from operonsi.capsules import documentation, interpreter, validation
+from operonsi.libraries import official
+from operonsi.libraries.manifest import operator_declaration, operator_entries
+from operonsi.libraries.package import build_library_wheel, file_sha256, read_library_wheel, wheel_filename
 from scripts import check_docs
-from scripts.build_studio_libraries import BUILDERS
-from scripts.build_windows_setup import TABLE_WHEEL, build_table_wheel
+from scripts.build_studio_libraries import BUILDERS, builder_wheel as _wheel
 from scripts.verify_operator_assets import inventory, operators as wheel_operators
 
 
 # Only unpublished components move. Never resolve a saved binding to a new group.
 GROUPS = {
-    "operon-analysis": (
+    "operonsi-analysis": (
         "alignment", "annotation", "grayscale", "similarity",
-        "agreement", "binomial", "partial", "posthoc", "probability",
+        "agreement", "binomial", "partial", "posthoc", "probability", "bivariate",
     ),
-    "operon-modeling": ("calibration", "diagnostics", "forecast", "glm"),
+    "operonsi-modeling": ("calibration", "diagnostics", "forecast", "glm"),
 }
-CANDIDATE = "1.0.0-rc.1"
+CANDIDATE = "1.0.0-rc.2"
 KEYWORDS = "form-info.json"
 ANCHOR_PIN = "2dc26e5d85d4996b9c1e49952cec30f01316fcd399200a2ae5360b351d958b7e"
+ARCHIVE_PIN = official.ARCHIVE_PIN
+# Both ends of this completed transition are immutable Operon distributions.
+# Never derive their filenames from the current package builder.
 ANCHOR_TABLE = "operon_table_library-1.4.0-py3-none-any.whl"
-# Only the checksum-pinned 1.0.1 bundle used workspace links in every operator.
 SOURCE_UPGRADES = {
-    wheel_filename("operon-" + name, before): wheel_filename("operon-" + name, after)
+    f"operon_library-operon-{name}-{before}-py3-none-any.whl":
+    f"operon_library-operon-{name}-{after}-py3-none-any.whl"
     for name, before, after in (
         ("association", "1.0.0", "1.0.1"), ("classification", "1.0.1", "1.0.2"),
         ("influence", "1.0.0", "1.0.1"), ("matrix", "1.3.0", "1.3.1"),
@@ -49,6 +50,39 @@ SOURCE_UPGRADES = {
     )
 }
 SOURCE_UPGRADES[ANCHOR_TABLE] = "operon_table_library-1.4.1-py3-none-any.whl"
+
+
+def _check_archive(report):
+    """Inspect the pinned 1.0.2 receipt without granting a new release permission."""
+    if (report["previous_manifest_sha256"] != ANCHOR_PIN or report["regrouped"] or report["retained"]
+            or report["make_latest"] is not False or report["published"] is not False
+            or report["release_ready"] is not True or report["acceptance"] is not False
+            or report["wheels"].keys() != set(SOURCE_UPGRADES.values())
+            or report["superseded"].keys() != SOURCE_UPGRADES.keys()
+            or report["maintenance"]["tested_studio"] != "1.0.2"
+            or report["maintenance"]["systems"].keys() != {"linux", "win32"}):
+        raise ValueError("Invalid historical maintenance set")
+    count = 0
+    for old, value in report["superseded"].items():
+        if (value["replacement"] != SOURCE_UPGRADES[old]
+                or value["sha256"] != report["wheels"][value["replacement"]]
+                or not value["comparisons"] or not all(c["fresh_execution"] is True for c in value["comparisons"])):
+            raise ValueError("Missing historical maintenance execution evidence")
+        count += len(value["comparisons"])
+    if count != report["operator_plans"] or count != 85:
+        raise ValueError("Incomplete historical operator inventory")
+
+
+def require_current(pin, wheels, *, preview=False):
+    if pin in (ANCHOR_PIN, ARCHIVE_PIN) or any(name.startswith("operon_") for name in wheels):
+        raise ValueError("Historical Operon distributions are read-only and cannot authorize OperonSI builds")
+    candidates = {wheel_filename(name, CANDIDATE) for name in GROUPS}
+    for filename in wheels:
+        if "-" in CANDIDATE and filename in candidates:
+            if not preview:
+                raise ValueError("A candidate cannot be published as a final library")
+        else:
+            official.identity(filename)
 
 
 def keyword_snapshot():
@@ -66,18 +100,14 @@ def keyword_snapshot():
     return dict(source="docs/protocol/form-info.md", sha256=digest, active=active, retired=retired)
 
 
-def _wheel(module):
-    return wheel_filename(module.LIBRARY["name"], module.LIBRARY["version"])
-
-
-def _prior(folder, pin):
+def _prior(folder, pin, *, with_report=False):
     manifest = folder / "SHA256SUMS.txt"
     if manifest.is_symlink() or not manifest.is_file():
         raise ValueError("Missing previous release checksum list")
     raw = manifest.read_bytes()
     if sha256(raw).hexdigest() != pin:
         raise ValueError("Previous release checksum list differs from the supplied digest")
-    wheels = {}
+    wheels, report = {}, {}
     seen = set()
     for line in raw.decode("ascii").splitlines():
         match = re.fullmatch(r"([0-9a-f]{64})  ([a-zA-Z0-9][a-zA-Z0-9_+.-]*)", line)
@@ -103,6 +133,12 @@ def _prior(folder, pin):
         raise ValueError("Missing previous Form info checksum")
     if (KEYWORDS in seen or (folder / "inventory.json").exists()) and "inventory.json" not in seen:
         raise ValueError("Missing previous inventory checksum")
+    if pin == ANCHOR_PIN and wheels.keys() != SOURCE_UPGRADES.keys():
+        raise ValueError("Unexpected 1.0.1 wheel inventory")
+    if any(name.startswith("operon_") for name in wheels) and any(name.startswith("operonsi_") for name in wheels):
+        raise ValueError("Mixed historical and current wheel identities")
+    if pin == ARCHIVE_PIN and "inventory.json" not in seen:
+        raise ValueError("Missing historical inventory")
     if "inventory.json" in seen:
         if seen != wheels.keys() | {KEYWORDS, "inventory.json"}:
             raise ValueError("Unexpected previous library checksum")
@@ -114,7 +150,11 @@ def _prior(folder, pin):
         if report["wheels"] != wheels or report["form_info"] != expected:
             raise ValueError("Previous inventory differs from wheel or keyword checksums")
         check_docs._check_history(_entries(keyword_snapshot()), _entries(old))
-    return wheels
+        if pin == ARCHIVE_PIN:
+            _check_archive(report)
+        elif "historical" in report:
+            _check_preview(report)
+    return (wheels, report) if with_report else wheels
 
 
 def _entries(snapshot):
@@ -129,12 +169,14 @@ def _entries(snapshot):
 
 def _plan(previous):
     modules = {module.LIBRARY["name"]: module for module in BUILDERS}
-    groups = {name: [modules["operon-" + key] for key in members] for name, members in GROUPS.items()}
+    if len(modules) != len(BUILDERS):
+        raise ValueError("Duplicate library builder")
+    groups = {name: [modules["operonsi-" + key] for key in members] for name, members in GROUPS.items()}
     chosen = [_wheel(module) for group in groups.values() for module in group]
     if len(chosen) != len(set(chosen)) or set(chosen).intersection(previous):
         raise ValueError("Duplicate or already published component")
     prior_groups = {wheel_filename(name, CANDIDATE) for name in groups}
-    if set(chosen).union(set(previous) - prior_groups) != {TABLE_WHEEL, *map(_wheel, BUILDERS)}:
+    if set(chosen).union(set(previous) - prior_groups) != set(map(_wheel, BUILDERS)):
         raise ValueError("Cumulative wheel inventory does not cover the complete build")
     return groups
 
@@ -199,111 +241,105 @@ def _combine(root, output, name, modules):
     return wheel, mapping
 
 
-def _originals(wheel):
-    if wheel.name != ANCHOR_TABLE:
-        yield from wheel_operators(wheel)
-        return
-    # Read the verified historical distribution without installing it as current tables.
-    with ZipFile(wheel) as archive:
-        for name in sorted(table_wheel.ALL):
-            parts = {member: archive.read(f"library/tables/{name}/{member}")
-                     for member in table_wheel.OPERATOR_FILES}
-            yield json.loads(parts["operator.json"]), parts
+def _base_builders():
+    grouped = {"operonsi-" + member for members in GROUPS.values() for member in members}
+    return {_wheel(module): module for module in BUILDERS if module.LIBRARY["name"] not in grouped}
 
 
-def _check_upgrade(old, new):
-    originals = {meta["operator_id"]: (meta, parts) for meta, parts in _originals(old)}
-    records = []
-    for meta, parts in wheel_operators(new):
-        op = meta["operator_id"]
-        before, files = originals.pop(op)
-        key = before["library_id"], before["library_version"], op
-        pair = before, files["operator.py"].decode("utf-8")
-        validation.check_files(key, pair, files)
-        interpreter.check_trusted({key: pair})
-        interpreter.check_trusted({(key[0], meta["library_version"], op): (meta, pair[1])})
-        prior = json.loads(files["validation.json"])
-        current = json.loads(parts["validation.json"])
-        if (meta != dict(before, library_version=meta["library_version"])
-                or before["library_version"] == meta["library_version"]
-                or files["operator.py"] != parts["operator.py"]
-                or prior["cases"] != current["cases"] or prior["source_sha256"] != current["source_sha256"]):
-            raise ValueError(f"Source upgrade changed requirements, implementation or measurements for {op}")
-        records.append(dict(operator_id=op, source_sha256=prior["source_sha256"], cases=len(prior["cases"]),
-                            previous_validation_sha256=sha256(files["validation.json"]).hexdigest(),
-                            validation_sha256=sha256(parts["validation.json"]).hexdigest(), fresh_execution=False))
-    if originals:
-        raise ValueError("An operator was lost in the source upgrade")
-    return records
+def _check_preview(report):
+    history = report["historical"]
+    old = history["wheels"]
+    entries = {**dict(sorted(old.items())), KEYWORDS: history["form_info_sha256"],
+               "inventory.json": history["inventory_sha256"]}
+    original = "".join(f"{value}  {name}\n" for name, value in entries.items()).encode("ascii")
+    if (history["manifest_sha256"] != ARCHIVE_PIN or sha256(original).hexdigest() != ARCHIVE_PIN
+            or old.keys() != set(SOURCE_UPGRADES.values()) or old.keys() & report["wheels"].keys()
+            or report["superseded"] or "maintenance" in report
+            or any(report[key] is not False for key in
+                   ("published", "release_ready", "make_latest", "acceptance", "fresh_execution"))):
+        raise ValueError("Invalid historical reference or publication claim in local preview")
+    rebuilt, retained = report["rebuilt"], report["retained"]
+    expected = set(_base_builders()) if report["previous_manifest_sha256"] == ARCHIVE_PIN else set()
+    base = {**rebuilt, **retained}
+    if (rebuilt.keys() != expected or (rebuilt and retained)
+            or not base.items() <= report["wheels"].items() or base.keys() & report["regrouped"].keys()
+            or base.keys() | report["regrouped"].keys() != report["wheels"].keys()):
+        raise ValueError("Invalid rebuilt or retained preview inventory")
 
 
-def _upgrade_anchor(released, previous, root, preview):
-    builders = {_wheel(module): module for module in BUILDERS}
-    updated = {}
-    for old, name in SOURCE_UPGRADES.items():
-        original = released / old
-        if name == TABLE_WHEEL:
-            target = preview / name
-            target.write_bytes(build_table_wheel(root).read_bytes())
-        else:
-            target = builders[name].build(preview)
-        if target.name != name or file_sha256(original) != previous[old]:
-            raise ValueError("Changed source upgrade input")
-        updated[old] = dict(previous_sha256=previous[old], replacement=name, sha256=file_sha256(target),
-                            comparisons=_check_upgrade(original, target))
-    if sum(len(item["comparisons"]) for item in updated.values()) != 85:
-        raise ValueError("Incomplete 1.0.1 operator inventory")
-    return updated
+def _rebuild_base(preview):
+    builders = _base_builders()
+    for name, builder in builders.items():
+        if builder.build(preview) != preview / name:
+            raise ValueError("Unexpected source wheel")
+    result = {}
+    for name in builders:
+        path = preview / name
+        pair = official.identity(name)
+        approved = {key for key in interpreter.PUBLISHED_IDENTITIES if key[:2] == pair}
+        identities = set()
+        for meta, files in wheel_operators(path):
+            key = meta["library_id"], meta["library_version"], meta["operator_id"]
+            interpreter.check_trusted({key: (meta, files["operator.py"].decode())})
+            identities.add(key)
+        if not approved or identities != approved:
+            raise ValueError("Incomplete current source preview")
+        result[name] = file_sha256(path)
+    return result
 
 
 def stage(released, pin, out, *, add=None, maintenance_proofs=None):
     if os.path.lexists(out):
         raise FileExistsError(out)
-    previous = _prior(released, pin)
-    upgrading = pin == ANCHOR_PIN
-    if upgrading and previous.keys() != SOURCE_UPGRADES.keys():
-        raise ValueError("Unexpected 1.0.1 wheel inventory")
-    retained = {} if upgrading else previous
-    base = set(SOURCE_UPGRADES.values()) if upgrading else set(retained)
+    previous, prior_report = _prior(released, pin, with_report=True)
+    if maintenance_proofs is not None:
+        raise ValueError("The historical Studio maintenance transition is read-only")
+    if {p.name for p in released.glob("*.whl")} != previous.keys():
+        raise ValueError("Unexpected wheel outside the previous checksum list")
+    if pin == ARCHIVE_PIN:
+        # Old bytes stay in their archive. Build all current identities from local sources.
+        historical = dict(manifest_sha256=pin, wheels=previous, form_info_sha256=file_sha256(released / KEYWORDS),
+                          inventory_sha256=file_sha256(released / "inventory.json"))
+        retained, base = {}, set(_base_builders())
+    else:
+        require_current(pin, previous, preview=True)
+        historical = prior_report.get("historical")
+        retained, base = previous, set(previous)
     groups = _plan(base)
-    existing = {name for name in groups if wheel_filename(name, CANDIDATE) in previous}
+    existing = {name for name in groups if wheel_filename(name, CANDIDATE) in retained}
     available = groups.keys() - existing
-    maintenance = maintenance_proofs is not None
-    if maintenance and (not upgrading or add is not None):
-        raise ValueError("Maintenance requires the original Studio anchor and no new group")
-    selected = set() if maintenance else (available if add is None else {add})
-    if not maintenance and (not selected or not selected <= available):
+    selected = available if add is None else {add}
+    if not selected or not selected <= available:
         raise ValueError("Select a new, known library group")
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as temp:
         root = Path(temp)
         preview = root / "preview"
         preview.mkdir()
-        superseded = _upgrade_anchor(released, previous, root, preview) if upgrading else {}
+        rebuilt = _rebuild_base(preview) if pin == ARCHIVE_PIN else {}
         for name, digest in retained.items():
             wheel = preview / name
             wheel.write_bytes((released / name).read_bytes())
             if file_sha256(wheel) != digest:
                 raise ValueError(f"Changed during copy: {name}")
-            if name == TABLE_WHEEL:
-                table_wheel.release_bytes(wheel, require_region=True)
-            else:
-                package = read_library_wheel(wheel)
-                if name != wheel_filename(package["name"], package["version"]):
-                    raise ValueError(f"Previous wheel name differs from library identity: {name}")
+            package = read_library_wheel(wheel)
+            if name != wheel_filename(package["name"], package["version"]):
+                raise ValueError(f"Previous wheel name differs from library identity: {name}")
         staged = {}
         for name, modules in groups.items():
             if name in existing:
                 # Rebuild separately to catch a changed payload under an existing identity.
                 check, _ = _combine(root, root / "rebuilt", name, modules)
-                if file_sha256(check) != previous[check.name]:
+                if file_sha256(check) != retained[check.name]:
                     raise ValueError(f"Conflicting contents for retained library {name}")
             elif name in selected:
                 wheel, mapping = _combine(root, preview, name, modules)
                 staged[wheel.name] = mapping
-        sums = {p.name: file_sha256(p) for p in sorted(preview.glob("*.whl"))}
-        if sums.keys() != base | staged.keys():
-            raise ValueError("Missing or unexpected wheel")
+        files = sorted(preview.iterdir())
+        if ({p.name for p in files} != base | staged.keys()
+                or any(p.is_symlink() or not p.is_file() for p in files)):
+            raise ValueError("Missing or unexpected wheel or extra asset")
+        sums = {p.name: file_sha256(p) for p in files}
         reviewed = inventory(preview)
         if {row["wheel"] for row in reviewed.values()} != sums.keys():
             raise ValueError("Incomplete operator plan inspection")
@@ -311,21 +347,16 @@ def stage(released, pin, out, *, add=None, maintenance_proofs=None):
         (preview / KEYWORDS).write_bytes(validation.canonical(snapshot))
         info = dict(file=KEYWORDS, sha256=file_sha256(preview / KEYWORDS),
                     source_sha256=snapshot["sha256"], active=len(snapshot["active"]), retired=len(snapshot["retired"]))
-        report = dict(form_info=info, previous_manifest_sha256=pin, retained=retained, superseded=superseded,
+        report = dict(form_info=info, previous_manifest_sha256=pin, retained=retained, superseded={},
                       regrouped=staged, wheels=sums, operator_plans=len(reviewed),
                       deferred=sorted(available - selected), published=False, release_ready=False,
                       acceptance=False, make_latest=False,
                       scope="Package review only. New identities need target application approval and run evidence.")
-        if maintenance:
-            from scripts.library_maintenance import review
-
-            proof = review(preview, reviewed, maintenance_proofs)
-            for upgrade in superseded.values():
-                for row in upgrade["comparisons"]:
-                    row["fresh_execution"] = True
-            report.update(maintenance=proof, release_ready=True,
-                          scope="Independent operator wheels tested with Studio 1.0.2 on Windows and Linux. "
-                                "Studio 1.0.1 binaries cannot execute these new identities.")
+        if historical:
+            report.update(historical=historical, rebuilt=rebuilt, fresh_execution=False,
+                          scope="Local preview only. Archived wheels are read-only references. "
+                                "Current sources require independent execution evidence and publication review.")
+            _check_preview(report)
         (preview / "inventory.json").write_bytes(validation.canonical(report))
         checked = {**sums, KEYWORDS: info["sha256"], "inventory.json": file_sha256(preview / "inventory.json")}
         (preview / "SHA256SUMS.txt").write_bytes("".join(f"{v}  {k}\n" for k, v in checked.items()).encode())
@@ -339,11 +370,12 @@ if __name__ == "__main__":
     parser.add_argument("--manifest-sha256", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--add", choices=sorted(GROUPS), help="Stage just one new group alongside prior wheels")
-    parser.add_argument("--maintenance-proofs", type=Path, help="Windows and Linux replay and asset receipts")
+    parser.add_argument("--maintenance-proofs", type=Path, help="Retired Studio 1.0.1 option, rejected for current builds")
     args = parser.parse_args()
     result = stage(args.released, args.manifest_sha256, args.out, add=args.add,
                    maintenance_proofs=args.maintenance_proofs)
     print(json.dumps(dict(wheels=len(result["wheels"]), retained=len(result["retained"]),
-                          superseded=len(result["superseded"]),
+                          superseded=len(result["superseded"]), rebuilt=len(result.get("rebuilt", {})),
+                          historical=len(result.get("historical", {}).get("wheels", {})), release_ready=False,
                           candidates={k: len(v) for k, v in result["regrouped"].items()},
                           deferred=result["deferred"], published=False)))

@@ -49,7 +49,7 @@ def sa_score(molecule) -> float:
 
 
 class RdkitSaScoreStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "rdkit_sa_score.RdkitSaScoreStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

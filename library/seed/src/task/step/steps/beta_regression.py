@@ -11,7 +11,7 @@ from ._stats21_common import design_matrix, numeric_column, table_frame
 
 
 class BetaRegressionStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Beta regression with a logit mean link and identity precision link."""
     parameters_file = 'beta_regression.BetaRegressionStep.parameters.json'
     definition = {

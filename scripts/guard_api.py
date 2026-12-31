@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """API surface guard: the routes 6.0.0 acceptance requires exist as real decorators.
 
-The guard parses `operon/control_api.py` with `ast` and requires an
+The guard parses `operonsi/control_api.py` with `ast` and requires an
 ``@app.<method>('<path>')`` decorator for every route.  A string that merely
 mentions the path no longer passes (r10 code audit P1-6).
 """
@@ -12,8 +12,8 @@ import os
 import sys
 from pathlib import Path
 
-ROOT = Path(os.environ.get("OPERON_GUARD_ROOT") or Path(__file__).resolve().parents[1])
-CONTROL = ROOT / "operon" / "control_api.py"
+ROOT = Path(os.environ.get("OPERONSI_GUARD_ROOT") or Path(__file__).resolve().parents[1])
+CONTROL = ROOT / "operonsi" / "control_api.py"
 
 REQUIRED = {
     "libraries/restore": "POST",

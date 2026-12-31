@@ -14,9 +14,9 @@ from urllib.request import Request, urlopen
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from operon.capsules import interpreter
-from operon.libraries.manifest import operator_entries
-from operon.libraries.package import file_sha256, read_library_wheel
+from operonsi.capsules import interpreter
+from operonsi.libraries.manifest import operator_entries
+from operonsi.libraries.package import file_sha256, read_library_wheel
 from scripts import library_channel as channel
 from scripts import stage_library_set as staging
 
@@ -24,14 +24,14 @@ VERSION = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
 LIBRARY_TAG = re.compile("library-v" + VERSION)
 APP_TAG = re.compile("studio-v" + VERSION)
 SUMS = "SHA256SUMS.txt"
-REPOSITORY = "lovegavin/Operon"
+REPOSITORY = "lovegavin/OperonSI"
 ANCHOR = "studio-v1.0.1"
 ANCHOR_PIN = staging.ANCHOR_PIN
 
 
 def _assets(release):
     if release["tag_name"] == channel.TAG:
-        pin, assets = channel.current(release)
+        pin, assets = channel.read_snapshot(release)
         wheels = {k: a["digest"] for k, a in assets.items() if k.endswith(".whl")}
         if not wheels or any(not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_+.-]*", k) for k in wheels):
             raise ValueError("Invalid library channel attachment")
@@ -41,7 +41,9 @@ def _assets(release):
     if not wheels or SUMS not in assets or len(assets) != len(release["assets"]):
         raise ValueError("Incomplete cumulative release")
     required = set(wheels) | {SUMS}
-    if release["tag_name"] != ANCHOR:
+    if release["tag_name"] == ANCHOR:
+        required = set(assets)
+    else:
         required.update([staging.KEYWORDS, "inventory.json"])
         if assets.keys() != required:
             raise ValueError("Incomplete or unexpected cumulative release assets")
@@ -51,7 +53,13 @@ def _assets(release):
         if (assets[key]["state"] != "uploaded"
                 or not re.fullmatch(r"sha256:[a-f0-9]{64}", assets[key].get("digest") or "")):
             raise ValueError("Missing upload or digest for " + key)
-    return wheels, assets[SUMS]["digest"].removeprefix("sha256:")
+    pin = assets[SUMS]["digest"].removeprefix("sha256:")
+    if release["tag_name"] == ANCHOR:
+        # An unchanged checksum attachment alone cannot vouch for changed release files.
+        lines = "".join(f"{item['digest'][7:]}  {name}\n" for name, item in sorted(assets.items()) if name != SUMS)
+        if sha256(lines.encode("ascii")).hexdigest() != pin:
+            raise ValueError("Original Studio release files differ from their checksum list")
+    return wheels, pin
 
 
 def predecessor(releases, latest, tag=None):
@@ -74,7 +82,7 @@ def predecessor(releases, latest, tag=None):
     anchor = public[ANCHOR]
     previous = anchor
     wheels, pin = _assets(anchor)
-    if pin != ANCHOR_PIN:
+    if pin != ANCHOR_PIN or wheels.keys() != staging.SOURCE_UPGRADES.keys():
         raise ValueError("Original Studio wheel manifest changed")
     for release in sorted(public.values(), key=lambda r: (r["published_at"], r["id"])):
         name = release["tag_name"]
@@ -85,12 +93,15 @@ def predecessor(releases, latest, tag=None):
                 raise ValueError("Unexpected cumulative release tag")
             continue
         current, pin = _assets(release)
+        if any(key.startswith("operonsi_") for key in current) and any(
+                key.startswith("operon_") for key in (*wheels, *current)):
+            raise ValueError("Mixed historical and current wheel identities")
         if previous["tag_name"] == channel.TAG:
             raise ValueError("Independent tag published after fixed library channel")
         if name == channel.TAG and previous is anchor:
-            if wheels.keys() != staging.SOURCE_UPGRADES.keys() or not set(staging.SOURCE_UPGRADES.values()) <= current.keys():
+            if pin != staging.ARCHIVE_PIN or current.keys() != set(staging.SOURCE_UPGRADES.values()):
                 raise ValueError("Missing upgraded library")
-        elif previous is anchor and wheels.keys() == staging.SOURCE_UPGRADES.keys():
+        elif previous is anchor:
             replacements = set(staging.SOURCE_UPGRADES.values())
             if (not replacements < current.keys() or len(current) != len(replacements) + 1
                     or wheels.keys() & current.keys()):
@@ -121,7 +132,7 @@ def download(out, *, tag=None, expected=None):
     label = previous["tag_name"]
     if expected is not None and label != expected:
         raise ValueError("Public cumulative release does not match the requested tag")
-    assets = (channel.current(previous)[1] if label == channel.TAG
+    assets = (channel.read_snapshot(previous)[1] if label == channel.TAG
               else {a["name"]: a for a in previous["assets"]})
     wheels, _ = _assets(previous)
     names = set(wheels) | {SUMS}
@@ -155,30 +166,34 @@ def check_ready(report, folder):
     if (report["make_latest"] is not False or report["published"] is not False
             or report["release_ready"] is not True or report["acceptance"] is not False):
         raise ValueError("Package review only, no publishable library set")
-    if "maintenance" in report:
-        if (report["previous_manifest_sha256"] != ANCHOR_PIN or report["regrouped"] or report["retained"]
-                or report["wheels"].keys() != set(staging.SOURCE_UPGRADES.values())
-                or report["superseded"].keys() != staging.SOURCE_UPGRADES.keys()
-                or report["maintenance"]["tested_studio"] != "1.0.2"
-                or report["maintenance"]["systems"].keys() != {"linux", "win32"}):
-            raise ValueError("Invalid maintenance set")
-        for old, value in report["superseded"].items():
-            if (value["replacement"] != staging.SOURCE_UPGRADES[old]
-                    or not value["comparisons"] or not all(c["fresh_execution"] is True for c in value["comparisons"])):
-                raise ValueError("Missing maintenance execution evidence")
-        return
+    staging.require_current(report["previous_manifest_sha256"], report["wheels"])
+    if "historical" in report or "rebuilt" in report:
+        raise ValueError("A local preview cannot be published")
+    if "maintenance" in report or report.get("superseded"):
+        raise ValueError("Historical maintenance evidence cannot authorize current wheels")
     if not report["regrouped"]:
         raise ValueError("Missing new library")
-    for name, rows in report["regrouped"].items():
+    wheels, added, retained = report["wheels"], report["regrouped"], report["retained"]
+    if (retained.keys() & added.keys() or wheels.keys() != retained.keys() | added.keys()
+            or not retained.items() <= wheels.items()):
+        raise ValueError("Incomplete or conflicting release inventory")
+    for name, digest in wheels.items():
+        pair = channel.official.identity(name)
         package = read_library_wheel(folder / name)
-        if not re.fullmatch(VERSION, package["version"]):
-            raise ValueError("A candidate cannot be published as a final library")
+        if pair != (package["name"], package["version"]) or package["digest"] != digest:
+            raise ValueError("Official package differs from the inventory")
         files = package["files"]
-        for row, (meta, entry, item) in zip(rows, operator_entries(package["manifest"], files), strict=True):
-            key = meta["library_id"], meta["library_version"], item["id"]
-            if row["candidate"] != list(key) or row["fresh_execution"] is not True:
-                raise ValueError("Missing execution evidence for the new identity")
+        entries = list(operator_entries(package["manifest"], files))
+        approved = {key for key in interpreter.PUBLISHED_IDENTITIES if key[:2] == pair}
+        keys = [(*pair, item["id"]) for _, _, item in entries]
+        if not approved or set(keys) != approved:
+            raise ValueError("Missing or unapproved operator in official release")
+        for key, (meta, entry, _) in zip(keys, entries, strict=True):
             interpreter.check_trusted({key: (meta, files[entry].decode("utf-8"))})
+        if name in added:
+            for row, key in zip(added[name], keys, strict=True):
+                if row["candidate"] != list(key) or row["fresh_execution"] is not True:
+                    raise ValueError("Missing execution evidence for the new identity")
 
 
 def verify(released, pin, folders, *, add=None, publish=False, maintenance_proofs=None):

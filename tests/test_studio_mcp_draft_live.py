@@ -20,8 +20,8 @@ from test_studio_canvas_revisions_live import DRIVER, other_client
 
 async def _draft(root, key):
     config = StdioServerParameters(command=sys.executable, cwd=str(SOURCE),
-                                   args=['-B', '-m', 'operon.entry', '--root', str(root), 'mcp', 'serve'],
-                                   env={'OPERON_MCP_TOKEN': key, 'TMPDIR': str(root)})
+                                   args=['-B', '-m', 'operonsi.entry', '--root', str(root), 'mcp', 'serve'],
+                                   env={'OPERONSI_MCP_TOKEN': key, 'TMPDIR': str(root)})
     async with stdio_client(config) as streams:
         async with ClientSession(*streams) as session:
             await session.initialize()
@@ -42,8 +42,8 @@ async def _draft(root, key):
 
 async def _continue(root, key, capsule, run, first, expected):
     config = StdioServerParameters(command=sys.executable, cwd=str(SOURCE),
-                                   args=['-B', '-m', 'operon.entry', '--root', str(root), 'mcp', 'serve'],
-                                   env={'OPERON_MCP_TOKEN': key, 'TMPDIR': str(root)})
+                                   args=['-B', '-m', 'operonsi.entry', '--root', str(root), 'mcp', 'serve'],
+                                   env={'OPERONSI_MCP_TOKEN': key, 'TMPDIR': str(root)})
     async with stdio_client(config) as streams:
         async with ClientSession(*streams) as session:
             await session.initialize()

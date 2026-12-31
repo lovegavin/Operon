@@ -6,11 +6,11 @@ import numpy as np
 from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
-from ._matrix_common import grouped
+from ._matrix_common import observed_feature, observed_groups
 
 
 class CohensDStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Per-feature standardized mean difference between two groups."""
     parameters_file = 'cohens_d.CohensDStep.parameters.json'
     definition = {
@@ -58,7 +58,7 @@ class CohensDStep(Step):
 
     def run(self, ctx: Context, inputs) -> None:
         data, meta = inputs
-        columns, features, groups = grouped(
+        columns, features, groups = observed_groups(
             data, meta,
             ctx.step_params.get("sample_dim", "sample"),
             ctx.step_params.get("feature_dim", "feature"),
@@ -69,7 +69,7 @@ class CohensDStep(Step):
             raise StepError("cohens_d needs exactly two groups")
         rows = []
         for i in range(len(features)):
-            a, b = columns[0][:, i], columns[1][:, i]
+            a, b = observed_feature(columns, i)
             n1, n2 = len(a), len(b)
             var = ((n1 - 1) * np.var(a, ddof=1) + (n2 - 1) * np.var(b, ddof=1)) / (n1 + n2 - 2)
             if var <= 0:

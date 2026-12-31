@@ -108,7 +108,7 @@ def run_rnafold_ensemble(
 
 
 class SequenceRnaEnsembleStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "sequence_rna_ensemble.SequenceRnaEnsembleStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

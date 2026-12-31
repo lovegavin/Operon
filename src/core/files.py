@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from .errors import ValidationError
-from operon.bytecode import io_path
+from operonsi.bytecode import io_path
 
 
 @dataclass

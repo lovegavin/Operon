@@ -4,10 +4,10 @@ import json
 import sys
 from pathlib import Path
 
-ROOT = Path("/home/gavin/Operon-540")
+ROOT = Path("/home/gavin/OperonSI-540")
 sys.path.insert(0, str(ROOT))
 
-from operon import library_install  # noqa: E402
+from operonsi import library_install  # noqa: E402
 
 
 class FakeRoutes:

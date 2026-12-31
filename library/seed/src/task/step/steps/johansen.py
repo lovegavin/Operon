@@ -23,7 +23,7 @@ _COLUMNS = [
 
 
 class JohansenStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'johansen.JohansenStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -63,11 +63,15 @@ class JohansenStep(Step):
 
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         feature_dim = ctx.step_params.get("feature_dim", "feature")
-        det_order = int(ctx.step_params.get("det_order", 0))
-        k_ar_diff = int(ctx.step_params.get("k_ar_diff", 1))
+        det_order = ctx.step_params.get("det_order", 0)
+        k_ar_diff = ctx.step_params.get("k_ar_diff", 1)
+        if type(det_order) is not int or det_order not in (-1, 0, 1) or type(k_ar_diff) is not int:
+            raise StepError("johansen: invalid deterministic order or lag")
         out_name = ctx.step_params.get("output", self.name)
 
         data, features, n = variables_matrix(inputs[0], sample_dim, feature_dim, self.name)
+        if np.linalg.matrix_rank(data - data.mean(axis=0)) < len(features):
+            raise StepError("johansen: collinear variables")
         if k_ar_diff >= n - 2:
             raise StepError(f"{self.name}: k_ar_diff must be less than n - 2")
         if k_ar_diff < 1:
@@ -83,7 +87,9 @@ class JohansenStep(Step):
         trace_crit = np.asarray(result.trace_stat_crit_vals, dtype=np.float64)
         max_eig = np.asarray(result.max_eig_stat, dtype=np.float64)
         max_crit = np.asarray(result.max_eig_stat_crit_vals, dtype=np.float64)
-        eigenvalues = np.asarray(result.eig, dtype=np.float64)
+        eigenvalues = np.real_if_close(result.eig)
+        if np.iscomplexobj(eigenvalues):
+            raise StepError("johansen: nonreal eigenvalues")
         rows = np.column_stack(
             [
                 trace,

@@ -11,7 +11,7 @@ from ._protein_qc_utils import AA20, composition, prepare_sequences
 
 
 class ProteinCompositionStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'protein_composition.ProteinCompositionStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

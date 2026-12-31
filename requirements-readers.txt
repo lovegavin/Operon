@@ -1,5 +1,5 @@
 # Optional file-format readers; availability of native wheels depends on the OS.
-# Install into the same Python environment used by Operon.
+# Install into the same Python environment used by OperonSI.
 anndata>=0.10
 h5py>=3.9
 pyarrow>=14

@@ -9,10 +9,10 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import pytest
 
-from operon.capsules import interpreter, sources, wheels
+from operonsi.capsules import interpreter, sources, wheels
 from runtime_assets import prepare
 from test_analysis_placement import Scheduler
-from test_frozen_wheel_environments import _build, _link
+from test_frozen_wheel_environments import _build, _provision
 
 
 def _package(tmp_path, *, project="ledger_rates", modules=None, headers="", change="", short=False,
@@ -178,7 +178,7 @@ def run(inputs, params):
 
 def test_selected_compute_worker_uses_its_own_prepared_wheel(tmp_path, monkeypatch, record_property):
     ws, cap, catalog, files = _build(tmp_path, monkeypatch, "adjust")
-    _link(ws, cap, catalog, files)
+    _provision(ws, catalog, files)
     scheduler = Scheduler(monkeypatch)
     monkeypatch.setattr(interpreter.nodes, "select_for_run",
                         lambda *args: {"name": "roomy", "score": 0.9, "partition": "batch"})

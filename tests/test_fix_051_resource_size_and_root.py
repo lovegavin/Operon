@@ -48,7 +48,7 @@ def test_occupied_fallback_root_is_reported_precisely(tmp_path: Path, monkeypatc
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     blocker = tmp_path / "blocker"
     blocker.write_bytes(b"file")
-    fallback = tmp_path / ".local" / "share" / "operon" / "resources" / "ccd"
+    fallback = tmp_path / ".local" / "share" / "operonsi" / "resources" / "ccd"
     fallback.parent.mkdir(parents=True)
     fallback.write_bytes(b"occupied by a dangling junction or a file")
     with pytest.raises(FileExistsError) as error:
@@ -64,6 +64,6 @@ def test_writable_fallback_directory_is_used(tmp_path: Path, monkeypatch):
     messages = []
     chosen = resource_api._writable_root(_Fetch(blocker / "child"),
                                         SimpleNamespace(id="ccd"), None, messages.append)
-    assert chosen == tmp_path / ".local" / "share" / "operon" / "resources" / "ccd"
+    assert chosen == tmp_path / ".local" / "share" / "operonsi" / "resources" / "ccd"
     assert chosen.is_dir()
     assert messages and messages[0].startswith("ROOT ")

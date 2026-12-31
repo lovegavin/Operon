@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Population selection scan",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/population_selection_scan",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/population_selection_scan",
     "nodes": [
       {
         "id": "freq",
@@ -140,7 +140,7 @@
         "id": "effective_population_size_1",
         "kind": "operator",
         "operator": "effective_population_size",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Effective population size from temporal allele frequencies",
         "position": {
@@ -160,7 +160,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -185,7 +185,7 @@
         "id": "haplotype_blocks_3",
         "kind": "operator",
         "operator": "haplotype_blocks",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Haplotype blocks from adjacent linkage disequilibrium",
         "position": {
@@ -205,7 +205,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -230,7 +230,7 @@
         "id": "ibd_segments_5",
         "kind": "operator",
         "operator": "ibd_segments",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Identity-by-descent segments from IBS calls",
         "position": {
@@ -250,7 +250,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -275,7 +275,7 @@
         "id": "ihs_selection_7",
         "kind": "operator",
         "operator": "ihs_selection",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Integrated haplotype score from biallelic haplotypes",
         "position": {
@@ -294,7 +294,7 @@
         "id": "export_results_8",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -319,7 +319,7 @@
         "id": "roh_detect_9",
         "kind": "operator",
         "operator": "roh_detect",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Runs of homozygosity per sample",
         "position": {
@@ -339,7 +339,7 @@
         "id": "export_results_10",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -440,7 +440,7 @@
     "params": {},
     "runtime": {},
     "manifest_extra": {
-      "format": "operon.task",
+      "format": "operonsi.task",
       "version": 1
     },
     "plugin_lock": {}

@@ -11,7 +11,7 @@ CALL = re.compile(r"capture_output=True,\s*text=True(?!,\s*errors=)")
 
 def test_every_captured_text_call_declares_an_error_handler() -> None:
     offenders: list[str] = []
-    for base in ("operon", "scripts", "src"):
+    for base in ("operonsi", "scripts", "src"):
         for path in (ROOT / base).rglob("*.py"):
             for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
                 if CALL.search(line):

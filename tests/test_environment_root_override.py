@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from operon import environments
+from operonsi import environments
 
 
 def _python(stem: Path) -> Path:
@@ -20,9 +20,9 @@ def _python(stem: Path) -> Path:
 
 @pytest.fixture(autouse=True)
 def _clean_environment(tmp_path, monkeypatch):
-    monkeypatch.delenv("OPERON_ENVIRONMENTS_ROOT", raising=False)
-    monkeypatch.delenv("OPERON_ENV_CORE", raising=False)
-    monkeypatch.delenv("OPERON_STABLE_ROOT", raising=False)
+    monkeypatch.delenv("OPERONSI_ENVIRONMENTS_ROOT", raising=False)
+    monkeypatch.delenv("OPERONSI_ENV_CORE", raising=False)
+    monkeypatch.delenv("OPERONSI_STABLE_ROOT", raising=False)
     environments._ADOPTED.clear()
     yield
     environments._ADOPTED.clear()
@@ -30,28 +30,28 @@ def _clean_environment(tmp_path, monkeypatch):
 
 def _desktop_layout(monkeypatch, tmp_path):
     """A desktop install: ``<app>/versions/<ver>`` and ``<app>/data``."""
-    app = tmp_path / "Operon Studio"
+    app = tmp_path / "OperonSI Studio"
     (app / "versions" / "5.13.5-abc" / "runtime" / "python").mkdir(parents=True)
-    monkeypatch.setattr("operon.installation.installed_root", lambda code_root=None: app)
-    monkeypatch.setattr("operon.installation.stable_root", lambda code_root=None: app / "data")
+    monkeypatch.setattr("operonsi.installation.installed_root", lambda code_root=None: app)
+    monkeypatch.setattr("operonsi.installation.stable_root", lambda code_root=None: app / "data")
     return app
 
 
 def _managed_layout(monkeypatch, tmp_path):
     """A managed server install: ``<root>/managed-v1/code-<id>``."""
-    root = tmp_path / "Operon"
+    root = tmp_path / "OperonSI"
     (root / "managed-v1" / "code-abc" / "runtime").mkdir(parents=True)
-    monkeypatch.setattr("operon.installation.installed_root",
+    monkeypatch.setattr("operonsi.installation.installed_root",
                         lambda code_root=None: root / "managed-v1")
-    monkeypatch.setattr("operon.installation.stable_root",
+    monkeypatch.setattr("operonsi.installation.stable_root",
                         lambda code_root=None: root / "managed-v1" / "data")
     return root
 
 
-def test_operon_environments_root_override_wins(tmp_path, monkeypatch):
+def test_operonsi_environments_root_override_wins(tmp_path, monkeypatch):
     root = tmp_path / "managed-environments"
     expected = _python(root / "core")
-    monkeypatch.setenv("OPERON_ENVIRONMENTS_ROOT", str(root))
+    monkeypatch.setenv("OPERONSI_ENVIRONMENTS_ROOT", str(root))
 
     assert environments.root() == root
     assert environments.resolve("core") == expected
@@ -66,7 +66,7 @@ def test_desktop_layout_moves_environments_into_the_stable_root(tmp_path, monkey
     assert environments.resolve("core") == target / "core" / ("python.exe" if os.name == "nt" else "bin/python")
     # The old tree stays readable until the next successful upgrade.
     assert legacy.is_file()
-    marker = json.loads((target / "core" / "operon-environment.json").read_text(encoding="utf-8"))
+    marker = json.loads((target / "core" / "operonsi-environment.json").read_text(encoding="utf-8"))
     assert marker["schema"] == 1
     assert marker["installed"] is True
     assert marker["interpreter"] == "bin/python" if os.name != "nt" else "python.exe"
@@ -97,9 +97,9 @@ def test_migration_is_idempotent_across_repeated_resolution(tmp_path, monkeypatc
     target = app / "data" / "environments"
 
     assert environments.root() == target
-    first = (target / "core" / "operon-environment.json").read_text(encoding="utf-8")
+    first = (target / "core" / "operonsi-environment.json").read_text(encoding="utf-8")
     assert environments.root() == target
-    assert (target / "core" / "operon-environment.json").read_text(encoding="utf-8") == first
+    assert (target / "core" / "operonsi-environment.json").read_text(encoding="utf-8") == first
 
     # Even with the source gone a fresh process resolves from the stable root.
     legacy.unlink()
@@ -126,11 +126,11 @@ def test_migration_failure_keeps_the_legacy_layout_readable(tmp_path, monkeypatc
 
     # A later start retries the copy and clears the pending marker.
     monkeypatch.undo()
-    monkeypatch.setattr("operon.installation.installed_root", lambda code_root=None: app)
-    monkeypatch.setattr("operon.installation.stable_root", lambda code_root=None: app / "data")
+    monkeypatch.setattr("operonsi.installation.installed_root", lambda code_root=None: app)
+    monkeypatch.setattr("operonsi.installation.stable_root", lambda code_root=None: app / "data")
     environments._ADOPTED.clear()
     assert environments.root() == target
-    assert (target / "core" / "operon-environment.json").is_file()
+    assert (target / "core" / "operonsi-environment.json").is_file()
     assert not (target / ".migration-pending").exists()
 
 
@@ -138,7 +138,7 @@ def test_directories_without_an_interpreter_are_not_adopted(tmp_path, monkeypatc
     app = _desktop_layout(monkeypatch, tmp_path)
     partial = app / "versions" / "5.13.5-abc" / "library" / "environments" / "core"
     partial.mkdir(parents=True)
-    (partial / "operon-environment.json").write_text(
+    (partial / "operonsi-environment.json").write_text(
         json.dumps({"schema": 1, "installed": True}), encoding="utf-8")
     target = app / "data" / "environments"
 

@@ -38,7 +38,7 @@ def annotation_features(form, feature_type: str, id_attribute: str, operator: st
 
 class BamGeneCountsStep(Step):
     """Count primary alignments overlapping each annotated gene."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'bam_gene_counts.parameters.json'
     definition = {
         'protocol_revision': '1.0',

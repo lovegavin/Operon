@@ -4,8 +4,8 @@ import hashlib
 import json
 from pathlib import Path
 
-from operon.assets.canonical import canonical_bytes
-from operon.graphs.store import validate_graph_document
+from operonsi.assets.canonical import canonical_bytes
+from operonsi.graphs.store import validate_graph_document
 
 
 def seed_graph(data, document, *, created_by="", created_at="2026-01-01T00:00:00Z", revision=None):

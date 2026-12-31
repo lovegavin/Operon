@@ -3,7 +3,7 @@ from src.reader.base import Reader
 
 
 class PairsReader(Reader):
-    provider = 'operon-hic'
+    provider = 'operonsi-hic'
     parameters_file = 'pairs.parameters.json'
     definition = {
         'protocol_revision': '1.0',

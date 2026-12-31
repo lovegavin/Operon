@@ -37,7 +37,7 @@ def parse_m8(text: str) -> list[dict]:
 
 
 class FoldseekSearchStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "foldseek_search.FoldseekSearchStep.parameters.json"
 
     definition = {

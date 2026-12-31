@@ -8,14 +8,14 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from operon.assets.canonical import canonical_bytes
-from operon.assets.errors import AssetError
-from operon.assets.download import Downloader
-from operon.assets.install import install_plan
-from operon.assets.materialize import materialize
-from operon.assets.plan import build_operator_plan, build_plan_from_capsule, finalize_plan, validate_plan
-from operon.assets.store import AssetStore
-from operon.assets.manifest import Keyring, verify_manifest
+from operonsi.assets.canonical import canonical_bytes
+from operonsi.assets.errors import AssetError
+from operonsi.assets.download import Downloader
+from operonsi.assets.install import install_plan
+from operonsi.assets.materialize import materialize
+from operonsi.assets.plan import build_operator_plan, build_plan_from_capsule, finalize_plan, validate_plan
+from operonsi.assets.store import AssetStore
+from operonsi.assets.manifest import Keyring, verify_manifest
 
 NOW = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
 KEY_ID = "key-2026-12"

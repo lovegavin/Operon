@@ -99,7 +99,7 @@ def run_rnafold(
 
 
 class SequenceRnaFoldStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "sequence_rna_fold.SequenceRnaFoldStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

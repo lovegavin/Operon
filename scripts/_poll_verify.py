@@ -4,7 +4,7 @@ import json, sys, time, urllib.request
 from pathlib import Path
 
 BASE = "http://127.0.0.1:49612"
-OUT = Path(r"D:/Operon Studio/Operon/workspace/tmp/verify-poll.log")
+OUT = Path(r"D:/OperonSI Studio/OperonSI/workspace/tmp/verify-poll.log")
 WATCH = ["esm2","core","alphafold2","antifold","boltz","colabfold","esm3","esmfold",
          "ligandmpnn","openfold","openmm81","proteinmpnn","rfdiffusion"]
 RES = ["alphafold2","rfdiffusion","ligandmpnn","rfam","vina","openfold"]

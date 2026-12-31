@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -16,24 +17,39 @@ import traceback
 import zipfile
 
 
-def main():
+def _sha256(value):
+    if not re.fullmatch(r'[0-9a-fA-F]{64}', value):
+        raise argparse.ArgumentTypeError('SHA-256 requires exactly 64 hexadecimal characters')
+    return value.lower()
+
+
+def _verify_inputs(archive, runtime, expected_archive, expected_runtime, report):
+    report['archive_sha256'] = hashlib.file_digest(archive, 'sha256').hexdigest()
+    report['runtime_sha256'] = hashlib.file_digest(runtime, 'sha256').hexdigest()
+    if report['archive_sha256'] != expected_archive:
+        raise ValueError('Server archive SHA-256 mismatch')
+    if report['runtime_sha256'] != expected_runtime:
+        raise ValueError('Standalone runtime SHA-256 mismatch')
+    archive.seek(0)
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--archive', type=Path, required=True)
-    parser.add_argument('--sha256', required=True)
+    parser.add_argument('--sha256', type=_sha256, required=True)
     parser.add_argument('--runtime', type=Path, required=True)
-    parser.add_argument('--runtime-sha256', required=True)
+    parser.add_argument('--runtime-sha256', type=_sha256, required=True)
     parser.add_argument('--work', type=Path, required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if sys.platform != 'linux':
         parser.error('Linux target required')
-    with args.archive.open('rb') as stream:
-        assert hashlib.file_digest(stream, 'sha256').hexdigest() == args.sha256
     work = args.work.resolve()
     work.mkdir(parents=True, exist_ok=False)
-    report = {'status': 'failed', 'archive_sha256': args.sha256, 'commands': []}
+    report = {'status': 'failed', 'commands': [], 'expected_archive_sha256': args.sha256,
+              'expected_runtime_sha256': args.runtime_sha256}
     python = None
     workspace = work / 'workspace'; workspace.mkdir()
-    env = {**os.environ, 'OPERON_ADMISSION_DIR': str(work / 'admission'),
+    env = {**os.environ, 'OPERONSI_ADMISSION_DIR': str(work / 'admission'),
            'PYTHONDONTWRITEBYTECODE': '1'}
 
     def run(argv, *, timeout=600, check=True, environment=None, cwd=None):
@@ -50,34 +66,37 @@ def main():
         return item
 
     def cli(*words, **kwargs):
-        return json.loads(run([python, '-I', '-m', 'operon', '--workspace', workspace,
+        return json.loads(run([python, '-I', '-m', 'operonsi', '--workspace', workspace,
                                *words], **kwargs).stdout)
 
     try:
         bundle = work / 'delivery'
-        with zipfile.ZipFile(args.archive) as archive:
-            for member in archive.namelist():
-                if not (bundle / member).resolve().is_relative_to(bundle):
-                    raise ValueError('Archive escapes delivery directory')
-            archive.extractall(bundle)
+        with args.archive.open('rb') as stream:
+            with args.runtime.open('rb') as runtime:
+                _verify_inputs(stream, runtime, args.sha256, args.runtime_sha256, report)
+            with zipfile.ZipFile(stream) as archive:
+                for member in archive.namelist():
+                    if not (bundle / member).resolve().is_relative_to(bundle):
+                        raise ValueError('Archive escapes delivery directory')
+                archive.extractall(bundle)
         installer = next(bundle.rglob('install.sh'))
         run(['bash', installer, '--prefix', work / 'installation', '--python', sys.executable,
              '--result', work / 'installation.json'], timeout=900)
         installed = json.loads((work / 'installation.json').read_text())
         assert installed['status'] == 'installed', installed
         python = installed['python']
-        report['installed_version'] = run([python, '-I', '-m', 'operon', '--version']).stdout.strip()
+        report['installed_version'] = run([python, '-I', '-m', 'operonsi', '--version']).stdout.strip()
         helper = Path(__file__).with_name('prepare_linux_generation.py').resolve()
         fixture = workspace / 'fixture'
         run([python, helper, '--runtime', args.runtime.resolve(), '--sha256', args.runtime_sha256,
              '--work', fixture], timeout=900)
         os.rename(fixture / 'store', fixture / 'env')
         source = run([python, '-I', '-c',
-            'import operon;from pathlib import Path;print(Path(operon.__file__).resolve().parent.parent)']).stdout.strip()
+            'import operonsi;from pathlib import Path;print(Path(operonsi.__file__).resolve().parent.parent)']).stdout.strip()
         prepare = next(bundle.rglob('prepare_desktop_plan.py'))
         script = (
             'import runpy,json,sys;from pathlib import Path;'
-            'from operon.contracts.run_plan import EnvironmentRequirement;'
+            'from operonsi.contracts.run_plan import EnvironmentRequirement;'
             'w=Path(sys.argv[2]);f=w/"fixture";e=json.loads((f/"environment.json").read_text());'
             'r=runpy.run_path(sys.argv[1])["write_fixture"](w,"fixture",Path(sys.argv[3]),'
             'EnvironmentRequirement.model_validate(e["requirement"]),e["binding"]["generation_id"],e["executable"]);'
@@ -133,7 +152,7 @@ def main():
         report['error'] = traceback.format_exc()
     finally:
         if python:
-            run([python, '-I', '-m', 'operon', '--workspace', workspace, 'service', 'stop'], check=False)
+            run([python, '-I', '-m', 'operonsi', '--workspace', workspace, 'service', 'stop'], check=False)
         (work/'report.json').write_text(json.dumps(report, indent=2))
     print(json.dumps({'status': report['status'], 'report': str(work/'report.json'),
                       'error': report.get('error')}, indent=2))

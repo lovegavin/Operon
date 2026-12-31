@@ -13,7 +13,7 @@ from src.task.step.steps._phylo_compare_utils import (
 class PhyloContrastsStep(Step):
     """Phylogenetically independent contrasts (Felsenstein 1985)."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "phylo_contrasts.parameters.json"
     definition = {
         'protocol_revision': '1.0',

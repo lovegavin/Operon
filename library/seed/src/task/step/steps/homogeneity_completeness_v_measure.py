@@ -11,7 +11,7 @@ from ._cluster_agreement import paired_labels
 
 
 class HomogeneityCompletenessVMeasureStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Three entropy-based agreement scores for two partitions."""
     parameters_file = 'homogeneity_completeness_v_measure.HomogeneityCompletenessVMeasureStep.parameters.json'
     definition = {

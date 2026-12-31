@@ -66,7 +66,7 @@ def residue_sasa(form: Form, atom_dim: str, field_dim: str) -> dict[str, tuple[f
 class StructureGlycosylationSitesStep(Step):
     """Detect N-/O-linked glycosylation sequons and their surface exposure."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = (
         "structure_glycosylation_sites.StructureGlycosylationSitesStep.parameters.json"
     )

@@ -8,8 +8,8 @@ from copy import deepcopy
 import heapq
 from pathlib import Path, PurePosixPath
 
-from operon.file_formats import primary_ext, uncompressed_path
-from operon.pins import identity, equivalent, released_replacements
+from operonsi.file_formats import primary_ext, uncompressed_path
+from operonsi.pins import identity, equivalent, released_replacements
 from .graph import GraphError
 from .routes import output_names
 
@@ -36,7 +36,7 @@ def unavailable_input(key):
         return 'Input environment is unavailable: local'
     return (
         f'Input environment is unavailable: {key}. The server profile may be missing or disconnected; '
-        'check the profile in the server panel, or run operon remote-status / operon remote-ensure before retrying.'
+        'check the profile in the server panel, or run operonsi remote-status / operonsi remote-ensure before retrying.'
     )
 
 
@@ -188,7 +188,7 @@ def capability(node, info):
             if info.get('target', {}).get('kind') == 'ssh' and 'pinned implementation is unavailable' in failure:
                 host = info.get('name') or target_key(info.get('target'))
                 failure += (f' (the operator library on {host} does not match this workspace; '
-                            'install or upgrade that server with operon_remote_install force=true, then retry)')
+                            'install or upgrade that server with operonsi_remote_install force=true, then retry)')
             return failure
     return None
 
@@ -231,7 +231,7 @@ def _metadata(graph, infos, stat_file, warnings, *, dependencies_only=False, req
     for name, variants in {**operators, **readers}.items():
         schemas[name] = {key for spec in variants
                          for key, field in spec.get('parameters_schema', {}).get('properties', {}).items()
-                         if field.get('x-operon-path')}
+                         if field.get('x-operonsi-path')}
     reader_by_ext = {}
     for name, variants in readers.items():
         for extension in {ext for spec in variants for ext in spec.get('extensions', [])}:
@@ -254,7 +254,7 @@ def _metadata(graph, infos, stat_file, warnings, *, dependencies_only=False, req
                 message = f'{label}: input file unavailable: {path} ({error})'
                 if target_key(location) != 'local':
                     message += (' (the file is not on the SSH workspace; reference a local source '
-                                'so Operon uploads it, or copy it into the server workspace first)')
+                                'so OperonSI uploads it, or copy it into the server workspace first)')
                 raise GraphError(message)
             warning = f'{label}: input size unavailable ({error})'
             if warning not in warning_keys:
@@ -496,7 +496,7 @@ def make_plan(graph, infos, *, stat_file=None, validation_only=False, dependenci
     units, owner = [], {}
     split_branches = config.get('split_independent_branches', False)
     if split_branches:
-        from operon.engine.dag import split_chains
+        from operonsi.engine.dag import split_chains
         plan_nodes = [node.id for node in graph.nodes]
         plan_edges = [(edge.source, edge.target) for edge in graph.edges]
         sources = {node.id for node in graph.nodes if node.kind == 'source'}

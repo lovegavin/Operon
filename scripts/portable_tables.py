@@ -7,8 +7,8 @@ import shutil
 import tempfile
 import zipfile
 
-from operon.analysis import TABLES, _worker_lease
-from operon.table_wheel import ALL, BASE, OPERATOR_FILES, layout, present as _present, verified as _verified
+from operonsi.analysis import TABLES, _worker_lease
+from operonsi.table_wheel import ALL, BASE, OPERATOR_FILES, layout, present as _present, verified as _verified
 
 
 @contextmanager
@@ -144,12 +144,12 @@ if __name__ == "__main__":
             remove(TABLES)
             print("Removed table library")
         if args.action != "remove":
-            from operon.operator_runtime_asset import FILENAME, SHA256
+            from operonsi.operator_runtime_asset import FILENAME, SHA256
 
             print(f"All table operators require the separate runtime {FILENAME} (SHA-256 {SHA256}). "
                   "Ask an administrator to deploy it through the asset plan on each execution host.")
         if args.action != "remove" and (TABLES / "table.m49_region").is_dir():
-            from operon.table_data import REGION_DIGEST, REGION_FILE
+            from operonsi.table_data import REGION_DIGEST, REGION_FILE
 
             print(f"For table.m49_region, verify {REGION_FILE} separately (SHA-256 {REGION_DIGEST}). "
                   "An administrator must deploy it through an asset plan on the execution host.")

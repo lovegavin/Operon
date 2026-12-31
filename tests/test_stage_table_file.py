@@ -10,8 +10,8 @@ from threading import Barrier
 
 import pytest
 
-from operon import analysis, analysis_files, mcp_server
-from operon.accounts import Accounts
+from operonsi import analysis, analysis_files, mcp_server
+from operonsi.accounts import Accounts
 from runtime_assets import stage_runtime
 from scripts.build_operator_runtime import SHA256
 from test_analysis_surfaces import Analyst, analysts
@@ -52,7 +52,7 @@ def test_staging_keeps_analyst_inputs_assets_and_approval_separate(analysts, tmp
     assert alice.cli("assets")["files"] == [runtime, file]
     assert not (data / "assets/blobs").exists()
     assert supplier.cli("list") == {"graphs": [], "capsules": []}
-    example = supplier.cli("discover", library_id="tables", library_version="1.4.1", operator_id="table.m49_region")["example"]
+    example = supplier.cli("discover", library_id="tables", library_version="1.4.2", operator_id="table.m49_region")["example"]
     revision = supplier.cli("save", graph=json.dumps(example["graph"]))["revision"]
     capsule = supplier.cli("build", revision=revision, inputs=json.dumps(example["inputs"]))["capsule_id"]
     monkeypatch.setattr(analysis, "TABLES", tmp_path / "uninstalled")
@@ -172,7 +172,7 @@ def test_stage_file_is_an_independent_administrator_permission(site, tmp_path, s
 
 
 def test_concurrent_staging_reuses_a_single_completed_file(site, record_property):
-    from operon.table_data import stage
+    from operonsi.table_data import stage
 
     accounts, _, register = site
     account, _ = register("BuildAdmin")
@@ -236,7 +236,7 @@ def test_staging_reads_back_the_published_bytes_and_keeps_edits(site, monkeypatc
 
 
 def test_staging_cli_stdin_preserves_line_endings_and_stops_at_the_declared_limit(site, tmp_path):
-    from operon import root_cli
+    from operonsi import root_cli
 
     accounts, _, register = site
     _, headers = register()
@@ -276,7 +276,7 @@ def test_disk_full_is_reported_without_leaving_a_partial_reference(site, monkeyp
 @pytest.mark.skipif(os.name != "nt", reason="Windows named mutex at first workspace publication")
 def test_parallel_windows_source_waits_before_resolving_new_directories(site, monkeypatch, record_property):
     from threading import Event
-    from operon.table_data import stage
+    from operonsi.table_data import stage
 
     accounts, _, register = site
     account, _ = register("BuildAdmin")
@@ -311,7 +311,7 @@ def test_parallel_windows_source_waits_before_resolving_new_directories(site, mo
 @pytest.mark.skipif(os.name != "nt", reason="Windows sharing violations during readback")
 @pytest.mark.parametrize("keep_busy", [False, True])
 def test_windows_sharing_violation_only_retries_verification(site, monkeypatch, keep_busy):
-    from operon.table_data import stage
+    from operonsi.table_data import stage
 
     accounts, _, register = site
     account, _ = register("BuildAdmin")
@@ -350,7 +350,7 @@ def test_other_process_cannot_enter_or_keep_a_workspace_after_logout(site, monke
     import subprocess
     import sys
     from threading import Event
-    from operon import table_data, windows_mutex
+    from operonsi import table_data, windows_mutex
 
     accounts, client, register = site
     user, headers = register("BuildAdmin")
@@ -359,7 +359,7 @@ def test_other_process_cannot_enter_or_keep_a_workspace_after_logout(site, monke
         [sys.executable, "-c", """
 import sys, time
 from pathlib import Path
-from operon.table_data import _workspace_guard
+from operonsi.table_data import _workspace_guard
 with _workspace_guard(Path(sys.argv[1])):
     print("held", flush=True)
     time.sleep(45)
@@ -402,7 +402,7 @@ with _workspace_guard(Path(sys.argv[1])):
 @pytest.mark.skipif(os.name != "nt", reason="Windows sharing violation distinct from denied access")
 @pytest.mark.parametrize("change", ["edited", "denied"])
 def test_windows_verification_preserves_changes_and_refuses_denied_reads(site, monkeypatch, change):
-    from operon.table_data import stage
+    from operonsi.table_data import stage
 
     accounts, _, register = site
     account, _ = register()

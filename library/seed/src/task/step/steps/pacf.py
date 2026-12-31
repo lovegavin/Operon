@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import numpy as np
-from scipy import stats
 from statsmodels.tsa.stattools import pacf
 
 from src.core import Form, StepError
@@ -13,7 +12,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class PacfStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'pacf.PacfStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -61,17 +60,17 @@ class PacfStep(Step):
         n = int(values.size)
         if lags < 1:
             raise StepError("pacf: lags must be at least 1")
-        if lags >= n:
-            raise StepError("pacf: lags must be less than n")
+        if not 0 < alpha < 1:
+            raise StepError("pacf: alpha must be between zero and one")
+        if lags >= n or lags > n // 2:
+            raise StepError("pacf: not enough samples for requested lags")
         if float(np.var(values)) <= 0:
             raise StepError("pacf: series has no variation")
-        estimate = pacf(values, nlags=lags, method="ywm")
-        z = float(stats.norm.ppf(1.0 - alpha / 2.0))
-        width = z / np.sqrt(n)
+        estimate, intervals = pacf(values, nlags=lags, method="ywm", alpha=alpha)
         rows = []
         labels = {}
         for lag in range(1, lags + 1):
-            rows.append([float(estimate[lag]), -width, width])
+            rows.append([float(estimate[lag]), *intervals[lag]])
             labels[str(lag)] = lag - 1
         form = Form(
             data=np.asarray(rows, dtype=np.float32),

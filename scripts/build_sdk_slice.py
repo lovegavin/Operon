@@ -14,7 +14,7 @@ SHIM_FILES = {
         "# sdk/shims\n\n"
         "Compatibility shims for library code written against the pre-slice\n"
         "layout. Each module here is a thin re-export of the matching frozen\n"
-        "`operon_sdk` module; new operators must import `operon_sdk` directly.\n"
+        "`operonsi_sdk` module; new operators must import `operonsi_sdk` directly.\n"
     ),
 }
 
@@ -37,13 +37,13 @@ def tree_sha256(root: Path) -> str:
 
 
 def build(sdk_source: Path, out: Path, sdk_version: str, slot_abi: str) -> dict:
-    if not (sdk_source / "operon_sdk").is_dir():
-        raise SystemExit(f"{sdk_source} does not contain an operon_sdk package")
+    if not (sdk_source / "operonsi_sdk").is_dir():
+        raise SystemExit(f"{sdk_source} does not contain an operonsi_sdk package")
     target = out
     if target.exists():
         shutil.rmtree(target)
     target.mkdir(parents=True)
-    shutil.copytree(sdk_source / "operon_sdk", target / "operon_sdk")
+    shutil.copytree(sdk_source / "operonsi_sdk", target / "operonsi_sdk")
     for rel, content in SHIM_FILES.items():
         shim = target / rel
         shim.parent.mkdir(parents=True, exist_ok=True)

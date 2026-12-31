@@ -5,7 +5,7 @@ from ._ml_common import _RegressionBase
 
 
 class HuberRegressorStep(_RegressionBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'huber_regressor.HuberRegressorStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

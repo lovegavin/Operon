@@ -20,7 +20,7 @@ _NAMES = [
 
 
 class PeakStrandBiasStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "peak_strand_bias.PeakStrandBiasStep.parameters.json"
 
     definition = {

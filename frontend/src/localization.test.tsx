@@ -70,18 +70,18 @@ describe('language projections', () => {
     expect(html).toContain('Outputs and viewers'); expect(html).toContain('English');
     setLanguage('zh-CN'); expect(t('设置')).toBe('设置');
   });
-  it('brands MCP configuration as Operon while retaining an explicitly configured compatible runtime', () => {
+  it('brands MCP configuration as OperonSI while retaining an explicitly configured compatible runtime', () => {
     setLanguage('en');
     const fallback = renderToStaticMarkup(<AgentPanel onClose={()=>{}} onCopySelection={()=>{}}/>);
-    expect(fallback).toContain('Operon CLI');
-    expect(fallback).toContain('&quot;command&quot;: &quot;operon&quot;');
-    const configured = renderToStaticMarkup(<AgentPanel command={{command:'python',args:['-m','operon','mcp','--allow-run']}} onClose={()=>{}} onCopySelection={()=>{}}/>);
-    expect(configured).toContain('&quot;operon&quot;: {');
+    expect(fallback).toContain('OperonSI CLI');
+    expect(fallback).toContain('&quot;command&quot;: &quot;operonsi&quot;');
+    const configured = renderToStaticMarkup(<AgentPanel command={{command:'python',args:['-m','operonsi','mcp','--allow-run']}} onClose={()=>{}} onCopySelection={()=>{}}/>);
+    expect(configured).toContain('&quot;operonsi&quot;: {');
     expect(configured).toContain('&quot;command&quot;: &quot;python&quot;');
-    expect(configured).toContain('&quot;operon&quot;');
-    expect(configured).toContain('-m operon mcp');
-    expect(agentConfiguration({command:'python',args:['-m','operon','mcp','--allow-run']}, false)).not.toContain('--allow-plugins');
-    const permitted = agentConfiguration({command:'python',args:['-m','operon','mcp','--allow-run','--workspace','/tmp/ws']}, true);
+    expect(configured).toContain('&quot;operonsi&quot;');
+    expect(configured).toContain('-m operonsi mcp');
+    expect(agentConfiguration({command:'python',args:['-m','operonsi','mcp','--allow-run']}, false)).not.toContain('--allow-plugins');
+    const permitted = agentConfiguration({command:'python',args:['-m','operonsi','mcp','--allow-run','--workspace','/tmp/ws']}, true);
     expect(permitted).toContain('--allow-plugins');
     expect(permitted).toContain('--workspace');
     expect(permitted).toContain('/tmp/ws');

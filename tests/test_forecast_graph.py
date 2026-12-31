@@ -9,9 +9,9 @@ import os
 import pytest
 
 from csv_workflow import cross_system, csv_text, frozen_replay, three_interfaces
-from operon import analysis
-from operon.capsules import validation
-from operon.libraries import install_library
+from operonsi import analysis
+from operonsi.capsules import validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_forecast_library as library
 from test_analysis_checkpoints import _fail_at
@@ -38,7 +38,7 @@ def graph_and_inputs(cases=EXAMPLES):
             readers.append(dict(_node("read_table", "input." + source, format="csv_header", info_columns="sid"),
                                 id="read_" + source))
             bindings[port] = "read_" + source + ".form"
-        ref = dict(library_id="operon-forecast", library_version="1.0.0", operator_id="forecast." + name)
+        ref = dict(library_id="operonsi-forecast", library_version="1.0.0", operator_id="forecast." + name)
         methods.append(dict(id=name, operator=ref, inputs=bindings, params=params))
         writers.append(dict(_node("to_csv", name + ".form"), id="write_" + name))
         outputs[name] = "write_" + name + ".csv"
@@ -94,9 +94,9 @@ def _build(ws, graph, raw):
 
 def test_forecast_frozen(workspace, tmp_path, record_property):
     graph, raw = graph_and_inputs()
-    terms = ("operon-forecast", "info.missing_code", "编号", "sample_key", "info.encoders")
+    terms = ("operonsi-forecast", "info.missing_code", "编号", "sample_key", "info.encoders")
     record_property("forecast_graph", frozen_replay(
-        workspace, tmp_path, library, graph, raw, graph, _check(graph), terms, "OPERON_FORECAST_EXPORT"))
+        workspace, tmp_path, library, graph, raw, graph, _check(graph), terms, "OPERONSI_FORECAST_EXPORT"))
 
 
 @pytest.mark.usefixtures("provisioned")
@@ -211,7 +211,7 @@ def test_forecast_revision_and_resume(workspace, tmp_path, monkeypatch, record_p
         interrupted=failed, resumed=resumed, executed=calls, replay=replay)).decode())
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_FORECAST_PEER"), reason="Requires the opposite system's frozen inputs")
+@pytest.mark.skipif(not os.getenv("OPERONSI_FORECAST_PEER"), reason="Requires the opposite system's frozen inputs")
 def test_forecast_peer(tmp_path, record_property):
     graph, raw = graph_and_inputs()
-    record_property("forecast_peer", cross_system(tmp_path, "OPERON_FORECAST_PEER", library, graph, raw, _check(graph)))
+    record_property("forecast_peer", cross_system(tmp_path, "OPERONSI_FORECAST_PEER", library, graph, raw, _check(graph)))

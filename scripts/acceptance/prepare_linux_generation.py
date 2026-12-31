@@ -18,11 +18,11 @@ import sys
 import tarfile
 
 from packaging.utils import parse_wheel_filename
-from operon.contracts.base import sha256_hex
-from operon.contracts.run_plan import EnvironmentRequirement, TargetSpec
-from operon.environment_store import EnvironmentStore
-from operon.environment_store.builders import LockedArchive
-from operon.environment_store.python_builder import LockedWheel, PythonWheelhouseBuilder
+from operonsi.contracts.base import sha256_hex
+from operonsi.contracts.run_plan import EnvironmentRequirement, TargetSpec
+from operonsi.environment_store import EnvironmentStore
+from operonsi.environment_store.builders import LockedArchive
+from operonsi.environment_store.python_builder import LockedWheel, PythonWheelhouseBuilder
 
 
 def digest(path):

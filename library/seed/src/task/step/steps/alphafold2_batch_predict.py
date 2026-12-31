@@ -70,7 +70,7 @@ def write_summary(path: Path, rows: list[dict]) -> None:
 class Alphafold2BatchPredictStep(Step):
     """Predict many structures with one local AlphaFold-2 installation."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
 
     parameters_file = "alphafold2_batch_predict.Alphafold2BatchPredictStep.parameters.json"
 

@@ -119,7 +119,7 @@ def parse_tied_positions(text: str, chains: set[str], residues: dict[str, list[i
 
 
 class ProteinmpnnInterfaceDesignStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Design one chain of a complex while holding the partner fixed."""
     parameters_file = 'proteinmpnn_interface_design.ProteinmpnnInterfaceDesignStep.parameters.json'
     definition = {
@@ -190,7 +190,7 @@ class ProteinmpnnInterfaceDesignStep(Step):
             raise StepError(
                 f"proteinmpnn_interface_design: proteinmpnn_path "
                 f"'{proteinmpnn_path}' is not a directory (set "
-                "OPERON_PROTEINMPNN_PATH or the proteinmpnn_path parameter)"
+                "OPERONSI_PROTEINMPNN_PATH or the proteinmpnn_path parameter)"
             )
         layout_root, default_weights = proteinmpnn_layout(proteinmpnn_path)
         runner = layout_root / "protein_mpnn_run.py"
@@ -294,7 +294,7 @@ class ProteinmpnnInterfaceDesignStep(Step):
         fixed = {chain: sorted(set(fixed.get(chain, []))) for chain in chains}
         tied = parse_tied_positions(tied_text, set(chains), chains) if tied_text else {}
 
-        out_dir = Path(tempfile.mkdtemp(prefix="operon-mpnn-interface-"))
+        out_dir = Path(tempfile.mkdtemp(prefix="operonsi-mpnn-interface-"))
         pdb_key = structure_path.stem
         started = time.monotonic()
         try:

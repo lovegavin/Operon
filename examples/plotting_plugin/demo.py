@@ -4,13 +4,13 @@ import json
 from pathlib import Path
 
 import numpy as np
-from operon_sdk import Context, Form
-from operon_sdk.declarations import bind_class, for_class
-from operon_sdk.protocol import validate_parameters
-from operon.parameter_values import split_task
+from operonsi_sdk import Context, Form
+from operonsi_sdk.declarations import bind_class, for_class
+from operonsi_sdk.protocol import validate_parameters
+from operonsi.parameter_values import split_task
 from src.task import STEPS, run
-from operon_plot_examples.volcano import Volcano
-from operon_plot_examples.complex_heatmap import ComplexHeatmap
+from operonsi_plot_examples.volcano import Volcano
+from operonsi_plot_examples.complex_heatmap import ComplexHeatmap
 
 
 def main():

@@ -13,8 +13,14 @@ from pathlib import Path
 
 import pytest
 
-from operon import command_catalog, mcp_server
-from operon.accounts import Accounts, AccountsError
+from operonsi import command_catalog, mcp_server
+from operonsi.accounts import Accounts, AccountsError
+
+
+EXCHANGE = {
+    "analysis.export-capsule", "analysis.inspect-capsule", "analysis.import-capsule", "analysis.compare",
+}
+RETIRED = {"account.compute-usage", "account.grant-compute", "account.revoke-compute", "account.set-compute-limits"}
 
 
 def _root(tmp_path: Path):
@@ -36,7 +42,7 @@ def _spec(command_id: str) -> mcp_server.ToolSpec:
     return next(spec for spec in mcp_server.tool_definitions() if spec.command.id == command_id)
 
 
-def _ticket(accounts: Accounts, purpose: str) -> str:
+def _ticket(accounts: Accounts, purpose: str | None) -> str:
     issued = accounts.issue_elevated("admin", purpose)
     return issued["token"] if isinstance(issued, dict) else issued
 
@@ -55,16 +61,20 @@ def _capture_elevated_issue(monkeypatch):
     return issued
 
 
-def _non_admin_ticket_command():
-    """A synthetic agent-allowed command-ticket tool, for unchanged human gates."""
+def _synthetic_catalog(command_id, role):
+    """Exercise secondary validation with a stub CLI and an isolated test catalog."""
     loaded = command_catalog.load_catalog()
-    command = dataclasses.replace(loaded.by_id("account.unlock"), roles=("agent",))
+    command = dataclasses.replace(loaded.by_id(command_id), roles=(role,))
     return dataclasses.replace(
         loaded,
         commands=tuple(
             command if item.id == command.id else item for item in loaded.commands
         ),
     )
+
+
+def _non_admin_ticket_command():
+    return _synthetic_catalog("account.unlock", "agent")
 
 
 def _agent_context(tmp_path):
@@ -86,7 +96,7 @@ def _assert_no_ticket_prefix(value, ticket):
 
 def _cli_ticket_gate(accounts, calls=None):
     """Emulate the root CLI's unchanged single-use gate for a synthetic tool."""
-    from operon import root_cli
+    from operonsi import root_cli
 
     def run(
         root_path, token, command, tail, *, stdin_text=None, ticket_secret=None
@@ -141,64 +151,63 @@ def test_agent_surface_contains_every_catalog_command_and_management_tools():
 
 
 def test_role_filter_uses_shared_account_policy():
-    from operon.authorization import role_allows
+    from operonsi.authorization import role_allows
 
     catalog = command_catalog.load_catalog()
     scope = ",".join(command.id for command in catalog.commands)
-    for role, expected in (("owner", 127), ("admin", 105), ("agent", 83)):
+    unavailable = {
+        "account.create", "account.disable", "account.enable", "account.unlock",
+        "root.audit", "root.backup", "root.gc", "root.mode", "root.restore", "root.shared-mount",
+        "root.tls", "host.run", "host.serve", "host.service", "elevated.list", "elevated.revoke",
+        "library-build.build",
+    }
+    management = {
+        "account.reset", "account.delete", "account.recover", "root.update", "elevated.issue",
+        "library-installer.install", "library-installer.uninstall", "library-installer.deploy-assets",
+        "library-installer.fetch-assets", "asset.add", "asset.remove", "analysis.link", "analysis.stage-file",
+        "analysis.asset-requests", "analysis.save-asset-request",
+    }
+    assert len(catalog.commands) == 114
+    assert {c.id for c in catalog.commands if not c.roles} == unavailable
+    assert {c.id for c in catalog.commands if c.roles == ("anonymous",)} == {"account.bootstrap", "auth.login"}
+    for role, expected in (("owner", 95), ("admin", 94), ("agent", 79)):
         account = {"role": role, "status": "active", "scope": scope}
         specs = mcp_server.tool_definitions(account=account)
         ids = {spec.command.id for spec in specs}
         assert ids == {
             command.id for command in catalog.commands if role_allows(account, command.roles)
         }
-        grant_tools = {"account.grant-compute", "account.revoke-compute", "account.set-compute-limits"}
-        assert ids & grant_tools == (grant_tools if role == "owner" else set())
+        assert ids.isdisjoint(unavailable | {"account.bootstrap", "auth.login"})
+        assert ids & management == (management if role != "agent" else set())
+        assert ("root.uninstall" in ids) == (role == "owner")
+        assert {"account.password", "account.list", "remote.login", "mcp-token.issue",
+                "mcp-token.list", "mcp-token.revoke", "analysis.import-csv"} | EXCHANGE <= ids
+        assert "analysis.group" not in ids
         assert "analysis.assets" in ids and ("analysis.link" in ids) == (role != "agent")
-        assert "analysis.verify-assets" in ids
+        assert {"analysis.verify-assets", "analysis.request-plan"} <= ids
         assert {"analysis.import-graph", "analysis.export-graph", "analysis.trace"} <= ids
         assert ("analysis.stage-file" in ids) == (role != "agent")
         assert "analysis.request-assets" in ids
         for name in ("analysis.asset-requests", "analysis.save-asset-request"):
             assert (name in ids) == (role != "agent")
         assert 'remote.logout' in ids
-        assert len(specs) == expected
+        assert len(specs) == len(ids) == expected
+        full = mcp_server.tool_definitions(account=dict(account, scope="@all"))
+        assert {spec.command.id for spec in full} == ids
 
 
-def test_compute_requires_owner_confirmation_for_the_current_account(tmp_path, monkeypatch):
-    from operon.root_state import root_fingerprint
-
-    root, accounts, key = _root(tmp_path)
+def test_removed_compute_tools_are_unknown_to_all_roles(tmp_path, monkeypatch):
+    root, accounts, _key = _root(tmp_path)
     accounts.create("worker")
-    grant, revoke = "account.grant-compute", "account.revoke-compute"
-    issued = _capture_elevated_issue(monkeypatch)
-
-    def call(command, ticket=None, name="worker"):
-        args = {"name": name}
-        if ticket:
-            args["ticket"] = ticket
-        result = mcp_server.dispatch_tool(root, key, command, args)
-        if ticket:
-            assert ticket not in json.dumps(result)
-        return result
-
-    for command in (grant, revoke):
-        assert call(command)["error"]["code"] == "ticket_required"
-    assert not issued
-    for purpose in (None, grant, grant + ":admin", revoke + ":worker"):
-        assert call(grant, _ticket(accounts, purpose))["error"]["code"] == "ticket_binding_mismatch"
-    stale = _ticket(accounts, grant + ":worker")
-    accounts.delete("worker")
-    accounts.create("worker")
-    assert call(grant, stale)["error"]["code"] == "ticket_binding_mismatch"
-    approved = _ticket(accounts, grant + ":worker")
-    assert call(grant, approved, "admin")["error"]["code"] == "ticket_binding_mismatch"
-    assert call(grant, approved) == {"username": "worker", "compute_granted": True}
-    assert accounts.compute_binding("worker", root_fingerprint(root))
-    assert call(grant, approved)["error"]["code"] == "ticket_consumed"
-    assert call(revoke, _ticket(accounts, revoke + ":worker"))["compute_granted"] is False
-    assert accounts.compute_binding("worker", root_fingerprint(root)) is None
-
+    accounts.create("opsadmin", role="admin")
+    actors = [accounts.issue_mcp_key(name, scope="@all")["key"] for name in ("admin", "opsadmin", "worker")]
+    before = accounts.list_elevated()
+    monkeypatch.setattr(mcp_server, "_run_cli", lambda *a, **k: pytest.fail("CLI must not run"))
+    for key in actors:
+        for command in RETIRED:
+            result = mcp_server.dispatch_tool(root, key, command, {"name": "worker"})
+            assert result["error"]["code"] == "tool_unknown"
+    assert accounts.list_elevated() == before
 
 def test_schema_marks_ticket_and_file_requirements():
     install = _spec("library-installer.install")
@@ -222,10 +231,13 @@ def test_build_server_lists_the_same_tools(tmp_path):
     account = _accounts.verify_mcp_key(key)
     expected = mcp_server.tool_definitions(account=account)
     assert account["role"] == "owner"
-    assert len(tools) == len(expected) == 123
+    assert account["scope"] == "*"
+    assert len(tools) == len(expected) == 91
     assert "analysis__draft" in {tool.name for tool in tools}
     assert {tool.name for tool in tools} == {spec.name for spec in expected}
-    assert "account__create" in {tool.name for tool in tools}
+    names = {tool.name for tool in tools}
+    assert names.isdisjoint({mcp_server.tool_name(cmd) for cmd in EXCHANGE} | {"account__create"})
+    assert {"account__delete", "account__reset"} <= names
     assert "mcp_token__issue" in {tool.name for tool in tools}
 
 
@@ -255,14 +267,14 @@ def test_version_tool_reaches_a_verbless_family(tmp_path):
     root, _accounts, key = _root(tmp_path)
     result = mcp_server.dispatch_tool(root, key, "version.version")
     assert "error" not in result, result
-    assert result.get("product") == "1.0.2"
+    assert result.get("product") == "1.1.1"
     assert set(result) == {"product", "build", "data_schema"}
     assert isinstance(result["build"], int) and result["data_schema"] == "data/1"
     assert "protocols" not in result
 
 
 def test_analysis_run_keeps_its_verb(tmp_path, monkeypatch):
-    from operon import root_cli
+    from operonsi import root_cli
 
     root, _accounts, key = _root(tmp_path)
     seen = []
@@ -285,12 +297,12 @@ def test_serve_requires_a_token(tmp_path, capsys):
 
 
 # -- role gate ----------------------------------------------------------------
-def test_role_without_capability_is_denied(tmp_path):
+@pytest.mark.parametrize("role", ["agent", "user"])
+def test_role_without_capability_is_denied(tmp_path, role):
     root, accounts, _key = _root(tmp_path)
-    # The account store only knows admin/user today; the catalog's agent role
-    # is not storable yet, so the denial is proven with a user account.
-    accounts.create("user1", role="user")
+    accounts.create("user1", role=role)
     user_key = accounts.issue_mcp_key("user1")["key"]
+    assert accounts.verify_mcp_key(user_key)["role"] == "user"
     plan = tmp_path / "plan.json"
     plan.write_text("{}", encoding="utf-8")
     result = mcp_server.dispatch_tool(
@@ -301,7 +313,7 @@ def test_role_without_capability_is_denied(tmp_path):
 
 # -- ticket gate --------------------------------------------------------------
 def test_ticket_required_before_any_side_effect(tmp_path, monkeypatch):
-    from operon.authorization import role_allows
+    from operonsi.authorization import role_allows
 
     root, accounts, key, catalog = _agent_context(tmp_path)
     account = accounts.verify_mcp_key(key)
@@ -377,17 +389,17 @@ def test_active_admin_session_auto_issues_ticket_for_command_write(
 
     monkeypatch.setattr(mcp_server, "_run_cli", capture_run)
     result = mcp_server.dispatch_tool(
-        root, key, "account.unlock", {"name": "target1"}
+        root, key, "account.delete", {"name": "target1"}
     )
     assert "error" not in result, result
-    assert result.get("action") == "unlocked", result
-    assert result["account"]["locked"] is False
+    assert result == {"action": "deleted", "account": {"username": "target1"}}
+    assert "target1" not in {row["username"] for row in accounts.list()}
     assert len(issued) == 1
     ticket = issued[0]
-    assert ticket["purpose"] == "account.unlock"
+    assert ticket["purpose"] == "account.delete"
     assert len(seen) == 1
     command_id, tail = seen[0]
-    assert command_id == "account.unlock"
+    assert command_id == "account.delete"
     assert tail[:-2] == ["target1"]
     assert tail[-2:] == ["--ticket", ticket["token"]]
     rows = [
@@ -399,6 +411,7 @@ def test_active_admin_session_auto_issues_ticket_for_command_write(
     assert len(calls) == 1
     details = calls[0]["details"]
     assert calls[0]["account"] == username
+    assert details["command"] == "account.delete"
     assert details["role"] == role
     assert details["ticket"] is True
     assert details["authorization"] == "mcp_admin_session"
@@ -413,7 +426,7 @@ def test_active_admin_session_auto_issues_ticket_for_command_write(
         if path.is_file():
             assert ticket["token"].encode("utf-8") not in path.read_bytes(), path
     with pytest.raises(AccountsError) as raised:
-        accounts.consume_elevated(ticket["token"], "account.unlock")
+        accounts.consume_elevated(ticket["token"], "account.delete")
     assert raised.value.code == "elevated_used"
     assert accounts.verify_audit_chain() is True
 
@@ -426,8 +439,8 @@ def test_admin_auto_ticket_is_one_shot_and_independent_per_call(tmp_path, monkey
     issued = _capture_elevated_issue(monkeypatch)
     calls = []
     monkeypatch.setattr(mcp_server, "_run_cli", _cli_ticket_gate(accounts, calls))
-    first = mcp_server.dispatch_tool(root, key, "account.unlock", {"name": "target1"})
-    second = mcp_server.dispatch_tool(root, key, "account.unlock", {"name": "target1"})
+    first = mcp_server.dispatch_tool(root, key, "account.delete", {"name": "target1"})
+    second = mcp_server.dispatch_tool(root, key, "account.delete", {"name": "target1"})
     assert "error" not in first, first
     assert "error" not in second, second
     assert len(issued) == 2
@@ -435,9 +448,9 @@ def test_admin_auto_ticket_is_one_shot_and_independent_per_call(tmp_path, monkey
     assert tokens[0] != tokens[1]
     assert [tail[-1] for _command_id, tail in calls] == tokens
     for ticket in issued:
-        assert ticket["purpose"] == "account.unlock"
+        assert ticket["purpose"] == "account.delete"
         with pytest.raises(AccountsError) as raised:
-            accounts.consume_elevated(ticket["token"], "account.unlock")
+            accounts.consume_elevated(ticket["token"], "account.delete")
         assert raised.value.code == "elevated_used"
 
 
@@ -448,7 +461,7 @@ def test_admin_session_ignores_client_tickets_and_valid_one_stays_usable(
     accounts.create("opsadmin", role="admin")
     accounts.create("target1", role="agent")
     key = accounts.issue_mcp_key("opsadmin")["key"]
-    human = accounts.issue_elevated("opsadmin", "account.unlock")
+    human = accounts.issue_elevated("opsadmin", "account.delete")
     issued = _capture_elevated_issue(monkeypatch)
     calls = []
     monkeypatch.setattr(mcp_server, "_run_cli", _cli_ticket_gate(accounts, calls))
@@ -457,7 +470,7 @@ def test_admin_session_ignores_client_tickets_and_valid_one_stays_usable(
         result = mcp_server.dispatch_tool(
             root,
             key,
-            "account.unlock",
+            "account.delete",
             {"name": "target1", "ticket": value},
         )
         assert "error" not in result, result
@@ -469,8 +482,8 @@ def test_admin_session_ignores_client_tickets_and_valid_one_stays_usable(
     for value, actual in zip(supplied, actual_tokens):
         assert value != actual
     assert human["token"] not in actual_tokens
-    consumed = accounts.consume_elevated(human["token"], "account.unlock")
-    assert consumed["purpose"] == "account.unlock"
+    consumed = accounts.consume_elevated(human["token"], "account.delete")
+    assert consumed["purpose"] == "account.delete"
 
 
 @pytest.mark.parametrize(
@@ -480,7 +493,7 @@ def test_admin_auto_ticket_is_redacted_before_cli_output_is_clipped(
     tmp_path, monkeypatch, channel
 ):
     """A ticket straddling the clip boundary must not survive as a prefix."""
-    from operon import root_cli
+    from operonsi import root_cli
 
     root, accounts, key = _root(tmp_path)
     issued = _capture_elevated_issue(monkeypatch)
@@ -500,7 +513,7 @@ def test_admin_auto_ticket_is_redacted_before_cli_output_is_clipped(
 
     monkeypatch.setattr(root_cli, "main", echo_ticket_across_clip_boundary)
     result = mcp_server.dispatch_tool(
-        root, key, "account.unlock", {"name": "target1"}
+        root, key, "account.delete", {"name": "target1"}
     )
     assert "error" not in result, result
     assert len(issued) == 1
@@ -518,7 +531,7 @@ def test_admin_auto_ticket_is_redacted_before_cli_output_is_clipped(
 
 
 def test_admin_auto_ticket_is_redacted_from_cli_exception_text(tmp_path, monkeypatch):
-    from operon import root_cli
+    from operonsi import root_cli
 
     root, accounts, key = _root(tmp_path)
     issued = _capture_elevated_issue(monkeypatch)
@@ -529,7 +542,7 @@ def test_admin_auto_ticket_is_redacted_from_cli_exception_text(tmp_path, monkeyp
 
     monkeypatch.setattr(root_cli, "main", raise_with_ticket)
     result = mcp_server.dispatch_tool(
-        root, key, "account.unlock", {"name": "target1"}
+        root, key, "account.delete", {"name": "target1"}
     )
     assert result["error"]["code"] == "internal_error"
     assert "[redacted]" in result["error"]["message"]
@@ -582,7 +595,7 @@ def test_rejected_admin_requests_never_issue_ticket(
     monkeypatch.setattr(
         mcp_server, "_run_cli", lambda *a, **k: pytest.fail("CLI must not run")
     )
-    result = mcp_server.dispatch_tool(root, key, "account.unlock", payload)
+    result = mcp_server.dispatch_tool(root, key, "account.delete", payload)
     assert result["error"]["code"] == expected
     assert issued == []
     assert accounts.list_elevated() == []
@@ -604,7 +617,7 @@ def test_missing_required_argument_is_rejected(tmp_path):
 
 def test_unknown_tool_is_refused(tmp_path):
     root, _accounts, key = _root(tmp_path)
-    result = mcp_server.dispatch_tool(root, key, "operon.noop")
+    result = mcp_server.dispatch_tool(root, key, "operonsi.noop")
     assert result["error"]["code"] == "tool_unknown"
 
 
@@ -637,10 +650,12 @@ def test_active_admin_schema_makes_only_eligible_command_tickets_optional():
             if spec.command.ticket == "command"
             and not mcp_server._is_read_only_root_update(spec.command)
         ]
-        assert eligible
+        assert RETIRED.isdisjoint(specs)
+        assert {"account.reset", "account.delete", "library-installer.deploy-assets"} <= {
+            spec.command.id for spec in eligible
+        }
         for spec in eligible:
-            human = spec.command.id in {"account.grant-compute", "account.revoke-compute",
-                                        "account.set-compute-limits", "library-installer.deploy-assets"}
+            human = spec.command.id == "library-installer.deploy-assets"
             assert ("ticket" in spec.input_schema.get("required", [])) == human, spec.command.id
             assert "ticket" in spec.input_schema["properties"]
         assert "ticket" not in specs["root.update"].input_schema.get("required", [])
@@ -653,7 +668,7 @@ def test_active_admin_schema_makes_only_eligible_command_tickets_optional():
 
 
 def test_non_admin_schema_for_command_ticket_is_not_relaxed():
-    from operon.authorization import role_allows
+    from operonsi.authorization import role_allows
 
     catalog = _non_admin_ticket_command()
     agent = {"username": "agent1", "role": "agent", "status": "active"}
@@ -785,18 +800,8 @@ def test_root_update_apply_and_rollback_issue_ticket_for_admin_session(tmp_path,
     assert mcp_server._is_read_only_root_update(update, {"check": True}) is True
     assert mcp_server._is_read_only_root_update(update, {"rollback": True}) is False
     assert mcp_server._admin_ticket_command(update, account, {"rollback": True}) is True
-    rollback_arg = dataclasses.replace(update.args[0], name="rollback", flag="--rollback")
-    rollback_command = dataclasses.replace(update, args=(*update.args, rollback_arg))
-    rollback_catalog = dataclasses.replace(
-        loaded,
-        commands=tuple(
-            rollback_command if item.id == "root.update" else item
-            for item in loaded.commands
-        ),
-    )
-    result = mcp_server.dispatch_tool(
-        root, key, "root.update", {"rollback": True}, catalog=rollback_catalog
-    )
+    assert [arg.flag for arg in update.args if arg.name == "rollback"] == ["--rollback"]
+    result = mcp_server.dispatch_tool(root, key, "root.update", {"rollback": True})
     assert "error" not in result, result
     assert len(issued) == 2
     assert issued[1]["purpose"] == "root.update"
@@ -841,13 +846,28 @@ def test_password_secrets_are_sent_on_stdin_only(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_server, "_run_cli", fake_run)
     old = "SyntheticOld!42"
     new = "SyntheticNew!84"
+    args = {"user": "audit-user", "password": new}
+    denied = mcp_server.dispatch_tool(root, key, "auth.login", args)
+    assert denied["error"]["code"] == "permission_denied"
+    assert new not in json.dumps(denied)
+    assert calls == []
+    anonymous = _spec("auth.login").command
+    assert mcp_server._credential_stdin(anonymous, args) == new + "\n"
+    assert mcp_server._build_arguments(anonymous, {"user": args["user"]}) == [
+        "--user", "audit-user", "--password-stdin",
+    ]
+    with pytest.raises(mcp_server.ToolError) as raised:
+        mcp_server._credential_stdin(anonymous, dict(args, password="bad\nvalue"))
+    assert raised.value.code == "invalid_arguments"
+    assert "bad" not in str(raised.value)
+
     login = mcp_server.dispatch_tool(
-        root, key, "auth.login", {"user": "audit-user", "password": new}
+        root, key, "remote.login", {"name": "demo", "username": "audit-user", "password": new}
     )
     assert login["ok"] is True
     assert calls[-1] == (
-        "auth.login",
-        ["--user", "audit-user", "--password-stdin"],
+        "remote.login",
+        ["demo", "--username", "audit-user", "--password-stdin"],
         new + "\n",
     )
     assert new not in json.dumps(login)
@@ -869,19 +889,19 @@ def test_password_secrets_are_sent_on_stdin_only(tmp_path, monkeypatch):
 
     count = len(calls)
     invalid = mcp_server.dispatch_tool(
-        root, key, "auth.login", {"user": "audit-user", "password": "bad\nvalue"}
+        root, key, "remote.login", {"name": "demo", "username": "audit-user", "password": "bad\nvalue"}
     )
     assert invalid["error"]["code"] == "invalid_arguments"
     assert "bad" not in invalid["error"]["message"]
     assert len(calls) == count
 
     elevated = mcp_server.dispatch_tool(
-        root, key, "elevated.issue", {"purpose": "copy-export", "password": new}
+        root, key, "elevated.issue", {"purpose": "root.update", "password": new}
     )
     assert elevated["ok"] is True
     assert calls[-1] == (
         "elevated.issue",
-        ["--purpose", "copy-export", "--password-stdin"],
+        ["--purpose", "root.update", "--password-stdin"],
         new + "\n",
     )
 
@@ -907,22 +927,36 @@ def test_host_run_schema_requires_once_and_accepts_finite_interval(monkeypatch, 
         return {"ok": True, "result": {"ok": True, "once": True, "executed": 0}}
 
     monkeypatch.setattr(mcp_server, "_run_cli", fake_run)
-    blocked = mcp_server.dispatch_tool(root, key, "host.run", {})
-    assert blocked["error"]["code"] == "invalid_arguments"
+    for payload in ({}, {"once": True, "interval": 0.25}):
+        blocked = mcp_server.dispatch_tool(root, key, "host.run", payload)
+        assert blocked["error"]["code"] == "permission_denied"
+    catalog = _synthetic_catalog("host.run", "owner")
+    for payload in ({}, {"once": False}):
+        blocked = mcp_server.dispatch_tool(root, key, "host.run", payload, catalog=catalog)
+        assert blocked["error"]["code"] == "invalid_arguments"
+        assert "once=true" in blocked["error"]["message"]
     assert seen == []
-    ok = mcp_server.dispatch_tool(root, key, "host.run", {"once": True, "interval": 0.25})
+    ok = mcp_server.dispatch_tool(root, key, "host.run", {"once": True, "interval": 0.25}, catalog=catalog)
     assert ok["ok"] is True
+    for value in (True, float("nan"), float("inf"), float("-inf")):
+        bad = mcp_server.dispatch_tool(root, key, "host.run", {"once": True, "interval": value}, catalog=catalog)
+        assert bad["error"]["code"] == "invalid_arguments"
     assert seen == [("host.run", ["--interval", "0.25", "--once"], None)]
-    bad = mcp_server.dispatch_tool(root, key, "host.run", {"once": True, "interval": True})
-    assert bad["error"]["code"] == "invalid_arguments"
+
+
 def test_host_serve_is_not_started_inside_mcp(tmp_path, monkeypatch):
     root, _accounts, key = _root(tmp_path)
     seen = []
     monkeypatch.setattr(mcp_server, "_run_cli", lambda *args, **kwargs: seen.append((args, kwargs)))
-    rec = mcp_server.dispatch_tool(root, key, "host.serve", {"port": 18221})
+    blocked = mcp_server.dispatch_tool(root, key, "host.serve", {"port": 18221})
+    assert blocked["error"]["code"] == "permission_denied"
+    catalog = _synthetic_catalog("host.serve", "owner")
+    rec = mcp_server.dispatch_tool(root, key, "host.serve", {"port": 18221}, catalog=catalog)
     assert rec["error"]["code"] == "invalid_arguments"
     assert "cannot run inside an MCP request" in rec["error"]["message"]
     assert seen == []
+
+
 def test_account_recover_schema_and_stdin_routes(tmp_path, monkeypatch):
     spec = _spec("account.recover").input_schema
     assert spec["required"] == ["secret_file", "username"]
@@ -941,24 +975,24 @@ def test_account_recover_schema_and_stdin_routes(tmp_path, monkeypatch):
     secret_file = str(tmp_path / "recovery.secret")
     set_result = mcp_server.dispatch_tool(
         root, key, "account.recover",
-        {"username": "audit-target", "secret_file": secret_file, "set": True},
+        {"username": "admin", "secret_file": secret_file, "set": True},
     )
     assert set_result["ok"] is True
     assert calls[-1] == (
         "account.recover",
-        ["--secret-file", secret_file, "audit-target", "--set"],
+        ["--secret-file", secret_file, "admin", "--set"],
         None,
     )
     password = "SyntheticRecovery!73"
     consumed = mcp_server.dispatch_tool(
         root, key, "account.recover",
-        {"username": "audit-target", "secret_file": secret_file,
+        {"username": "admin", "secret_file": secret_file,
          "new_password": password},
     )
     assert consumed["ok"] is True
     assert calls[-1] == (
         "account.recover",
-        ["--secret-file", secret_file, "audit-target", "--new-password-stdin"],
+        ["--secret-file", secret_file, "admin", "--new-password-stdin"],
         password + "\n" + password + "\n",
     )
     assert password not in json.dumps(consumed)

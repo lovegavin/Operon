@@ -8,7 +8,7 @@ from pathlib import PurePosixPath, PureWindowsPath
 
 import pytest
 
-from operon import accounts
+from operonsi import accounts
 
 
 def test_read_json_retries_permission_error(tmp_path, monkeypatch):
@@ -61,7 +61,7 @@ def test_wsl_share_detection(path, expected):
 
 @pytest.mark.parametrize("as_json", [True, False])
 def test_account_lock_timeout_reports_storage_error_and_can_retry(tmp_path, monkeypatch, as_json):
-    from operon.engine.fs import FileLock
+    from operonsi.engine.fs import FileLock
     from test_root_cli import invoke, mint_token
 
     root = tmp_path / "private-root"

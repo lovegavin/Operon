@@ -9,12 +9,12 @@ import shutil
 import httpx
 import pytest
 
-from operon import analysis
-from operon.assets.plan import plan_path
-from operon.capsules import frozen, interpreter
-from operon.libraries import build_library_wheel
+from operonsi import analysis
+from operonsi.assets.plan import plan_path
+from operonsi.capsules import frozen, interpreter
+from operonsi.libraries import build_library_wheel
 from library_fixtures import legacy_wheel, table_companions
-from operon.receipts import ReceiptStore
+from operonsi.receipts import ReceiptStore
 from runtime_assets import install as install_runtime, runtime_path, supply_portable
 from scripts.build_operator_runtime import FILENAME, SHA256, SIZE
 from test_codex_asset_plan_live import _detail
@@ -68,7 +68,7 @@ def _application(tmp_path, record_property):
     if app.proof["mode"] == "source":
         # Neither the CLI nor the gateway can fall back to the checkout's library/tables.
         app.cwd = tmp_path / "app"
-        for name in ("operon", "operon_sdk", "src"):
+        for name in ("operonsi", "operonsi_sdk", "src"):
             shutil.copytree(ROOT / name, app.cwd / name, ignore=shutil.ignore_patterns("__pycache__", "*.md"))
     app.login("owner", app.owner)
     listing = app.call("analysis", "discover")
@@ -101,7 +101,7 @@ def _wheels(tmp_path, catalog):
 
 
 def test_tables_fixture_is_a_single_offline_release(tmp_path, monkeypatch, record_property):
-    from operon.libraries import install_library, uninstall_library
+    from operonsi.libraries import install_library, uninstall_library
 
     data = tmp_path / "data"
     catalog = dict(analysis._catalog())
@@ -154,7 +154,7 @@ def test_codex_exports_writer_output_after_uninstall(tmp_path, record_property):
     app = _application(tmp_path, record_property)
     cli = app.call
     wheel = official.build(tmp_path / "dist")
-    if folder := os.getenv("OPERON_SPATIAL_WHEELS"):
+    if folder := os.getenv("OPERONSI_SPATIAL_WHEELS"):
         candidate = Path(folder) / wheel.name
         assert candidate.read_bytes() == wheel.read_bytes()
         wheel = candidate
@@ -167,7 +167,7 @@ def test_codex_exports_writer_output_after_uninstall(tmp_path, record_property):
         with _codex(config, tmp_path / "独立写出") as (_, call):
             example = _payload(call("discover", query="读取器"))["example"]
             writer, = _payload(call("discover", query="写出器"))["operators"]
-            assert writer["operator_id"] == "operon-seed.to_csv" and writer["outputs"] == {"csv": "text"}
+            assert writer["operator_id"] == "operonsi-seed.to_csv" and writer["outputs"] == {"csv": "text"}
             graph = example["graph"]
             identity = {name: writer[name] for name in ("library_id", "library_version", "operator_id")}
             graph["nodes"].append(dict(id="writer", operator=identity, inputs={"form": "reader.form"}, params={}))
@@ -365,7 +365,7 @@ def test_codex_freezes_installed_wheels_and_replays_after_uninstall(tmp_path, re
 @native_client
 @pytest.mark.parametrize("legacy", [False, True], ids=["measured", "historical"])
 def test_codex_can_freeze_unapproved_declarations_but_cannot_run_or_queue(tmp_path, record_property, legacy):
-    from operon.accounts import Accounts
+    from operonsi.accounts import Accounts
     from sales_library import NAME, RUNTIME, VERSION, _source, measured_sales_wheel
     from test_library_graph_binding import RAW, _graph, _legacy_review
 

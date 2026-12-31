@@ -11,7 +11,7 @@ from ._table_common import table_form
 
 
 class ExcelReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """Reader for .xlsx and .xlsm workbooks."""
     parameters_file = 'excel_reader.ExcelReader.parameters.json'
     definition = {

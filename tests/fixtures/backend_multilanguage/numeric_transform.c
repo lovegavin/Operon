@@ -88,7 +88,7 @@ int wmain(int argc, wchar_t **argv) {
     int result;
     setlocale(LC_NUMERIC, "C");
     if (argc == 2 && wcscmp(argv[1], L"--version") == 0) {
-        puts("operon-multilang-fixture/1");
+        puts("operonsi-multilang-fixture/1");
         return 0;
     }
     if (argc != 7 || wcscmp(argv[1], L"--input") || wcscmp(argv[3], L"--output") ||
@@ -128,7 +128,7 @@ int main(int argc, char **argv) {
     int result;
     setlocale(LC_NUMERIC, "C");
     if (argc == 2 && strcmp(argv[1], "--version") == 0) {
-        puts("operon-multilang-fixture/1");
+        puts("operonsi-multilang-fixture/1");
         return 0;
     }
     if (argc != 7 || strcmp(argv[1], "--input") || strcmp(argv[3], "--output") ||

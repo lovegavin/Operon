@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from operon.documents import CommandError
-from operon.task_files import open_stream, write_stream
+from operonsi.documents import CommandError
+from operonsi.task_files import open_stream, write_stream
 from src.web.api import create_app
 from src.web.service import Settings
 

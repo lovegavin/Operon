@@ -80,7 +80,7 @@ def native_codes_to_sequence(codes: np.ndarray) -> str:
 
 
 class ProteinmpnnProbabilityProfileStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Per-position amino-acid preference profile from ProteinMPNN."""
 
 
@@ -142,7 +142,7 @@ class ProteinmpnnProbabilityProfileStep(Step):
         ).expanduser()
         proteinmpnn_path = Path(
             str(params.get("proteinmpnn_path", "") or "").strip()
-            or os.environ.get("OPERON_PROTEINMPNN_PATH", "")
+            or os.environ.get("OPERONSI_PROTEINMPNN_PATH", "")
         ).expanduser()
         weights_text = str(params.get("weights_path", "") or "").strip()
         python_executable = str(params.get("python_executable", "") or "").strip()
@@ -166,7 +166,7 @@ class ProteinmpnnProbabilityProfileStep(Step):
         if not proteinmpnn_path.is_dir():
             raise StepError(
                 f"proteinmpnn_probability_profile: proteinmpnn_path '{proteinmpnn_path}' is not "
-                "a directory (set OPERON_PROTEINMPNN_PATH or the proteinmpnn_path parameter)"
+                "a directory (set OPERONSI_PROTEINMPNN_PATH or the proteinmpnn_path parameter)"
             )
         runner = proteinmpnn_path / "protein_mpnn_run.py"
         if not runner.is_file():
@@ -198,7 +198,7 @@ class ProteinmpnnProbabilityProfileStep(Step):
                 "weights_path to the directory holding v_48_*.pt"
             )
 
-        out_dir = Path(tempfile.mkdtemp(prefix="operon-mpnn-probs-"))
+        out_dir = Path(tempfile.mkdtemp(prefix="operonsi-mpnn-probs-"))
         started = time.monotonic()
         try:
             command = [

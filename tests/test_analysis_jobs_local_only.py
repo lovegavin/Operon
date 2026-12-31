@@ -7,10 +7,10 @@ from jsonschema import Draft202012Validator
 from mcp.shared.memory import create_connected_server_and_client_session
 import pytest
 
-from operon import analysis, mcp_server, root_remote
-from operon.accounts import Accounts
-from operon.analysis_delegation import Outbox
-from operon.analysis_queue import LocalQueue, work_once
+from operonsi import analysis, mcp_server, root_remote
+from operonsi.accounts import Accounts
+from operonsi.analysis_delegation import Outbox
+from operonsi.analysis_queue import LocalQueue, work_once
 from test_analysis_placement import Scheduler
 from test_analysis_queue import build, local, snapshot
 from test_analysis_surfaces import analysts

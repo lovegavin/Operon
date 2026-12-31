@@ -1,7 +1,7 @@
 """A queued install that still owns a worker must not be reaped by age."""
 import json
 
-from operon import environment_install
+from operonsi import environment_install
 
 
 def _queue(root, name, stamp):

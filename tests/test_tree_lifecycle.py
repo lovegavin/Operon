@@ -15,8 +15,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from operon import tree_cli
-from operon.tree_registry import (
+from operonsi import tree_cli
+from operonsi.tree_registry import (
     TreeRegistry,
     TreeRegistryError,
     compute_tree_fp,
@@ -29,7 +29,7 @@ from src.web.api import create_app
 from src.web.service import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
-ENTRY = "Operon Studio.exe"
+ENTRY = "OperonSI Studio.exe"
 
 
 def studio(tmp_path):
@@ -55,7 +55,7 @@ def tree_fixture(root, version="6.0.0", uuid_value="install-uuid-1", payload=Non
         time.sleep(0.00002)
     tree_dir = root / "versions" / (version + "-" + tree_fp)
     tree_dir.mkdir(parents=True)
-    entry_bytes = b"MZ-operon-entry"
+    entry_bytes = b"MZ-operonsi-entry"
     entry_path = tree_dir / ENTRY
     entry_path.write_bytes(entry_bytes)
     entry_path.chmod(0o755)
@@ -381,7 +381,7 @@ def test_state_route_is_gone(tmp_path):
 
 
 def test_verify_action_is_catalogued():
-    from operon.action_registry import ACTIONS
+    from operonsi.action_registry import ACTIONS
 
     action = ACTIONS["tree.verify"]
     assert "/api/v1/trees/{tree_fp}/verify" in action.http_paths

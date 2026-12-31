@@ -4,12 +4,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.application import Application
-from operon.capsule.errors import CapsuleError
-from operon.capsule.service import CapsuleService
-from operon.contracts import ContractError
-from operon.documents import CommandError
-from operon.execution import InvocationRunner
+from operonsi.application import Application
+from operonsi.capsule.errors import CapsuleError
+from operonsi.capsule.service import CapsuleService
+from operonsi.contracts import ContractError
+from operonsi.documents import CommandError
+from operonsi.execution import InvocationRunner
 
 
 def _forbidden(*args, **kwargs):

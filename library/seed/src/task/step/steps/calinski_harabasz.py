@@ -12,7 +12,7 @@ from ._metric_common import label_series
 
 
 class CalinskiHarabaszStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Calinski-Harabasz index for features and a label column."""
     parameters_file = 'calinski_harabasz.CalinskiHarabaszStep.parameters.json'
     definition = {

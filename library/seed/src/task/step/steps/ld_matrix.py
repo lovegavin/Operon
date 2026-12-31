@@ -17,7 +17,7 @@ from src.task.step.steps import _ld_utils as ld
 
 class LdMatrixStep(Step):
     """Square r^2 matrix over a deterministic subset of variants."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'ld_matrix.parameters.json'
     definition = {
         'protocol_revision': '1.0',

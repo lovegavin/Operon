@@ -12,10 +12,10 @@ from zipfile import ZipFile, ZipInfo
 
 import pytest
 
-from operon import analysis
-from operon.assets import blob_store, local_files
-from operon.capsules import interpreter, python_runtime
-from operon.graphs.bindings import operator_ref
+from operonsi import analysis
+from operonsi.assets import blob_store, local_files
+from operonsi.capsules import frozen, interpreter, python_runtime
+from operonsi.graphs.bindings import operator_ref
 from runtime_assets import archive, declare
 
 
@@ -141,8 +141,8 @@ def _measure_rate(parent, key, pair, files, args):
 
 def _rate_capsule(ws, graph, catalog, files, monkeypatch, *, invalid):
     from historical_capsule import historical_plan
-    from operon.assets import plan
-    from operon.capsules import documentation, validation
+    from operonsi.assets import plan
+    from operonsi.capsules import documentation, validation
 
     raw = {"value": "2"}
     if invalid:
@@ -189,47 +189,55 @@ def _build(tmp_path, monkeypatch, case):
         monkeypatch.setitem(interpreter._APPROVED, key, (interpreter._digest(meta), _PINS[key[2]][1]))
     interpreter.check_trusted(catalog)
     first, second = map(operator_ref, catalog)
-    graph = dict(graph_id="rates", inputs={"value": {"type": "text", "file": "value.txt"}},
+    graph = dict(graph_id="rates", inputs={"value": {"type": "text"}},
                  nodes=[dict(id="read", operator=first, params={}, inputs={"raw": "input.value"}),
                         dict(id="adjust", operator=second, params={}, inputs={"form": "read.form"})],
                  outputs={})
     ws = analysis.Workspace(tmp_path / "本地", _ACCOUNT)
     cap = _rate_capsule(ws, graph, catalog, files, monkeypatch, invalid=case != "adjust")
     monkeypatch.setattr(analysis, "_catalog", lambda: pytest.fail("unexpected operator library lookup"))
-    assert ws._verified(cap) == (graph, {"value": "2"}, catalog)
-    plan = ws.asset_plan({"username": "alice"}, capsule=cap)
-    assert plan["source"]["files"] == local_files.requirements(catalog)["requirements"]
-    assert {entry["id"] for entry in plan["entries"]} == set(files)
-    for entry in plan["entries"]:
-        filename, payload = files[entry["id"]]
-        assert entry["sources"] == [dict(kind="local", mode="hardlink", path=filename)]
-        assert entry["sha256"] == sha256(payload).hexdigest() and entry["size"] == len(payload)
-        assert "placement" not in entry
+    if case == "adjust":
+        assert ws._verified(cap) == (graph, {"value": "2"}, catalog)
+        assert ws._requirements(cap) == local_files.requirements(catalog)
+    else:
+        plan = json.loads((ws.capsules / cap / "plan.json").read_bytes())
+        assert frozen.inspect_history(plan) == (graph, {"value": "2"}, catalog)
+        with pytest.raises(analysis.AnalysisError) as rejected:
+            ws.run(cap)
+        assert rejected.value.code == "invalid_plan"
+    with pytest.raises(analysis.AnalysisError) as denied:
+        ws.asset_plan({"username": "alice"}, capsule=cap)
+    assert denied.value.code == "permission_denied"
+    assert {item["id"] for item in local_files.requirements(catalog)["requirements"]} == set(files)
     return ws, cap, catalog, files
 
 
-def _link(ws, cap, catalog, files):
-    requirements = local_files.requirements(catalog)
-    folder = ws.data / "workspaces" / "alice"
-    folder.mkdir(parents=True, exist_ok=True)
-    hints = {}
-    for item in requirements["requirements"]:
-        filename, payload = files[item["id"]]
-        source = folder / filename
-        if source.exists():
-            assert source.read_bytes() == payload
-        else:
-            source.write_bytes(payload)
-        hints[item["selector"]["sha256"]] = filename
-    plan = local_files.link_plan(ws.data, "alice", requirements, hints, capsule_id=cap)
-    for entry in plan["entries"]:
-        source = folder / hints[entry["sha256"]]
-        assert "placement" not in entry
-        assert entry["sources"] == [dict(kind="local", mode="hardlink", path=str(source))]
-    acquired = local_files.link(ws.data, "alice", requirements, plan)
-    assert {item["sha256"] for item in acquired} == hints.keys()
-    for digest, filename in hints.items():
-        assert (ws.data / "assets/blobs" / digest).samefile(folder / filename)
+def _provision(ws, catalog, files):
+    source = ws.data.parent / "independent-assets"
+    source.mkdir(exist_ok=True)
+    for metadata, _ in catalog.values():
+        for item in metadata["assets"]:
+            name, payload = files[item["id"]]
+            path = source / name
+            path.write_bytes(payload)
+            receipt = blob_store.add_asset(ws.data, str(path))
+            assert receipt["sha256"] == item["selector"]["sha256"] and receipt["blob_present"]
+            assert not path.samefile(ws.data / "assets/blobs" / receipt["sha256"])
+
+
+def _environment_failure(ws, cap, monkeypatch):
+    # Historical plans stay ineligible for execution. Exercise preparation independently.
+    plan = json.loads((ws.capsules / cap / "plan.json").read_bytes())
+    graph, inputs, catalog = frozen.inspect_history(plan)
+    cache = ws.base / "cache"
+    with monkeypatch.context() as patch:
+        patch.setattr(interpreter, "_run", lambda *a, **kw: pytest.fail("incomplete environment ran a step"))
+        failure = interpreter.execute(graph, inputs, catalog, cache, data=ws.data)
+    assert failure["status"] == "failed" and failure["steps"] == [] and "result" not in failure
+    assert failure["error"]["code"] == "environment_failed"
+    assert str(ws.data) not in failure["error"]["message"]
+    assert not list(cache.iterdir())
+    return failure
 
 
 def _before_first_step(ws, cap, monkeypatch):
@@ -252,12 +260,12 @@ def test_independent_versions_pass_a_form_after_all_wheels_are_available(tmp_pat
     assert b"def apply(" not in frozen and str(ws.data).encode() not in frozen
     assert b"assets/blobs" not in frozen and b"placement" not in frozen
     first = next(iter(catalog))
-    _link(ws, cap, {first: catalog[first]}, files)
+    _provision(ws, {first: catalog[first]}, files)
     missing = _before_first_step(ws, cap, monkeypatch)
     assert missing["error"]["reason"] == "asset_not_found"
-    _link(ws, cap, catalog, files)
+    _provision(ws, catalog, files)
     for filename, _ in files.values():
-        (ws.data / "workspaces" / "alice" / filename).unlink()
+        (ws.data.parent / "independent-assets" / filename).unlink()
     index = ws.data / "assets/store.json"
     before = index.read_bytes()
     form = dict(dims=["sample", "feature"], data=[[6]], labels={"sample": {"0": 0}, "feature": {"price": 0}},
@@ -304,10 +312,10 @@ def test_bad_wheel_or_duplicate_module_in_second_environment_aborts_before_first
     ws, cap, catalog, files = _build(tmp_path, monkeypatch, case)
     path = ws.capsules / cap / "plan.json"
     frozen = path.read_bytes()
-    _link(ws, cap, catalog, files)
+    _provision(ws, catalog, files)
     before = blob_store.list_assets(ws.data)
     assert len(before) == len(files)
-    failure = _before_first_step(ws, cap, monkeypatch)
+    failure = _environment_failure(ws, cap, monkeypatch)
     assert failure["error"].get("reason") != "asset_not_found"
     assert blob_store.list_assets(ws.data) == before and path.read_bytes() == frozen
     record_property("invalid_environment", json.dumps(dict(case=case, failure=failure)))
@@ -332,7 +340,7 @@ def test_changed_wheel_declaration_or_source_denied_before_cache_creation(tmp_pa
 
 def test_resume_rechecks_even_the_wheel_for_a_reused_step(tmp_path, monkeypatch, record_property):
     ws, cap, catalog, files = _build(tmp_path, monkeypatch, "adjust")
-    _link(ws, cap, catalog, files)
+    _provision(ws, catalog, files)
     execute = interpreter._run
     calls = []
 
@@ -357,7 +365,7 @@ def test_resume_rechecks_even_the_wheel_for_a_reused_step(tmp_path, monkeypatch,
     failure = ws.result(cap, missing.value.details["run_id"], include_failed=True)["record"]
     assert not failure["steps"] and calls == ["acquire", "adjust"]
     assert not list((ws.base / "cache").iterdir())
-    _link(ws, cap, catalog, files)
+    _provision(ws, catalog, files)
     final = ws.run(cap, resume_from=parent_id, retain_forms=True)
     assert final["resume_from"] == parent_id and final["reused_steps"] == 1
     restored = final["steps"][0]

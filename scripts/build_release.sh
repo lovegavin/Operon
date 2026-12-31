@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build reproducible Operon 1.0.2 release artifacts (candidate or final).
+# Build reproducible OperonSI 1.1.1 release artifacts (candidate or final).
 #
 # Usage (from the WSL checkout):
 #   bash scripts/build_release.sh [legacy-build-number] <new-output-dir-inside-repo> [log-dir]
@@ -8,7 +8,7 @@
 #
 # Requires the dev build dependencies on Linux and Windows Python with csc
 # reachable through WSL interop. Stage the ZIP from build_operator_runtime.py
-# in build/operator-assets or pass its path as OPERON_OPERATOR_RUNTIME.
+# in build/operator-assets or pass its path as OPERONSI_OPERATOR_RUNTIME.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -17,7 +17,7 @@ if [[ $# -ge 2 && $1 =~ ^[1-9][0-9]*$ ]]; then
   BUILD="$1"
   shift
 else
-  BUILD="$(python3 -c 'from operon.version import release_stamp; print(release_stamp())')"
+  BUILD="$(python3 -c 'from operonsi.version import release_stamp; print(release_stamp())')"
 fi
 if [[ $# -lt 1 || $# -gt 2 ]] || (( BUILD <= 80 )); then
   echo "usage: $0 [legacy-build-number] <new-output-dir-inside-repo> [log-dir]" >&2
@@ -37,10 +37,9 @@ fi
 # Check the inputs before producing any archives or checksum files.
 missing=0
 RUNTIME_FILE=cpython-3.12.16-linux-windows-x86_64.zip
-OPERATOR_RUNTIME="${OPERON_OPERATOR_RUNTIME:-build/operator-assets/$RUNTIME_FILE}"
+OPERATOR_RUNTIME="${OPERONSI_OPERATOR_RUNTIME:-build/operator-assets/$RUNTIME_FILE}"
 for required in build/python-runtime-linux/bin/python3 build/python-runtime/python.exe \
-                "build/desktop/Operon Studio.exe" library/tables/pyproject.toml library/tables/setup.py \
-                assets/tables/m49-regions.csv "$OPERATOR_RUNTIME"; do
+                "build/desktop/OperonSI Studio.exe" assets/tables/m49-regions.csv "$OPERATOR_RUNTIME"; do
   if [[ ! -f "$required" || ! -s "$required" ]]; then
     echo "error: missing or empty build input: $required" >&2
     missing=1
@@ -65,7 +64,7 @@ LOG_DIR="$(cd "$LOG_DIR" && pwd -P)"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
 export PYTHONDONTWRITEBYTECODE=1
 exec > >(tee "$LOG_DIR/build.log") 2>&1
-echo "operon-release build=$BUILD root=$ROOT out=$OUT"
+echo "operonsi-release build=$BUILD root=$ROOT out=$OUT"
 echo "started=$(date -Is) SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
 echo "source HEAD=$(git rev-parse HEAD 2>/dev/null || echo unknown) dirty_entries=$(git status --porcelain | wc -l)"
 
@@ -95,29 +94,24 @@ echo "=== source snapshot (before build) ==="
 echo "snapshot_before_at=$(date -Is)"
 write_snapshot > "$SNAP.before"
 
-echo "=== separate operator runtime asset ==="
+echo "=== checked runtimes and independent assets ==="
 python3 - "$OPERATOR_RUNTIME" "$OUT" <<'PYTHON'
 from pathlib import Path
 import sys
 from scripts.build_operator_runtime import publish
-
-print(publish(Path(sys.argv[1]), Path(sys.argv[2])))
-PYTHON
-
-echo "=== separate table library wheel ==="
-python3 - "$OUT" <<'PYTHON'
-from pathlib import Path
-import sys
-from scripts.build_windows_setup import build_table_wheel, check_runtime_tree
+from scripts.build_portable import publish_table_data
+from scripts.build_windows_setup import check_runtime_tree
 
 check_runtime_tree(Path("build/python-runtime-linux"))
 check_runtime_tree(Path("build/python-runtime"))
-print("wheel:", build_table_wheel(Path(sys.argv[1])))
+out = Path(sys.argv[2])
+print(publish(Path(sys.argv[1]), out))
+print(publish_table_data(out))
 PYTHON
 
 echo "=== package_release (root zip) ==="
 python3 scripts/package_release.py --build "$BUILD" --output-dir "$OUT"
-python3 scripts/package_release.py --check "$OUT/operon-1.0.2-$BUILD.zip"
+python3 scripts/package_release.py --check "$OUT/operonsi-1.1.1-$BUILD.zip"
 
 echo "=== package_studio (Studio zip + studio-$BUILD.json) ==="
 python3 scripts/package_studio.py --build "$BUILD" --output-dir "$OUT"
@@ -125,37 +119,24 @@ python3 scripts/package_studio.py --build "$BUILD" --output-dir "$OUT"
 echo "=== build_platform_packages (Linux tar + Windows payload zip) ==="
 python3 scripts/build_platform_packages.py --build "$BUILD" --release-dir "$OUT" \
   --linux-runtime build/python-runtime-linux --docs "" \
-  --studio "$OUT/studio-1.0.2-$BUILD.zip"
+  --studio "$OUT/studio-1.1.1-$BUILD.zip"
 
 echo "=== build_windows_setup (Windows Python via WSL interop) ==="
 # Pass paths relative to the UNC working directory for Windows Python.
 python.exe scripts/build_windows_setup.py \
-  --release "$REL_OUT/operon-1.0.2-$BUILD.zip" --build "$BUILD" --out "$REL_OUT"
-
-echo "=== checked independent table downloads ==="
-python3 - "$OUT" <<'PYTHON'
-from pathlib import Path
-import sys
-from scripts.build_portable import publish_table_files
-from scripts.build_windows_setup import TABLE_WHEEL
-
-out = Path(sys.argv[1])
-print(publish_table_files(out, out / "packages" / TABLE_WHEEL))
-PYTHON
+  --release "$REL_OUT/operonsi-1.1.1-$BUILD.zip" --build "$BUILD" --out "$REL_OUT"
 
 echo "=== SHA256SUMS ==="
 (
   cd "$OUT"
   sha256sum \
-    "operon-1.0.2-$BUILD-linux-x86_64.tar.gz" \
-    "operon-1.0.2-$BUILD-windows-x64-setup.exe" \
-    "operon-1.0.2-$BUILD-windows-x86_64.zip" \
-    "operon-1.0.2-$BUILD.zip" \
-    packages/operon_table_library-1.4.1-py3-none-any.whl \
-    operon_table_library-1.4.1-py3-none-any.whl \
+    "operonsi-1.1.1-$BUILD-linux-x86_64.tar.gz" \
+    "operonsi-1.1.1-$BUILD-windows-x64-setup.exe" \
+    "operonsi-1.1.1-$BUILD-windows-x86_64.zip" \
+    "operonsi-1.1.1-$BUILD.zip" \
     m49-regions.csv \
     "$RUNTIME_FILE" \
-    "studio-1.0.2-$BUILD.zip" > SHA256SUMS
+    "studio-1.1.1-$BUILD.zip" > SHA256SUMS
   sha256sum -c SHA256SUMS
 ) | tee "$LOG_DIR/sha256sum-check.log"
 
@@ -168,9 +149,9 @@ if cmp -s "$SNAP.before" "$SNAP.after"; then
 else
   echo "SOURCE_SNAPSHOT_CHANGED during build: not a frozen snapshot" >&2
   echo "finished=$(date -Is)"
-  ls -l "$OUT" "$OUT/packages"
+  ls -l "$OUT"
   exit 3
 fi
 
 echo "finished=$(date -Is)"
-ls -l "$OUT" "$OUT/packages"
+ls -l "$OUT"

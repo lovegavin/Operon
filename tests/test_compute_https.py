@@ -1,13 +1,35 @@
 """HTTPS authentication of a compute root never opens a remote workspace."""
 
 import json
+import socket
+import ssl
 
 from fastapi.testclient import TestClient
+import httpx
 import pytest
 
-from operon.accounts import Accounts
+from operonsi.accounts import Accounts
+from operonsi.root_maintenance import tls_rotate
+from operonsi.serve import create_gateway
 from src.web.v0 import create_app
-from test_analysis_http_mcp import gateway
+from test_studio_analysis_live import _serve_studio
+
+
+@pytest.fixture
+def compute_https(tmp_path):
+    accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
+    accounts.create("owner", "owner")
+    accounts.create("alice", "agent", password="Alice-Test-12345")
+    tls_rotate(tmp_path / "data")
+    tls = tmp_path / "data/tls"
+    verify = ssl.create_default_context(cafile=str(tls / "ca.pem"))
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        origin = f"https://127.0.0.1:{sock.getsockname()[1]}"
+        with _serve_studio(create_gateway(tmp_path), sock, ssl_certfile=str(tls / "server.pem"),
+                           ssl_keyfile=str(tls / "server.key")):
+            with httpx.Client(base_url=origin, trust_env=False, timeout=5, verify=verify) as client:
+                yield client
 
 
 def test_compute_endpoint_requires_https_and_only_handles_account_checks(tmp_path):
@@ -26,14 +48,11 @@ def test_compute_endpoint_requires_https_and_only_handles_account_checks(tmp_pat
             assert client.post(path, content=raw, headers={"Content-Type": "application/json"}).status_code == 400
 
 
-@pytest.mark.parametrize("gateway", [("@analysis", True)], indirect=True)
-def test_peer_sign_in_has_separate_permissions_and_no_studio_session(gateway, tmp_path, record_property):
-    _, admin, _, _ = gateway
+def test_peer_sign_in_has_separate_permissions_and_no_studio_session(compute_https, tmp_path, record_property):
     accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
-    admin.headers.pop("Authorization")
 
     def peer(method, root_id, **params):
-        reply = admin.post("/api/compute/access", json={"method": method, "params": params, "root_id": root_id})
+        reply = compute_https.post("/api/compute/access", json={"method": method, "params": params, "root_id": root_id})
         assert reply.status_code == 200 and reply.headers["cache-control"] == "no-store"
         return reply.json()
 
@@ -42,33 +61,28 @@ def test_peer_sign_in_has_separate_permissions_and_no_studio_session(gateway, tm
     credentials = {"account": "alice", "password": "Alice-Test-12345"}
     assert peer("auth.login", "different", **credentials)["error"]["code"] == "remote_target_changed"
     session = peer("auth.login", root_id, **credentials)["result"]
-    assert session.keys() == {"root_id", "account", "session_token", "compute_granted", "analysis_submission", "expires_at"}
-    assert session["compute_granted"] is session["analysis_submission"] is False
+    assert session.keys() == {"root_id", "account", "session_token", "binding", "analysis_submission", "expires_at"}
+    assert session["analysis_submission"] is True
     assert session["account"] == "alice" and session["root_id"] == root_id
     token = session["session_token"]
-    assert admin.get("/api/catalog", headers={"Authorization": "Bearer " + token}).status_code == 401
-    grants = []
-    for state in (False, True, False):
-        accounts.set_compute_grant("alice", root_id, granted=state, actor="owner")
-        access = peer("compute.access", root_id, remote_session=token)["result"]
-        assert access == {"root_id": root_id, "account": "alice", "compute_granted": state, "analysis_submission": False}
-        grants.append(access["compute_granted"])
+    assert compute_https.get("/api/catalog", headers={"Authorization": "Bearer " + token}).status_code == 401
+    access = peer("compute.access", root_id, remote_session=token)["result"]
+    assert access == {"root_id": root_id, "account": "alice", "analysis_submission": True,
+                      "binding": accounts.compute_binding("alice", root_id)}
     end = dict(remote_session=token, expected_root_id=root_id, expected_expires_at=session["expires_at"])
     assert peer("auth.logout", root_id, expected_account="owner", **end)["error"]["code"] == "remote_target_changed"
     assert peer("auth.logout", root_id, expected_account="alice", **end)["result"]["revoked"]
     assert peer("compute.access", root_id, remote_session=token)["error"]["code"] == "remote_session_revoked"
-    record_property("https_peer", json.dumps({"root": root_id, "grants": grants, "revoked": True,
-                                              "studio_session": False, "analysis_submission": False}))
+    record_property("https_peer", json.dumps({"root": root_id, "revoked": True,
+                                              "studio_session": False, "analysis_submission": True}))
 
 
-@pytest.mark.parametrize("gateway", [("@analysis", True)], indirect=True)
-def test_cli_https_login_then_http_review_and_logout(gateway, tmp_path, tmp_path_factory, monkeypatch, record_property):
+def test_cli_https_login_then_http_review_and_logout(compute_https, tmp_path, tmp_path_factory, monkeypatch, record_property):
     from test_root_cli import invoke
-    from operon import root_cli
-    from operon.root_state import root_fingerprint
+    from operonsi import root_cli
+    from operonsi.root_state import root_fingerprint
 
-    remote, _, _, _ = gateway
-    origin = remote["url"].removesuffix("/mcp")
+    origin = str(compute_https.base_url).rstrip("/")
     source = tmp_path_factory.mktemp("local-project")
     Accounts(source / "data", source / "secrets").create("localuser", "owner", password="Local-Test-12345")
 
@@ -96,10 +110,7 @@ def test_cli_https_login_then_http_review_and_logout(gateway, tmp_path, tmp_path
         for root_id, target in [(pin, "https://other.invalid/"), ("root:" + "0" * 32, origin + "/")]:
             stale = invoke(source, [*login, "--expected-root-id", root_id, "--expected-service-address", target])
             assert stale.code == 4 and "remote_target_changed" in stale.err
-    peer = Accounts(tmp_path / "data", tmp_path / "secrets")
-    peer.set_compute_grant("alice", pin, granted=True, actor="owner")
     signed = cli(*login, stdin="Alice-Test-12345\n")
-    assert signed["compute_granted"] is True and signed["analysis_submission"] is False
     assert signed["root_id"] == pin and signed["account"] == "alice"
     identity = dict(expected_root_id=pin, expected_account="alice")
     with TestClient(create_app(source)) as client:
@@ -116,16 +127,13 @@ def test_cli_https_login_then_http_review_and_logout(gateway, tmp_path, tmp_path
         rev = execute("analysis.save", graph=json.dumps(execute("analysis.discover")["example"]["graph"]))["revision"]
         csv = "group,value\nlocal-only,1\n"
         cap = execute("analysis.build", revision=rev, inputs=json.dumps({"csv": csv}))["capsule_id"]
-        for granted in (True, False):
-            peer.set_compute_grant("alice", pin, granted=granted, actor="owner")
-            review = execute("analysis.review", target="lab", capsule=cap, **identity)
-            assert review["compute_granted"] is granted and review["signed_in"]
-            assert review["sent"] is review["analysis_submission"] is False
-            assert review["revision"] == rev and review["capsule_id"] == cap
+        review = execute("analysis.review", target="lab", capsule=cap, **identity)
+        assert review["signed_in"] and review["analysis_submission"] and len(review["confirmation"]) == 64
+        assert not review["sent"] and review["revision"] == rev and review["capsule_id"] == cap
         assert execute("analysis.list")["capsules"][0]["runs"] == []
         assert execute("remote.logout", name="lab", expected_expires_at=signed["expires_at"], **identity)["remote_revoked"]
     assert not cli("remote", "show", "lab")["logged_in"]
     assert not any(cap.encode() in p.read_bytes() for p in (tmp_path / "data").rglob("*.json"))
     assert not any(b"Alice-Test-12345" in p.read_bytes() for p in source.rglob("*.json"))
     record_property("compute_review", json.dumps({"root": pin, "capsule": cap, "revision": rev,
-                                                 "grants": [True, False], "sent": False, "revoked": True}))
+                                                 "sent": False, "revoked": True}))

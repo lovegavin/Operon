@@ -69,7 +69,7 @@ def per_base_statistics(matrix: np.ndarray, n_left: int, n_right: int) -> dict:
 
 
 class SequenceRnaCofoldEnsembleStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "sequence_rna_cofold_ensemble.SequenceRnaCofoldEnsembleStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

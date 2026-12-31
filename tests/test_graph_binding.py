@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from operon.libraries.binding import (
+from operonsi.libraries.binding import (
     BindingError,
     backfill_graph,
     ensure_bindings_present,
@@ -21,8 +21,8 @@ from operon.libraries.binding import (
     resolve_operator_binding,
     validate_graph_bindings,
 )
-from operon.planning.graph_models import Graph
-from operon.planning.graph_protocol import (
+from operonsi.planning.graph_models import Graph
+from operonsi.planning.graph_protocol import (
     GraphProtocolError,
     canonical_json,
     graph_sha256,
@@ -33,11 +33,11 @@ from src.web.api import create_app
 from src.web.service import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
-OPERATOR = "acf"  # published by operon-core 1.0.0, unique in the bundled seed
+OPERATOR = "acf"  # published by operonsi-core 1.0.0, unique in the bundled seed
 
 
 def seed_manifest(root: Path, packages: list[dict]) -> Path:
-    target = root / "operon" / "builtin_packages.json"
+    target = root / "operonsi" / "builtin_packages.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps({"protocol_version": 1, "packages": packages}), encoding="utf-8")
     return root
@@ -70,9 +70,9 @@ def graph(operator: str = OPERATOR, *, library: str | None = None,
 
 
 def test_binding_is_library_plus_version_plus_operator():
-    parsed = Graph.model_validate(graph(library="operon-core", library_version="1.0.0"))
+    parsed = Graph.model_validate(graph(library="operonsi-core", library_version="1.0.0"))
     node = parsed.nodes[0]
-    assert (node.library, node.library_version, node.operator) == ("operon-core", "1.0.0", OPERATOR)
+    assert (node.library, node.library_version, node.operator) == ("operonsi-core", "1.0.0", OPERATOR)
     assert "operator_version" not in Graph.model_validate(parsed.model_dump()).nodes[0].model_dump()
 
 
@@ -81,7 +81,7 @@ def test_resolve_operator_binding_unique_and_unknown():
     assert table, "bundled seed manifest must publish operators"
     assert len(table) == 1079
     binding = resolve_operator_binding(OPERATOR, bindings=table)
-    assert binding.library == "operon-core" and binding.library_version == "1.0.0"
+    assert binding.library == "operonsi-core" and binding.library_version == "1.0.0"
     with pytest.raises(BindingError) as caught:
         resolve_operator_binding("not_a_real_operator", bindings=table)
     assert caught.value.code == "operator_unknown"
@@ -131,18 +131,18 @@ def test_backfill_fills_missing_but_never_overwrites(tmp_path):
 
 
 def test_validate_reports_installed_and_version_status():
-    bound = graph(library="operon-core", library_version="1.0.0")
-    assert validate_graph_bindings(bound, installed={"operon-core": "1.0.0"})[0]["status"] == "bound"
+    bound = graph(library="operonsi-core", library_version="1.0.0")
+    assert validate_graph_bindings(bound, installed={"operonsi-core": "1.0.0"})[0]["status"] == "bound"
     assert validate_graph_bindings(bound, installed={})[0]["status"] == "library_not_installed"
 
-    mismatch = validate_graph_bindings(bound, installed={"operon-core": "2.0.0"})[0]
+    mismatch = validate_graph_bindings(bound, installed={"operonsi-core": "2.0.0"})[0]
     assert mismatch["status"] == "version_mismatch" and mismatch["override"] is False
 
-    overridden = validate_graph_bindings(bound, installed={"operon-core": "2.0.0"},
+    overridden = validate_graph_bindings(bound, installed={"operonsi-core": "2.0.0"},
                                          allow_version_mismatch=True)[0]
     assert overridden["status"] == "bound" and overridden["override"] is True
 
-    unbound = validate_graph_bindings(graph(), installed={"operon-core": "1.0.0"})[0]
+    unbound = validate_graph_bindings(graph(), installed={"operonsi-core": "1.0.0"})[0]
     assert unbound["status"] == "missing"
     assert "missing library" in " ".join(unbound["reasons"])
 
@@ -154,21 +154,21 @@ def test_run_gate_raises_typed_errors():
     assert caught.value.node_ids == ["op"]
 
     with pytest.raises(BindingError) as caught:
-        ensure_bindings_valid(graph(library="operon-core", library_version="1.0.0"), installed={})
+        ensure_bindings_valid(graph(library="operonsi-core", library_version="1.0.0"), installed={})
     assert caught.value.code == "library_not_installed"
 
     with pytest.raises(BindingError) as caught:
-        ensure_bindings_valid(graph(library="operon-core", library_version="2.0.0"),
-                              installed={"operon-core": "1.0.0"})
+        ensure_bindings_valid(graph(library="operonsi-core", library_version="2.0.0"),
+                              installed={"operonsi-core": "1.0.0"})
     assert caught.value.code == "library_version_mismatch"
 
-    reports = ensure_bindings_valid(graph(library="operon-core", library_version="2.0.0"),
-                                    installed={"operon-core": "1.0.0"}, allow_version_mismatch=True)
+    reports = ensure_bindings_valid(graph(library="operonsi-core", library_version="2.0.0"),
+                                    installed={"operonsi-core": "1.0.0"}, allow_version_mismatch=True)
     assert reports[0]["override"] is True
 
 
 def test_protocol_digest_ignores_layout_and_covers_semantics():
-    plain = Graph.model_validate(graph(library="operon-core", library_version="1.0.0"))
+    plain = Graph.model_validate(graph(library="operonsi-core", library_version="1.0.0"))
     moved = plain.model_copy(deep=True)
     moved.nodes[0].position.x = 999
     moved.nodes[0].title = "moved"
@@ -181,12 +181,12 @@ def test_protocol_digest_ignores_layout_and_covers_semantics():
 
 
 def test_protocol_document_round_trip_and_digest_mismatch():
-    bound = Graph.model_validate({**graph(library="operon-core", library_version="1.0.0"),
+    bound = Graph.model_validate({**graph(library="operonsi-core", library_version="1.0.0"),
                                   "schema_version": 3})
     document = upgrade_document(bound)
-    assert document["format"] == "operon.graph/1"
+    assert document["format"] == "operonsi.graph/1"
     assert document["graph_sha256"] == graph_sha256(bound)
-    assert validate_graph_document(document, installed={"operon-core": "1.0.0"}) == bound
+    assert validate_graph_document(document, installed={"operonsi-core": "1.0.0"}) == bound
 
     document["graph"]["base_dir"] = "tampered"
     with pytest.raises(GraphProtocolError) as caught:
@@ -230,7 +230,7 @@ def test_legacy_save_backfills_and_get_persists_fields(desktop):
     loaded = client.get(f"/api/workflows/{saved['id']}")
     assert loaded.status_code == 200, loaded.text
     node = loaded.json()["graph"]["nodes"][0]
-    assert (node["library"], node["library_version"], node["operator"]) == ("operon-core", "1.0.0", OPERATOR)
+    assert (node["library"], node["library_version"], node["operator"]) == ("operonsi-core", "1.0.0", OPERATOR)
 
 
 def test_get_backfills_legacy_graph_and_annotates(desktop, monkeypatch):
@@ -245,5 +245,5 @@ def test_get_backfills_legacy_graph_and_annotates(desktop, monkeypatch):
     body = response.json()
     assert body["bindings_backfilled"] == ["op"]
     assert "bindings_unresolved" not in body
-    assert body["graph"]["nodes"][0]["library"] == "operon-core"
+    assert body["graph"]["nodes"][0]["library"] == "operonsi-core"
     assert body["graph"]["nodes"][0]["library_version"] == "1.0.0"

@@ -10,7 +10,7 @@ from ._matrix_common import grouped
 
 
 class EtaSquaredStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Per-feature eta-squared, the between-group share of total variance."""
     parameters_file = 'eta_squared.EtaSquaredStep.parameters.json'
     definition = {

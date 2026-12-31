@@ -7,7 +7,7 @@ inside readiness checks and then crashed while slicing ``stderr``.
 import sys
 from types import SimpleNamespace
 
-from operon import dependencies, environments
+from operonsi import dependencies, environments
 
 
 def test_probe_decodes_utf8_and_never_crashes(monkeypatch):

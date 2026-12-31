@@ -1,9 +1,12 @@
 """Additive generalized linear models with cubic B-spline bases."""
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 
 from src.core import Form, StepError
+from src.core.forms.metadata import project_metadata
 from src.task.context import Context
 from src.task.step.base import Step
 
@@ -21,7 +24,7 @@ _STATISTICS = [
 
 
 class AdditiveGlmStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Fit an additive GLM with one cubic B-spline per predictor.
 
     Binomial and Poisson families are supported.  The basis uses
@@ -67,6 +70,7 @@ class AdditiveGlmStep(Step):
     def run(self, ctx: Context, inputs) -> None:
         import patsy
         import statsmodels.api as sm
+        from statsmodels.tools.sm_exceptions import PerfectSeparationError, PerfectSeparationWarning
 
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         feature_dim = ctx.step_params.get("feature_dim", "feature")
@@ -74,7 +78,7 @@ class AdditiveGlmStep(Step):
         predictors = list(ctx.step_params["predictors"])
         family_name = str(ctx.step_params["family"])
         raw_df = ctx.step_params.get("df", 4)
-        confidence = float(ctx.step_params.get("confidence", 0.95))
+        confidence = ctx.step_params.get("confidence", 0.95)
         out_name = ctx.step_params.get("output", self.name)
 
         if not 2 <= len(predictors) <= 8:
@@ -91,7 +95,7 @@ class AdditiveGlmStep(Step):
             raise StepError(
                 f"{self.name}: family must be 'binomial' or 'poisson'"
             )
-        if not 0.0 < confidence < 1.0:
+        if not isinstance(confidence, (int, float)) or not 0.0 < confidence < 1.0:
             raise StepError(f"{self.name}: confidence must be in (0, 1)")
 
         if isinstance(raw_df, dict):
@@ -100,12 +104,11 @@ class AdditiveGlmStep(Step):
                 raise StepError(
                     f"{self.name}: df keys not predictors: {unknown}"
                 )
-            df_map = {name: int(raw_df.get(name, 4)) for name in predictors}
+            df_map = {name: raw_df.get(name, 4) for name in predictors}
         else:
-            value = int(raw_df)
-            df_map = {name: value for name in predictors}
+            df_map = dict.fromkeys(predictors, raw_df)
         for name, df in df_map.items():
-            if not 4 <= df <= 10:
+            if type(df) is not int or not 4 <= df <= 10:
                 raise StepError(
                     f"{self.name}: df for {name!r} must be in 4..10"
                 )
@@ -146,6 +149,8 @@ class AdditiveGlmStep(Step):
                 raise StepError(
                     f"{self.name}: poisson response must be integer counts"
                 )
+            if np.ptp(y_raw) == 0:
+                raise StepError(f"{self.name}: constant counts have undefined pseudo-R-squared")
             y = np.rint(y_raw)
 
         blocks = []
@@ -200,19 +205,25 @@ class AdditiveGlmStep(Step):
             else sm.families.Poisson()
         )
         try:
-            result = sm.GLM(y, design, family=family).fit(
-                maxiter=100, disp=False
-            )
+            with warnings.catch_warnings(), np.errstate(over="raise", invalid="raise"):
+                if family_name == "binomial":
+                    warnings.simplefilter("error", PerfectSeparationWarning)
+                result = sm.GLM(y, design, family=family).fit(
+                    maxiter=100, disp=False, tol=1e-13
+                )
             if not result.converged:
                 raise StepError(f"{self.name}: GLM did not converge")
             fitted = np.asarray(result.fittedvalues, dtype=np.float64)
-            linear = np.asarray(family.link(fitted), dtype=np.float64)
+            if family_name == "binomial" and np.all((2 * y - 1) * (fitted - 0.5) > 0):
+                raise StepError(f"{self.name}: complete separation of response classes")
+            linear = design @ np.asarray(result.params, dtype=np.float64)
             prediction = result.get_prediction(design).summary_frame(
                 alpha=1.0 - confidence
             )
         except StepError:
             raise
-        except (ValueError, np.linalg.LinAlgError) as exc:
+        except (ValueError, np.linalg.LinAlgError, FloatingPointError,
+                PerfectSeparationError, PerfectSeparationWarning) as exc:
             raise StepError(f"{self.name}: additive GLM fit failed: {exc}") from exc
 
         residual = y - fitted
@@ -230,7 +241,13 @@ class AdditiveGlmStep(Step):
             if np.isfinite(null_deviance) and null_deviance > 0
             else float("nan")
         )
-        ctx[out_name] = Form(
+        if not np.isfinite([pseudo_r2, result.aic, null_deviance]).all():
+            raise StepError(f"{self.name}: nonfinite model statistics")
+        info, axes = project_metadata(
+            inputs[0], {sample_dim: np.flatnonzero(keep)}, keep_dims=[sample_dim],
+            rename={sample_dim: "sample"}, derived=True,
+        )
+        output = Form(
             data=np.column_stack(values).astype(np.float64),
             dims=["sample", "statistic"],
             labels={
@@ -239,11 +256,12 @@ class AdditiveGlmStep(Step):
                     name: index for index, name in enumerate(_STATISTICS)
                 },
             },
+            axis_info=axes,
             info={
+                **info,
                 "missing_code": np.nan,
-                "method": "additive_glm",
                 "family": family_name,
-                "link": str(family.link),
+                "link": "logit" if family_name == "binomial" else "log",
                 "degree": 3,
                 "terms": term_info,
                 "confidence": confidence,
@@ -256,6 +274,8 @@ class AdditiveGlmStep(Step):
                 "converged": bool(result.converged),
             },
         )
+        output.validate()
+        ctx[out_name] = output
         self._export = {
             "samples": samples,
             "y": y.tolist(),

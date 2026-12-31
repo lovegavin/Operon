@@ -55,7 +55,7 @@ export function validateForm(
     }
   }
   if (spec.ticket !== "none" && ticket.trim() === "") {
-    errors.push("该命令需要一次性 ticket（由 operon elevated issue 签发）");
+    errors.push("该命令需要一次性 ticket（由 operonsi elevated issue 签发）");
   }
   return errors;
 }
@@ -160,7 +160,7 @@ export function CommandForm({ spec, role, busy, result, error, onSubmit }: Comma
             name="ticket"
             value={ticket}
             onChange={(event) => setTicket(event.target.value)}
-            placeholder="由 operon elevated issue 签发"
+            placeholder="由 operonsi elevated issue 签发"
           />
         </label>
       ) : null}

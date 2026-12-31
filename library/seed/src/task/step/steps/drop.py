@@ -18,7 +18,7 @@ class DropStep(Step):
         labels : list of label names to remove
         output : context key for the result
     """
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'drop.parameters.json'
     definition = {
         'protocol_revision': '1.0',

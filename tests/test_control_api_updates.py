@@ -4,7 +4,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from operon.headless import create_headless_app
+from operonsi.headless import create_headless_app
 from src.web.service import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,10 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def _app(tmp_path, monkeypatch, *, updates=False, granted=()):
     monkeypatch.setenv('PYTHONUTF8', '1')
-    monkeypatch.setenv('OPERON_UPDATES', '1' if updates else '0')
+    monkeypatch.setenv('OPERONSI_UPDATES', '1' if updates else '0')
     # The installed operator-docs cache can drift (acf) independently of this
     # suite; documentation caching is irrelevant to the authorization check.
-    from operon import operator_docs
+    from operonsi import operator_docs
     monkeypatch.setattr(operator_docs, 'cache_state', lambda manager, state: None)
     settings = Settings(tmp_path, tmp_path / '.studio', tmp_path / 'nonexistent-ui',
                         testing=True, code_root=ROOT)
@@ -28,7 +28,7 @@ def _app(tmp_path, monkeypatch, *, updates=False, granted=()):
 
 def _connect(client, app, scopes):
     reply = client.post('/api/agent/connect',
-                        headers={'X-Operon-Bridge': app.state.bridge.secret},
+                        headers={'X-OperonSI-Bridge': app.state.bridge.secret},
                         json={'name': 'updates-test', 'scopes': scopes})
     assert reply.status_code == 200, reply.text
     return {'Authorization': 'Bearer ' + reply.json()['token']}
@@ -45,7 +45,7 @@ def test_default_profile_denies_update_capability(tmp_path, monkeypatch):
     app = _app(tmp_path, monkeypatch)
     with TestClient(app, base_url='http://127.0.0.1') as client:
         reply = client.post('/api/agent/connect',
-                            headers={'X-Operon-Bridge': app.state.bridge.secret},
+                            headers={'X-OperonSI-Bridge': app.state.bridge.secret},
                             json={'name': 'updates-test', 'scopes': ['plugins']})
         assert reply.status_code == 403, reply.text
         assert reply.json()['code'] == 'auth_scope_forbidden'

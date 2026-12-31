@@ -9,7 +9,7 @@ from ._matrix_common import matrix, projection
 
 
 class TruncatedSvdStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'truncated_svd.TruncatedSvdStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

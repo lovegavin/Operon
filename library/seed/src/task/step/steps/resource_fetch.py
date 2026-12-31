@@ -54,7 +54,7 @@ def _target_root(resource: Resource, root: str | None) -> Path:
         return Path(str(os.environ[resource.env])).expanduser()
     if resource.roots:
         return Path(resource.roots[0]).expanduser()
-    return Path.home() / ".local" / "share" / "operon" / "resources" / resource.id
+    return Path.home() / ".local" / "share" / "operonsi" / "resources" / resource.id
 
 
 def _safe_destination(root: Path, relative: str) -> Path:
@@ -71,7 +71,7 @@ def _safe_destination(root: Path, relative: str) -> Path:
 
 
 def _open_url(url: str, token_env: str = "") -> Any:
-    headers = {"User-Agent": "operon-resource-fetch/1.0"}
+    headers = {"User-Agent": "operonsi-resource-fetch/1.0"}
     if token_env and os.environ.get(token_env):
         headers["Authorization"] = f"Bearer {os.environ[token_env]}"
     request = urllib.request.Request(url, headers=headers)
@@ -193,7 +193,7 @@ def _sha256(path: Path) -> str:
 class ResourceFetchStep(Step):
     """Download the files of one declared large resource into its resource root."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
 
     parameters_file = "resource_fetch.ResourceFetchStep.parameters.json"
 

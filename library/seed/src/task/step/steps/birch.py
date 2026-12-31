@@ -11,7 +11,7 @@ from ._matrix_common import matrix
 
 
 class BirchStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Cluster samples with BIRCH (balanced iterative reducing and clustering)."""
     parameters_file = 'birch.BirchStep.parameters.json'
     definition = {

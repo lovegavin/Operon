@@ -46,7 +46,7 @@ _IUPAC = {
 
 class MotifScanStep(Step):
     """Count IUPAC motif occurrences per sequence."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'motif_scan.parameters.json'
     definition = {
         'protocol_revision': '1.0',

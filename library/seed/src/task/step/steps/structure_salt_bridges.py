@@ -88,7 +88,7 @@ def salt_bridges(
 
 
 class StructureSaltBridgesStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_salt_bridges.StructureSaltBridgesStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

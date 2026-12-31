@@ -11,7 +11,7 @@ from ._stats20_common import scalar_form, table
 
 
 class FleissKappaStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'fleiss_kappa.FleissKappaStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -51,13 +51,18 @@ class FleissKappaStep(Step):
             inputs[0], ctx.step_params.get("subject_dim", "subject"),
             ctx.step_params.get("category_dim", "category"), "fleiss_kappa",
         )
-        if np.any(data < 0):
-            raise StepError("fleiss_kappa: cell counts must be non-negative")
+        if np.any(data < 0) or np.any(data != np.floor(data)):
+            raise StepError("fleiss_kappa: cell counts must be non-negative integers")
         totals = data.sum(axis=1)
-        if np.any(totals <= 0) or not np.allclose(totals, totals[0]):
-            raise StepError("fleiss_kappa: every subject must have the same positive number of ratings")
+        if (min(data.shape) < 2 or np.any(totals < 2) or not np.all(totals == totals[0])
+                or (data.sum(axis=0) > 0).sum() < 2):
+            raise StepError("fleiss_kappa: need two categories and an equal number of at least two ratings per subject")
         method = ctx.step_params.get("method", "fleiss")
+        if method not in ("fleiss", "randolph"):
+            raise StepError("fleiss_kappa: unknown method")
         kappa = float(fleiss_kappa(data, method=method))
+        if not np.isfinite(kappa):
+            raise StepError("fleiss_kappa: undefined coefficient")
         form = scalar_form([kappa, len(subjects), len(categories)],
                            ["kappa", "n_subjects", "n_categories"], "fleiss_kappa")
         ctx[ctx.step_params.get("output", self.name)] = form

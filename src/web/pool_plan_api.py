@@ -6,10 +6,10 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from operon import pool_plans
-from operon.authorization import is_admin
-from operon.instruction import InstructionError, InstructionService
-from operon.plan_store import PlanError, PlanStore, strict_object
+from operonsi import pool_plans
+from operonsi.authorization import is_admin
+from operonsi.instruction import InstructionError, InstructionService
+from operonsi.plan_store import PlanError, PlanStore, strict_object
 
 
 def _response(body, status=200):

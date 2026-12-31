@@ -99,15 +99,21 @@ def _record(record_property, proof, **values):
 
     evidence = dict(proof, test_sha256=_sha(Path(__file__)), versions={
         "numpy": np.__version__, "scipy": scipy.__version__, "statsmodels": statsmodels.__version__},
-        limitations="Finite synthetic samples with selective missing cells. No assessment of test power.", **values)
+        limitations="Finite samples with selective missing cells. No assessment of test power.", **values)
     record_property("source_normality", json.dumps(evidence, allow_nan=False, sort_keys=True))
 
 
 @pytest.mark.parametrize("name", NAMES)
 @pytest.mark.parametrize("case", CASES)
 def test_source_normality_against_external_implementations(name, case, record_property):
+    _compare_normality(name, case, _fixture(name, case), record_property)
+
+
+def _compare_normality(name, case, fixture, record_property, provenance=None):
     step, proof = _source(name)
-    form, params, values = _fixture(name, case)
+    if provenance:
+        proof.update(provenance=provenance)
+    form, params, values = fixture
     before = _snapshot(form)
     ref, expected, meta = _reference(name, params, values)
     expected_log = _log(name, expected, params)
@@ -134,19 +140,11 @@ def test_source_normality_against_external_implementations(name, case, record_pr
     assert all(np.isfinite(d) for d in [*deviations.values(), *log_errors.values()])
     different = {k for k, d in deviations.items() if d > FORM_ATOL}
     different_log = {k for k, d in log_errors.items() if d > LOG_ATOL}
-    opposite = None
-    if name in ("agostino_test", "anscombe_test") and params["alternative"] in ("less", "greater"):
-        opposite = "less" if params["alternative"] == "greater" else "greater"
-        _, reversed_tail, _ = _reference(name, dict(params, alternative=opposite), values)
-        assert different == different_log == {"p_value"}
-        assert abs(actual["p_value"] - reversed_tail["p_value"]) <= FORM_ATOL
-        assert abs(log["p_value"] - reversed_tail["p_value"]) <= LOG_ATOL
-    else:
-        assert not different and not different_log
+    assert not different and not different_log
     _record(record_property, proof, case=case, inputs=[before], parameters=params, reference=ref,
             expected=expected, expected_log=expected_log, output=output, log=log, absolute_error=deviations,
             log_error=log_errors, tolerance=dict(form=FORM_ATOL, log=LOG_ATOL), finite_samples=len(values),
-            matches_opposite_tail=opposite, conclusion="differs" if opposite else "matched")
+            conclusion="matched")
 
 
 @pytest.mark.parametrize("name", NAMES)

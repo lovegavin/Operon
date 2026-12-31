@@ -27,7 +27,7 @@ from src.core.forms.metadata import project_metadata
 
 class LogTransformStep(Step):
     """Apply log_base(x + pseudocount) elementwise."""
-    provider = 'operon-expression'
+    provider = 'operonsi-expression'
     parameters_file = 'log_transform.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -64,7 +64,7 @@ class LogTransformStep(Step):
         out_name = ctx.step_params.get("output", self.name)
 
         base_value = _resolve_base(base)
-        if pseudocount <= 0:
+        if not np.isfinite(pseudocount) or pseudocount <= 0:
             raise StepError(
                 f"log_transform: pseudocount must be > 0, "
                 f"got {pseudocount}"
@@ -78,12 +78,16 @@ class LogTransformStep(Step):
         else:
             missing = data == missing_code
 
-        shifted = data + pseudocount
-        with np.errstate(invalid="ignore", divide="ignore"):
-            transformed = np.log(shifted) / np.log(base_value)
-
-        transformed = np.where(missing, np.nan, transformed)
-        transformed = transformed.astype(np.float32)
+        if np.any(~missing & (data <= -pseudocount)):
+            raise StepError("log_transform: shifted values must be positive")
+        # Preserve small increments instead of rounding the shifted input to one.
+        observed = np.where(missing, np.nan, data)
+        with np.errstate(over="ignore", invalid="ignore"):
+            ratio = observed / pseudocount
+            logged = np.log1p(ratio) + np.log(pseudocount)
+        large = np.isposinf(ratio)
+        logged[large] = np.log(observed[large]) + np.log1p(pseudocount / observed[large])
+        transformed = logged / np.log(base_value)
 
         info, axis_info = project_metadata(form, derived=True)
         info.update(missing_code=np.nan, representation="log_transform")
@@ -96,8 +100,8 @@ class LogTransformStep(Step):
         )
 
         finite = transformed[np.isfinite(transformed)]
-        finite_after = transformed[np.isfinite(transformed)]
-        finite_before = data[np.isfinite(data)]
+        finite_after = finite
+        finite_before = data[~missing & np.isfinite(data)]
 
         def _stats(arr):
             if arr.size == 0:
@@ -166,7 +170,7 @@ def _resolve_base(base) -> float:
         raise StepError(
             f"log_transform: base must be a number or 'e', got {base!r}"
         ) from exc
-    if base_f <= 0 or base_f == 1:
+    if not np.isfinite(base_f) or base_f <= 0 or base_f == 1:
         raise StepError(
             f"log_transform: base must be > 0 and != 1, got {base_f}"
         )

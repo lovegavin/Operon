@@ -12,8 +12,8 @@ import time
 
 import pytest
 
-from operon import root_modules
-from operon.assets import blob_store
+from operonsi import root_modules
+from operonsi.assets import blob_store
 
 
 CONTENT = b"region,amount\nA,5\nB,4\n"
@@ -118,7 +118,7 @@ def test_failed_removal_keeps_the_installed_file_and_all_registrations(library, 
 _PAUSE = """
 from pathlib import Path
 import sys, os, time
-from operon.assets import blob_store
+from operonsi.assets import blob_store
 root, digest, phase = sys.argv[1:]
 data = Path(root)
 blob = data / "assets/blobs" / digest
@@ -152,7 +152,7 @@ pause("completed")
 def test_termination_never_leaves_a_live_registration_pointing_at_removed_bytes(library, phase, record_property):
     data, source, blob, second, mode = library
     command = [sys.executable, "-B", "-c", _PAUSE, str(data), DIGEST, phase]
-    env = {key: value for key, value in os.environ.items() if not key.startswith("OPERON_")}
+    env = {key: value for key, value in os.environ.items() if not key.startswith("OPERONSI_")}
     with subprocess.Popen(command, cwd=Path(__file__).resolve().parents[1], env=env,
                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL) as child:
         try:

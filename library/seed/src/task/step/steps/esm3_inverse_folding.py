@@ -96,7 +96,7 @@ def design_rows(sequences: list[str], native: str) -> list[dict]:
 
 
 class Esm3InverseFoldingStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "esm3_inverse_folding.Esm3InverseFoldingStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from operon.env_worker import Context
+from operonsi.env_worker import Context
 
 
 def test_context_exposes_the_run_directory(tmp_path):

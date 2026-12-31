@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from operon import cli, tree_cli
-from operon.documents import CommandError
-from operon.tree_registry import (
+from operonsi import cli, tree_cli
+from operonsi.documents import CommandError
+from operonsi.tree_registry import (
     TreeRegistry,
     compute_tree_fp_v3,
     installed_timestamp,

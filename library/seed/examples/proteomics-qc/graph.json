@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Proteomics digest and coverage",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/proteomics_qc",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/proteomics_qc",
     "nodes": [
       {
         "id": "proteins",
@@ -31,7 +31,7 @@
         "id": "protein_digest_1",
         "kind": "operator",
         "operator": "protein_digest",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Protein digest",
         "position": {
@@ -54,7 +54,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -79,7 +79,7 @@
         "id": "peptide_mass_3",
         "kind": "operator",
         "operator": "peptide_mass",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Peptide mass and m/z",
         "position": {
@@ -99,7 +99,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -124,7 +124,7 @@
         "id": "peptide_coverage_5",
         "kind": "operator",
         "operator": "peptide_coverage",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Peptide coverage",
         "position": {
@@ -145,7 +145,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

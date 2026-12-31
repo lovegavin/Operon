@@ -18,6 +18,8 @@ def frame_matrix(
     """Decode a table into sample labels and a numeric matrix."""
     frame = table_frame(form, sample_dim, feature_dim, label)
     if columns:
+        if len(set(columns)) != len(columns):
+            raise StepError(f"{label}: duplicate feature selection")
         missing = [name for name in columns if name not in frame.columns]
         if missing:
             raise StepError(f"{label}: columns not found: {missing}")
@@ -41,7 +43,7 @@ def aligned_matrices(
     feature_b: str,
     label: str,
 ):
-    """Align two tables on common sample names and drop incomplete rows."""
+    """Align and center complete, column-scaled rows for canonical correlation."""
     samples_a, names_a, matrix_a = frame_matrix(
         form_a, sample_dim, feature_a, label
     )
@@ -59,10 +61,12 @@ def aligned_matrices(
     Y = Y[valid]
     if X.shape[0] < 3:
         raise StepError(f"{label}: fewer than three finite shared samples")
-    if X.shape[1] > X.shape[0] or Y.shape[1] > Y.shape[0]:
-        raise StepError(f"{label}: fewer samples than variables")
-    if np.linalg.matrix_rank(X) < X.shape[1]:
-        raise StepError(f"{label}: first matrix is rank deficient")
-    if np.linalg.matrix_rank(Y) < Y.shape[1]:
-        raise StepError(f"{label}: second matrix is rank deficient")
+    for side, matrix in (("first", X), ("second", Y)):
+        if matrix.shape[1] >= matrix.shape[0]:
+            raise StepError(f"{label}: need more samples than variables")
+        scales = np.max(np.abs(matrix), axis=0)
+        matrix /= np.where(scales > 0, scales, 1.)
+        matrix -= matrix.mean(axis=0)
+        if np.linalg.matrix_rank(matrix) < matrix.shape[1]:
+            raise StepError(f"{label}: centered {side} matrix is rank deficient")
     return names_a, names_b, X, Y

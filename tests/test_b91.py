@@ -9,7 +9,7 @@ from src.core import Form
 pytest.importorskip("torch")
 pytest.importorskip("transformers")
 
-WEIGHTS = Path(os.path.expanduser("~/.cache/operon-weights/NTv2-50M"))
+WEIGHTS = Path(os.path.expanduser("~/.cache/operonsi-weights/NTv2-50M"))
 if not (WEIGHTS / "config.json").is_file():
     pytest.skip("Nucleotide Transformer weights are not available", allow_module_level=True)
 

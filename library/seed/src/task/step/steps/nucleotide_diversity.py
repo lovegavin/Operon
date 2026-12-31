@@ -40,7 +40,7 @@ COLUMNS = ["start", "end", "n_variants", "n_bases", "pi", "pi_per_site",
 
 
 class NucleotideDiversityStep(Step):
-    provider = 'operon-genetics'
+    provider = 'operonsi-genetics'
     parameters_file = 'nucleotide_diversity.NucleotideDiversityStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

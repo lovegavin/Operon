@@ -39,7 +39,7 @@ def main() -> int:
     version = args.version or json.loads(args.release.read_text(encoding="utf-8"))["version"]
     index = json.loads(args.index.read_text(encoding="utf-8"))
 
-    from operon.application import Application
+    from operonsi.application import Application
     from src.web.operator_catalog import catalog_from_descriptors
     from src.web.parameters import export_bundle
     from src.web.profile import make_settings
@@ -52,7 +52,7 @@ def main() -> int:
     data_dir.mkdir(parents=True, exist_ok=True)
     if True:
         settings = make_settings(ROOT, ROOT / "frontend/dist", workspace=ROOT, data_dir=data_dir)
-        packages = json.loads((ROOT / "library/seed/operon/builtin_packages.json").read_text(encoding="utf-8"))
+        packages = json.loads((ROOT / "library/seed/operonsi/builtin_packages.json").read_text(encoding="utf-8"))
         descriptors = [d for pkg in packages["packages"] for d in pkg.get("descriptors", [])]
         application = Application(settings, catalog=catalog_from_descriptors(descriptors))
         for record in index.get("routes", []):
@@ -68,10 +68,10 @@ def main() -> int:
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
         checksums.append(f"{digest}  routes/{target.name}")
     readme = [
-        f"# Operon route library v{version}",
+        f"# OperonSI route library v{version}",
         "",
         "Import one bundle at a time in Studio: File -> Import workflow bundle or JSON,",
-        "or with the CLI: operon graph open <key>.operon.zip.",
+        "or with the CLI: operonsi graph open <key>.operon.zip.",
         "",
         "Each bundle keeps its source paths relative to the builtin route workspace;",
         "point the Source nodes at your own files after import.",
@@ -82,7 +82,7 @@ def main() -> int:
     readme += [f"| {name} | routes/{key}.operon.zip |" for key, name, _ in sorted(written)]
     readme_text = "\n".join(readme) + "\n"
 
-    archive = args.output / f"Operon-Routes-v{version}.zip"
+    archive = args.output / f"OperonSI-Routes-v{version}.zip"
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
         bundle.writestr("README.md", readme_text)
         bundle.writestr("SHA256SUMS.txt", "\n".join(checksums) + "\n")

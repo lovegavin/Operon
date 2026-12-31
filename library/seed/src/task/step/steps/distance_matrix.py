@@ -62,7 +62,7 @@ _METRICS = (
 
 class DistanceMatrixStep(Step):
     """Pairwise distance matrix along one axis."""
-    provider = 'operon-microbiome'
+    provider = 'operonsi-microbiome'
     parameters_file = 'distance_matrix.parameters.json'
     definition = {
         'protocol_revision': '1.0',

@@ -40,7 +40,7 @@ def _overlaps_any(starts, ends, query_starts, query_ends):
 class IntervalJaccardStep(Step):
     """Compare two interval sets with Jaccard and reciprocal coverage."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "interval_jaccard.parameters.json"
 
     definition = {

@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from operon.engine.artifacts import ArtifactCommitter
-from operon.engine.contracts import PoolSpec
-from operon.engine.retention import QuotaExceeded, RetentionManager
-from operon.engine.state import StateStore
+from operonsi.engine.artifacts import ArtifactCommitter
+from operonsi.engine.contracts import PoolSpec
+from operonsi.engine.retention import QuotaExceeded, RetentionManager
+from operonsi.engine.state import StateStore
 
 
 def setup(tmp_path, *, state='running'):

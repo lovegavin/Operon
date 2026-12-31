@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Assembly NGx and length-profile QC",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/assembly_ngx_qc",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/assembly_ngx_qc",
     "nodes": [
       {
         "id": "ecoli",
@@ -53,7 +53,7 @@
         "id": "assembly_ngx_metrics_1",
         "kind": "operator",
         "operator": "assembly_ngx_metrics",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Assembly NGx and auN metrics",
         "position": {
@@ -74,7 +74,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -99,7 +99,7 @@
         "id": "assembly_ngx_curve_3",
         "kind": "operator",
         "operator": "assembly_ngx_curve",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Assembly Nx curve",
         "position": {
@@ -120,7 +120,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -145,7 +145,7 @@
         "id": "assembly_length_bins_5",
         "kind": "operator",
         "operator": "assembly_length_bins",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Contig length bins",
         "position": {
@@ -165,7 +165,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -238,7 +238,7 @@
     "params": {},
     "runtime": {},
     "manifest_extra": {
-      "format": "operon.task",
+      "format": "operonsi.task",
       "schema_version": 1
     },
     "plugin_lock": {}

@@ -2,8 +2,8 @@
 import numpy as np
 
 from extension_fixtures import bound_fixture
-from operon_sdk import Form, Operator, port
-from operon_sdk.testing import run_operator
+from operonsi_sdk import Form, Operator, port
+from operonsi_sdk.testing import run_operator
 from src.reader.readers.npy_reader import NpyReader
 
 

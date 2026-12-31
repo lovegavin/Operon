@@ -7,10 +7,9 @@ import math
 import numpy as np
 
 from src.core.errors import StepError
-from src.core.forms.form import Form
 from src.task.step.base import Step
 
-from ._b82_common import column, row_names, table
+from ._b82_common import data_table, table
 
 
 class HiddenMarkovViterbiStep(Step):
@@ -24,17 +23,34 @@ class HiddenMarkovViterbiStep(Step):
 
     def run(self, ctx, inputs):
         params = ctx.step_params
-        obs_form, trans_form, emit_form = inputs[0], inputs[1], inputs[2]
-        obs = column(obs_form, obs_form.data.shape[1] - 1).astype(int)
-        trans = np.asarray(trans_form.data, dtype=np.float64)
-        emit = np.asarray(emit_form.data, dtype=np.float64)
-        if trans.ndim != 2 or trans.shape[0] != trans.shape[1]:
+        observations, _, _ = data_table(inputs[0], params)
+        trans, state_names, dest = data_table(inputs[1], params)
+        emit, emit_names, symbols_by_column = data_table(inputs[2], params)
+        states = len(state_names)
+        if trans.shape[1] != states:
             raise StepError("transition table must be square")
-        states = trans.shape[0]
-        if emit.ndim != 2 or emit.shape[0] != states:
+        if emit.shape[0] != states:
             raise StepError("emission table must have one row per state")
-        log_trans = np.log(np.clip(trans, 1e-12, None))
-        log_emit = np.log(np.clip(emit, 1e-12, None))
+        if set(state_names) != set(dest) or set(emit_names) != set(state_names):
+            raise StepError("state labels must match")
+        trans = trans[:, [dest.index(s) for s in state_names]]
+        emit = emit[[emit_names.index(s) for s in state_names]]
+        codes = [str(i) for i in range(emit.shape[1])]
+        if set(codes) == set(symbols_by_column):
+            emit = emit[:, [symbols_by_column.index(code) for code in codes]]
+        symbols = observations[:, -1]
+        if not np.isfinite(symbols).all() or (symbols != np.floor(symbols)).any():
+            raise StepError("symbols must be integers")
+        if (symbols < 0).any() or (symbols >= emit.shape[1]).any():
+            raise StepError("symbol outside emission table")
+        obs = symbols.astype(int)
+        for name, matrix in (("transition", trans), ("emission", emit)):
+            if (not np.isfinite(matrix).all() or (matrix < 0).any() or (matrix > 1).any()
+                    or not np.allclose(matrix.sum(axis=1), 1, rtol=0, atol=1e-12)):
+                raise StepError(f"invalid {name} probabilities")
+        with np.errstate(divide="ignore"):
+            log_trans = np.log(trans)
+            log_emit = np.log(emit)
         log_start = np.full(states, -math.log(states))
         n = int(obs.size)
         delta = log_start + log_emit[:, obs[0]]
@@ -43,13 +59,14 @@ class HiddenMarkovViterbiStep(Step):
             candidates = delta[:, None] + log_trans
             back[t] = np.argmax(candidates, axis=0)
             delta = candidates[back[t], np.arange(states)] + log_emit[:, obs[t]]
+        if not np.isfinite(delta).any():
+            raise StepError("no positive probability path")
         path = np.zeros(n, dtype=int)
         path[-1] = int(np.argmax(delta))
         for t in range(n - 1, 0, -1):
             path[t - 1] = back[t, path[t]]
         rows = []
         entry = []
-        total = float(np.max(delta))
         for t in range(n):
             entry.append("t{}".format(t))
             rows.append([float(t), float(path[t]), float(log_emit[path[t], obs[t]])])

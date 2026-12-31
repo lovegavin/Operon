@@ -62,7 +62,7 @@ _KNOWN_STATS = (
 
 class ReduceAxisStep(Step):
     """Reduce one axis of a form to summary statistics."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'reduce_axis.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -155,7 +155,7 @@ class ReduceAxisStep(Step):
         ]
         stacked = np.stack(computed, axis=-1)
         out_shape = original_shape[:-1] + (len(stats),)
-        out_data = stacked.reshape(out_shape).astype(np.float32)
+        out_data = stacked.reshape(out_shape)
 
         out_dims = [d for d in form.dims if d != dim] + ["statistic"]
         out_labels = {

@@ -4,13 +4,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.contracts import ContractError
-from operon.contracts.base import sha256_hex
-from operon.contracts.run_plan import EnvironmentRequirement, TargetSpec
-from operon.environment_store.service import EnvironmentStore
-from operon.environment_store.verification import inventory
-from operon.execution.codecs import file_reference, validate_reference
-from operon.execution.adapters.command import CommandInvocationAdapter, resolve_argv
+from operonsi.contracts import ContractError
+from operonsi.contracts.base import sha256_hex
+from operonsi.contracts.run_plan import EnvironmentRequirement, TargetSpec
+from operonsi.environment_store.service import EnvironmentStore
+from operonsi.environment_store.verification import inventory
+from operonsi.execution.codecs import file_reference, validate_reference
+from operonsi.execution.adapters.command import CommandInvocationAdapter, resolve_argv
 
 
 def generation(tmp_path):
@@ -24,7 +24,7 @@ def generation(tmp_path):
     key = sha256_hex(identity)
     root = store.root / 'generations' / key
     (root / 'payload').mkdir(parents=True)
-    manifest = {'format': 'operon.environment-generation', 'schema_version': 1,
+    manifest = {'format': 'operonsi.environment-generation', 'schema_version': 1,
                 'generation_id': key, 'identity': identity, 'files': files,
                 'requirement_digest': sha256_hex(requirement),
                 'requirement': requirement.model_dump(mode='json'), 'content_digest': sha256_hex(files)}

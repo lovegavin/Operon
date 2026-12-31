@@ -27,12 +27,12 @@ def test_no_shortcuts_requires_silent_and_only_uses_embedded_payload(tmp_path):
     root = tmp_path / "安装 目录"
     for flags in [("--no-shortcuts",), ("--silent", "--no-shortcut"), ("--silent", "--admin-user")]:
         assert run(program, "--install-root", root, *flags).returncode == 2
-    log = tmp_path / "operon-setup.log"
+    log = tmp_path / "operonsi-setup.log"
     assert not log.exists()
     assert run(program, "--install-root", root, "--silent", "--no-shortcuts").returncode == 10
     lines = log.read_text(encoding="utf-8-sig")
     assert str(root) in lines and "payload missing" in lines and "launchers:" not in lines
-    assert not root.exists() and not list(tmp_path.glob("operon-setup-*"))
+    assert not root.exists() and not list(tmp_path.glob("operonsi-setup-*"))
 
 
 def test_account_setup_reads_current_build_and_real_owner_after_rollback(tmp_path):
@@ -40,7 +40,7 @@ def test_account_setup_reads_current_build_and_real_owner_after_rollback(tmp_pat
     (tmp_path / "Probe.cs").write_text(r"""
 using System;
 using System.IO;
-using OperonSetup;
+using OperonSISetup;
 
 static class Probe {
     static int Main(string[] args) {
@@ -66,7 +66,7 @@ static class Probe {
         return (tmp_path / "result.txt").read_text(encoding="utf-8-sig").splitlines()
 
     assert read() == ["none", "False"]
-    record = dict(schema="installation/1", product="operon", version="1.0.0", build=7)
+    record = dict(schema="installation/1", product="operonsi", version=setup.PRODUCT, build=7)
     accounts.write_text('{"accounts":{"owner":{"role":"admin"}}}')
     current.write_text(json.dumps(record))
     assert read() == [str(root / "releases/7"), "False"]
@@ -87,7 +87,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Windows.Forms;
-using OperonSetup;
+using OperonSISetup;
 
 static class Probe {
     [STAThread]
@@ -135,7 +135,7 @@ using System.Reflection;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
-using OperonSetup;
+using OperonSISetup;
 
 static class Probe {
     const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -223,13 +223,13 @@ static class Probe {
 """, encoding="utf-8")
     program = tmp_path / "probe.exe"
     setup._compile(tmp_path, "Setup.cs", program, *REFERENCES, "/main:Probe", "Probe.cs")
-    old = tmp_path / "operon-setup.log"
+    old = tmp_path / "operonsi-setup.log"
     old.write_bytes(b"previous setup")
     roots = [tmp_path / "安装 甲", tmp_path / "安装 乙"]
     assert run(program, *roots).returncode == 0
     assert not any(root.exists() for root in roots)
     first, second, account, blocked, worker = json.loads((tmp_path / "attempts.json").read_bytes())
-    logs = {p: p.read_text(encoding="utf-8-sig") for p in tmp_path.glob("operon-setup-*.log")}
+    logs = {p: p.read_text(encoding="utf-8-sig") for p in tmp_path.glob("operonsi-setup-*.log")}
     evidence = {"attempts": [], "account": account, "sentinel": old.exists() and old.read_bytes() == b"previous setup",
                 "log_count": len(logs), "retry_unwritable": blocked["retry"],
                 "unwritable": blocked["text"].replace(str(tmp_path), "<temp>")}

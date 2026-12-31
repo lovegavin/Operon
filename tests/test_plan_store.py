@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from operon.plan_store import MAX_PLAN_BYTES, PlanError, PlanStore, parse_plan_id, plan_sha256
+from operonsi.plan_store import MAX_PLAN_BYTES, PlanError, PlanStore, parse_plan_id, plan_sha256
 from pool_history import BASE, history, snapshot
 
 TREE = "tf-0123456789abcdef0123456789abcdef"

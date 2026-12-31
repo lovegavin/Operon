@@ -13,7 +13,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class GrubbsTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Grubbs (extreme studentized deviate) test for one outlier.
 
     The most extreme observation (largest absolute deviation from the sample
@@ -98,8 +98,6 @@ class GrubbsTestStep(Step):
             t_value = np.sqrt(n * (n - 2.0) * g_value ** 2 / denominator)
             p_one = min(1.0, n * float(stats.t.sf(t_value, n - 2)))
         p_value = 2.0 * p_one if two_sided else p_one
-        if two_sided and p_value > 1.0:
-            p_value = 2.0 - p_value
         p_value = min(max(float(p_value), 0.0), 1.0)
 
         out = scalar_form(

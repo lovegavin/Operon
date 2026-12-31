@@ -5,10 +5,10 @@ from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
-from operon.application import Application
-from operon import environment_install
-from operon.headless import create_headless_app
-from operon.user_config import UserConfig
+from operonsi.application import Application
+from operonsi import environment_install
+from operonsi.headless import create_headless_app
+from operonsi.user_config import UserConfig
 from src.web.service import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,14 +40,14 @@ def test_start_isolated_environments_repairs_dependencies(tmp_path, monkeypatch)
 
 def test_local_prepare_accepts_dependencies_and_repair_route(tmp_path, monkeypatch):
     monkeypatch.setenv('PYTHONUTF8', '1')
-    monkeypatch.setenv('OPERON_REGISTRY_MAINTENANCE', '1')
+    monkeypatch.setenv('OPERONSI_REGISTRY_MAINTENANCE', '1')
     settings = Settings(tmp_path, tmp_path / '.studio', tmp_path / 'ui', testing=True,
                         code_root=ROOT)
     app = create_headless_app(settings)
     with TestClient(app, base_url='http://127.0.0.1') as client:
         def connect():
             return client.post('/api/agent/connect',
-                               headers={'X-Operon-Bridge': app.state.bridge.secret},
+                               headers={'X-OperonSI-Bridge': app.state.bridge.secret},
                                json={'name': 'environment-gap-test', 'scopes': ['context', 'plugins']})
 
         denied = connect()

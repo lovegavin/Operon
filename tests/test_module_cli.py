@@ -1,7 +1,7 @@
-"""Tests for manifest-driven module commands (``operon <module> <command>``).
+"""Tests for manifest-driven module commands (``operonsi <module> <command>``).
 
 Every test uses its own temporary root directory, so the suite never touches
-the real ``~/.operon`` state.
+the real ``~/.operonsi`` state.
 """
 
 import contextlib
@@ -14,8 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from operon import module_cli, root_cli, root_modules
-from operon.mailbox import PLAN_TYPES
+from operonsi import module_cli, root_cli, root_modules
+from operonsi.mailbox import PLAN_TYPES
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SESSION = {"username": "admin", "role": "admin", "token": "test-token"}
@@ -34,7 +34,7 @@ def write_manifest(root, module, version, summary="Demo module.", commands=None)
     directory = Path(root) / "modules" / module / version
     directory.mkdir(parents=True, exist_ok=True)
     manifest = {
-        "schema": "operon.module/1",
+        "schema": "operonsi.module/1",
         "id": module,
         "version": version,
         "protocol": 1,
@@ -122,7 +122,7 @@ def test_discover_finds_every_builtin_module(tmp_path):
     assert set(catalog) == {entry["name"] for entry in root_modules.MODULES}
     assert set(catalog) == {"library-installer", "library-build", "asset", "graph", "capsule", "run", "env"}
     manifest = catalog["library-installer"]["1"]
-    assert manifest["schema"] == "operon.module/1"
+    assert manifest["schema"] == "operonsi.module/1"
     assert manifest["protocol"] == 1
     assert [command["name"] for command in manifest["commands"]] == [
         "install", "deploy-assets", "list", "uninstall", "fetch-assets", "verify-assets", "fetch-status", "search",
@@ -161,7 +161,7 @@ def test_runtime_manifest_overrides_and_adds_versions(tmp_path):
 def test_manifest_validation_rejects_bad_schema(tmp_path):
     directory = write_manifest(tmp_path, "demo", "1")
     document = json.loads((directory / "module.json").read_text(encoding="utf-8"))
-    document["schema"] = "operon.module/2"
+    document["schema"] = "operonsi.module/2"
     with pytest.raises(module_cli.ModuleError) as error:
         module_cli.validate_manifest(document, module="demo", version="1")
     assert error.value.code == "manifest_invalid"
@@ -332,7 +332,7 @@ def test_help_manifest_lists_modules_and_runtime_commands(tmp_path):
     with contextlib.redirect_stdout(out):
         assert module_cli.help_manifest(tmp_path) == 0
     text = out.getvalue()
-    assert "Operon modules:" in text
+    assert "OperonSI modules:" in text
     assert "library-installer" in text
     assert "library-build" in text
     assert "slot-installer" not in text and "slot-build" not in text
@@ -447,7 +447,7 @@ def test_entry_rejects_retired_and_keeps_library_ticket(module, code, error, tmp
         [
             sys.executable,
             "-m",
-            "operon",
+            "operonsi",
             "--root",
             str(root),
             module,
@@ -471,7 +471,7 @@ def test_entry_keeps_legacy_for_unknown_command(tmp_path):
         [
             sys.executable,
             "-m",
-            "operon",
+            "operonsi",
             "--root",
             str(tmp_path),
             "definitely-not-a-module",

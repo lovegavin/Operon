@@ -71,7 +71,7 @@ def run_masked_designer(params: dict, structure: Path, chain_text: str, payload:
         raise StepError("proteinmpnn_masked_design: device must be 'cpu' or 'cuda'")
 
     python = str(params.get("python_executable") or "") or environment_python("proteinmpnn") or sys.executable
-    out_dir = Path(tempfile.mkdtemp(prefix="operon-mpnn-masked-"))
+    out_dir = Path(tempfile.mkdtemp(prefix="operonsi-mpnn-masked-"))
     fixed_path = out_dir / "fixed_positions.jsonl"
     fixed_path.write_text(json.dumps(payload), encoding="utf-8")
     command = [
@@ -126,7 +126,7 @@ def run_masked_designer(params: dict, structure: Path, chain_text: str, payload:
 
 
 class ProteinmpnnMaskedDesignStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "proteinmpnn_masked_design.ProteinmpnnMaskedDesignStep.parameters.json"
 
     definition: dict[str, Any] = {

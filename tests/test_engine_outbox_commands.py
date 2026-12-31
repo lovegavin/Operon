@@ -1,10 +1,10 @@
 """Outbox command handling: no dead 'dispatch' rows, unknown commands are retired."""
 import sqlite3
 
-from operon.engine.contracts import PoolSpec
-from operon.engine.coordinator import Coordinator
-from operon.engine.executor import ExecutionResult
-from operon.engine.state import StateStore
+from operonsi.engine.contracts import PoolSpec
+from operonsi.engine.coordinator import Coordinator
+from operonsi.engine.executor import ExecutionResult
+from operonsi.engine.state import StateStore
 
 
 class InstantExecutor:

@@ -59,13 +59,13 @@ def _optional(entry: dict) -> set[str]:
 
 
 def _declared():
-    path = ROOT / 'library/seed/operon/environments.json'
+    path = ROOT / 'library/seed/operonsi/environments.json'
     data = json.loads(path.read_text(encoding='utf-8'))
     return data['environments']
 
 
 def _required():
-    path = ROOT / 'library/seed/operon/builtin_packages.json'
+    path = ROOT / 'library/seed/operonsi/builtin_packages.json'
     index = json.loads(path.read_text(encoding='utf-8'))
     union: dict[str, set[str]] = {}
     for package in index['packages']:

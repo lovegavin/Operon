@@ -7,10 +7,10 @@ from threading import Event
 
 import pytest
 
-from operon import command_tasks, mcp_server
-from operon.mailbox import Mailbox
-from operon.receipts import ReceiptError, ReceiptStore
-from operon.root_loop import RootLoop
+from operonsi import command_tasks, mcp_server
+from operonsi.mailbox import Mailbox
+from operonsi.receipts import ReceiptError, ReceiptStore
+from operonsi.root_loop import RootLoop
 from test_root_cli import invoke
 from test_web_tasks import _build, _client_and_accounts, _headers, _wait
 

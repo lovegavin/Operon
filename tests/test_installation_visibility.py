@@ -12,15 +12,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_bootstrap_reports_the_current_version_directory(tmp_path):
-    app = tmp_path / 'Operon Studio'
+    app = tmp_path / 'OperonSI Studio'
     version = app / 'versions' / '6.0.0-abc123'
     version.mkdir(parents=True)
-    (app / 'operon-install.json').write_text(json.dumps({
+    (app / 'operonsi-install.json').write_text(json.dumps({
         'schema_version': 1, 'isolated': True, 'profile_id': 'a' * 32,
-        'product': 'Operon', 'home': str(tmp_path / 'home')}), encoding='utf-8')
+        'product': 'OperonSI', 'home': str(tmp_path / 'home')}), encoding='utf-8')
     (app / 'data').mkdir()
     (app / 'data' / 'installation.json').write_text(json.dumps({
-        'owner': 'Operon Studio', 'version': '6.0.0',
+        'owner': 'OperonSI Studio', 'version': '6.0.0',
         'current': 'versions/6.0.0-abc123'}), encoding='utf-8')
 
     settings = Settings(version / 'workspace', version / 'workspace' / '.studio', version / 'frontend',

@@ -207,7 +207,7 @@ def test_newick_parser_reports_empty_text_and_trailing_tokens():
 
 # --------------------------------------------------------------- group 7
 def test_nucleotide_transformer_names_the_weights_path(tmp_path, monkeypatch):
-    monkeypatch.delenv("OPERON_NT_WEIGHTS", raising=False)
+    monkeypatch.delenv("OPERONSI_NT_WEIGHTS", raising=False)
     missing = tmp_path / "sample.pdb"
     message = raises_value_error(
         lambda: resolve_weights(str(missing), "nucleotide_transformer_embedding"),
@@ -216,7 +216,7 @@ def test_nucleotide_transformer_names_the_weights_path(tmp_path, monkeypatch):
         "sample.pdb",
         str(missing / "config.json"),
     )
-    assert "OPERON_NT_WEIGHTS" in message
+    assert "OPERONSI_NT_WEIGHTS" in message
     raises_value_error(
         lambda: embed(["ACGT"], str(missing), operator="nucleotide_transformer_variant_effect"),
         "nucleotide_transformer_variant_effect",

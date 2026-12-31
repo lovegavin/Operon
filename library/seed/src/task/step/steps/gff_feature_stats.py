@@ -41,7 +41,7 @@ _STAT_LABELS = (
 
 class GffFeatureStatsStep(Step):
     """Per-feature-type length and count statistics for GFF3/GTF."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'gff_feature_stats.parameters.json'
     definition = {
         'protocol_revision': '1.0',

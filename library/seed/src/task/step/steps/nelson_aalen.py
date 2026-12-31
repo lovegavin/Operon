@@ -11,7 +11,7 @@ from ._ext_common import make_form
 
 
 class NelsonAalenStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'nelson_aalen.NelsonAalenStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

@@ -13,7 +13,7 @@ from src.task.step.steps._annot_common import (matrix_form, numeric, row_names,
 
 
 class AnnotationOverlapCheckStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "annotation_overlap_check.AnnotationOverlapCheckStep.parameters.json"
 
     definition = {

@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from operon.installation import installed_root, library_root, stable_root
+from operonsi.installation import installed_root, library_root, stable_root
 
 
 def _legacy_library(version: Path, name: str = "imported-1") -> Path:

@@ -11,7 +11,7 @@ from ._sequence_common import PROTEIN_MAP, decode_sequences, translate_sequence
 
 
 class TranslateStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'translate.TranslateStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

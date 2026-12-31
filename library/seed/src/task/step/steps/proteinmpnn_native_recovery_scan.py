@@ -88,7 +88,7 @@ def recovery_rows(native: str, designs: list[str]) -> list[dict]:
 class ProteinmpnnNativeRecoveryScanStep(Step):
     """Report per-position native recovery across ProteinMPNN designs."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "proteinmpnn_native_recovery_scan.ProteinmpnnNativeRecoveryScanStep.parameters.json"
 
     @classmethod
@@ -140,7 +140,7 @@ class ProteinmpnnNativeRecoveryScanStep(Step):
         if inputs:
             params['structure_path'] = _port_inputs.structure(inputs[0], params.get('structure_path'), self.name)
         structure = Path(str(params.get("structure_path") or "")).expanduser()
-        repo = Path(str(params.get("proteinmpnn_path") or os.environ.get("OPERON_PROTEINMPNN_PATH") or "")).expanduser()
+        repo = Path(str(params.get("proteinmpnn_path") or os.environ.get("OPERONSI_PROTEINMPNN_PATH") or "")).expanduser()
         model = str(params.get("model_name") or "v_48_020")
         chains = str(params.get("chains") or "")
         count = int(params.get("num_seq_per_target", 16))
@@ -174,7 +174,7 @@ class ProteinmpnnNativeRecoveryScanStep(Step):
         python = str(params.get("python_executable") or "") or environment_python("proteinmpnn") or sys.executable
 
         started = time.time()
-        work = Path(tempfile.mkdtemp(prefix="operon-native-recovery-"))
+        work = Path(tempfile.mkdtemp(prefix="operonsi-native-recovery-"))
         try:
             out_dir = work / "out"
             out_dir.mkdir()

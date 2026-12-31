@@ -9,9 +9,9 @@ import tempfile
 import shutil
 import sys
 try:
-    from operon.bytecode import io_path
+    from operonsi.bytecode import io_path
 except ImportError:  # legacy application (<=3.1.0)
-    from operon.bytecode import io_path
+    from operonsi.bytecode import io_path
 from pathlib import Path
 
 import numpy as np
@@ -152,7 +152,7 @@ def stack_designs(paths: list[Path]) -> tuple[np.ndarray, dict, dict]:
 class RfdiffusionDesignStep(Step):
     """Generate protein backbones with the official RFdiffusion runner."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
 
     parameters_file = "rfdiffusion_design.RfdiffusionDesignStep.parameters.json"
 

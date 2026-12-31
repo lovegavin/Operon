@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.documents import CommandError
+from operonsi.documents import CommandError
 from src.web.models import Graph, SaveWorkflow
 from src.web.parameters import export_bundle, import_bundle
 from test_execution_resume_product import archived_job, KEY, LOCAL, PEER

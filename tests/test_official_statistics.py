@@ -16,9 +16,9 @@ import pytest
 import scipy
 from scipy import special, stats
 
-from operon.graphs.bindings import validate_declaration
-from operon.libraries.manifest import operator_entries
-from operon.libraries.package import read_library_wheel
+from operonsi.graphs.bindings import validate_declaration
+from operonsi.libraries.manifest import operator_entries
+from operonsi.libraries.package import read_library_wheel
 from scripts.build_official_library import LIBRARY, build, inspect_wheel
 from scripts.check_form_info import check_writes
 
@@ -56,7 +56,7 @@ def built(tmp_path_factory):
     files = package["files"]
     declarations = {}
     for metadata, entry, _ in operator_entries(package["manifest"], files):
-        name = metadata["operator_id"].removeprefix("operon-seed.")
+        name = metadata["operator_id"].removeprefix("operonsi-seed.")
         if name in OPERATORS:
             validate_declaration(metadata)
             assert metadata["inputs"] == {"form": "form"}
@@ -641,8 +641,8 @@ def test_asymmetric_scaling_survives_exact_translation_and_rescaling(name, dim):
 
 
 def test_frozen_iris_statistics(tmp_path, record_property, built):
-    from operon import analysis
-    from operon.libraries import install_library, uninstall_library
+    from operonsi import analysis
+    from operonsi.libraries import install_library, uninstall_library
 
     wheel, pins, _ = built
     ws = analysis.Workspace(tmp_path / "data", {"username": "alice", "created_at": "test"})

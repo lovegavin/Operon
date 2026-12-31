@@ -39,7 +39,7 @@
     },
     "reference_fasta": {
       "type": "string",
-      "x-operon-path": "workflow"
+      "x-operonsi-path": "workflow"
     },
     "assembly": {
       "type": "string",

@@ -33,7 +33,7 @@ def _repo_path(value: str) -> Path:
     if not path.is_dir():
         raise StepError(
             "ligandmpnn_score: ligandmpnn_path is required; point it at a LigandMPNN checkout, "
-            "set OPERON_LIGANDMPNN_PATH, or install the ligandmpnn resource"
+            "set OPERONSI_LIGANDMPNN_PATH, or install the ligandmpnn resource"
         )
     return path
 
@@ -95,7 +95,7 @@ def score_statistics(payload: dict) -> tuple[np.ndarray, list[str]]:
 
 
 class LigandMpnnScoreStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "ligandmpnn_score.LigandMpnnScoreStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',
@@ -192,7 +192,7 @@ class LigandMpnnScoreStep(Step):
         chains = str(params.get("chains_to_design", "")).replace(" ", "")
         output = str(params.get("output", "output"))
 
-        out_dir = Path(tempfile.mkdtemp(prefix="operon-ligandmpnn-score-"))
+        out_dir = Path(tempfile.mkdtemp(prefix="operonsi-ligandmpnn-score-"))
         environment = dict(os.environ)
         if device == "cpu":
             environment["CUDA_VISIBLE_DEVICES"] = ""

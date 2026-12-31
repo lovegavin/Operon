@@ -1,6 +1,6 @@
 """Public error codes are independent of docs/protocol/README.md."""
 
-from operon import error_codes
+from operonsi import error_codes
 
 
 def test_error_codes_are_unique_and_documented() -> None:

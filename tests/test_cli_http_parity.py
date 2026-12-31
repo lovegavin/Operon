@@ -1,7 +1,7 @@
 """CLI/HTTP parity for environment repair, install-all and resource verbs."""
 import pytest
 
-from operon import cli
+from operonsi import cli
 
 
 class FakeClient:

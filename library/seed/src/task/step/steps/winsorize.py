@@ -4,13 +4,14 @@ from __future__ import annotations
 import numpy as np
 
 from src.core import Form, StepError
+from src.core.forms.metadata import project_metadata
 from src.task.context import Context
 from src.task.step.base import Step
-from ._matrix_common import matrix
+from ._matrix_common import transform_columns
 
 
 class WinsorizeStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'winsorize.WinsorizeStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -51,17 +52,19 @@ class WinsorizeStep(Step):
         upper = float(ctx.step_params.get("upper", 95.0))
         if not 0 <= lower < upper <= 100:
             raise StepError("winsorize requires 0 <= lower < upper <= 100")
-        x, samples, features = matrix(form, ctx.step_params.get("sample_dim", "sample"), ctx.step_params.get("feature_dim", "feature"))
+        x, samples, features = transform_columns(form, ctx.step_params.get("sample_dim", "sample"), ctx.step_params.get("feature_dim", "feature"))
         lo = np.nanpercentile(x, lower, axis=0)
         hi = np.nanpercentile(x, upper, axis=0)
         out = np.clip(x, lo, hi)
         axis = form.dims.index(ctx.step_params.get("sample_dim", "sample"))
         data = np.moveaxis(out, 0, axis)
+        info, axis_info = project_metadata(form, derived=True)
+        info.update(missing_code=np.nan, transform="winsorize", lower=lower, upper=upper)
         ctx[ctx.step_params.get("output", self.name)] = Form(
             data=np.asarray(data, dtype=np.float32),
             dims=list(form.dims),
             labels={name: dict(values) for name, values in form.labels.items()},
-            info={"missing_code": np.nan, "transform": "winsorize", "lower": lower, "upper": upper},
+            info=info, axis_info=axis_info,
         )
         self._export = {"n_samples": int(x.shape[0]), "n_features": int(x.shape[1]), "lower": lower, "upper": upper}
         print(f"[{self.name}] {self._export}")

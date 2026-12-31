@@ -5,7 +5,7 @@ import {t} from './i18n';
 export function LibrarySetupGuide({busy, onImport}: {busy?: boolean; onImport: () => void}) {
   return <div className="library-empty-guide">
     <div className="modal-empty"><Package size={30}/><p>{t('尚未安装算子库')}</p></div>
-    <p>{t('全新安装的 Operon Studio 不包含算子。请先导入算子库包，再导入路线库包。')}</p>
+    <p>{t('全新安装的 OperonSI Studio 不包含算子。请先导入算子库包，再导入路线库包。')}</p>
     <ol>
       <li><strong>{t('算子库：{file}', {file: '.operon-library.zip'})}</strong>
         <span>{t('安装算子、Reader 及其声明环境。')}</span></li>

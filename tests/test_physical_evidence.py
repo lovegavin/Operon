@@ -72,17 +72,17 @@ def _excluded(audit, roots):
 
 
 def _physical_report():
-    folder = Path(os.environ["OPERON_PHYSICAL_PROOF"])
-    audit = Path(os.environ["OPERON_PHYSICAL_CASE_AUDIT"])
-    assert _hash(audit) == os.environ["OPERON_PHYSICAL_CASE_SHA256"]
-    roots = {key: Path(os.environ["OPERON_CASE_" + key.upper()]) for key in ("linux", "windows")}
+    folder = Path(os.environ["OPERONSI_PHYSICAL_PROOF"])
+    audit = Path(os.environ["OPERONSI_PHYSICAL_CASE_AUDIT"])
+    assert _hash(audit) == os.environ["OPERONSI_PHYSICAL_CASE_SHA256"]
+    roots = {key: Path(os.environ["OPERONSI_CASE_" + key.upper()]) for key in ("linux", "windows")}
     excluded = _excluded(_read(audit), roots)
     connection = _read(folder / "connection.json")
     report = _reconcile(folder, excluded, scope=CHANNEL)
     devices = _devices(folder, connection, report["endpoints"], _driver_files())
     for platform in PLATFORMS:
         assert report["endpoints"][platform]["package"]["archive_sha256"] == os.environ[
-            "OPERON_CROSS_" + platform.upper() + "_SHA256"]
+            "OPERONSI_CROSS_" + platform.upper() + "_SHA256"]
     assert report["regular"] == 30 and report["outages"] == 2 and report["failed_offline_polls"] == 4
     assert not excluded.intersection(row["run"] for row in report["jobs"])
     report.update(physical_hosts=len(devices), remote_physical_trials=report["regular"],
@@ -91,10 +91,10 @@ def _physical_report():
     return report
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_PHYSICAL_PROOF"), reason="Needs paired SSH endpoints and disjoint case audit")
+@pytest.mark.skipif(not os.getenv("OPERONSI_PHYSICAL_PROOF"), reason="Needs paired SSH endpoints and disjoint case audit")
 def test_independent_physical_evidence(record_property):
     report = _physical_report()
-    dest = Path(os.environ["OPERON_PHYSICAL_REPORT"])
+    dest = Path(os.environ["OPERONSI_PHYSICAL_REPORT"])
     _write(dest, report)
     record_property("physical_reconciliation", json.dumps(dict(sha256=_hash(dest), runs=report["regular"],
                                                                 outages=report["outages"], acceptance=False)))

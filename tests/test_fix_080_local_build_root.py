@@ -18,7 +18,7 @@ import pytest
 
 def _install_tree(tmp_path: Path) -> Path:
     root = tmp_path / "versions" / "5.12.99-abc123"
-    package = root / "runtime" / "python" / "Lib" / "site-packages" / "operon" / "remote"
+    package = root / "runtime" / "python" / "Lib" / "site-packages" / "operonsi" / "remote"
     package.mkdir(parents=True)
     (root / "library").mkdir()
     (root / "library" / "registry.json").write_text('{"libraries": []}', encoding="utf-8")
@@ -30,28 +30,28 @@ def _install_tree(tmp_path: Path) -> Path:
 def _load(module_path: Path):
     """Exec the real module body from the install path.
 
-    A source checkout can resolve ``operon.environments.code_root()``, so the
+    A source checkout can resolve ``operonsi.environments.code_root()``, so the
     stub reproduces the installed runtime where no source tree exists.
     """
-    source = Path("operon/remote/provision.py").read_text(encoding="utf-8")
-    stub = types.ModuleType("operon.environments")
+    source = Path("operonsi/remote/provision.py").read_text(encoding="utf-8")
+    stub = types.ModuleType("operonsi.environments")
 
     def code_root():  # pragma: no cover - only reached when the stub is dropped
-        raise RuntimeError("cannot locate the Operon source tree for the environment bridge")
+        raise RuntimeError("cannot locate the OperonSI source tree for the environment bridge")
 
     stub.code_root = code_root
-    previous = sys.modules.get("operon.environments")
-    sys.modules["operon.environments"] = stub
+    previous = sys.modules.get("operonsi.environments")
+    sys.modules["operonsi.environments"] = stub
     try:
-        namespace = {"__name__": "operon.remote.provision_fixture", "__file__": str(module_path)}
+        namespace = {"__name__": "operonsi.remote.provision_fixture", "__file__": str(module_path)}
         exec(compile(source, str(module_path), "exec"), namespace)
         # Call while the stub is installed: the function imports code_root lazily.
         namespace["root"] = namespace["application_root"]()
     finally:
         if previous is None:
-            sys.modules.pop("operon.environments", None)
+            sys.modules.pop("operonsi.environments", None)
         else:
-            sys.modules["operon.environments"] = previous
+            sys.modules["operonsi.environments"] = previous
     return namespace
 
 

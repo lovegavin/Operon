@@ -11,8 +11,8 @@ import numpy as np
 import pytest
 
 import influence_reference
-from operon.capsules import interpreter, validation
-from operon.libraries.manifest import operator_declaration
+from operonsi.capsules import interpreter, validation
+from operonsi.libraries.manifest import operator_declaration
 from runtime_assets import install
 from scripts import build_diagnostics_library as library
 from scripts.check_form_info import check_writes
@@ -154,7 +154,7 @@ def _prepare(name, root):
     raw = (stage / name / "operator.py").read_bytes()
     assert raw == library.source(name)
     pair = meta, raw.decode()
-    interpreter.check_trusted({("operon-diagnostics", "1.0.0", "diagnostics." + name): pair})
+    interpreter.check_trusted({("operonsi-diagnostics", "1.0.0", "diagnostics." + name): pair})
     data = root / "data"
     data.mkdir()
     receipt = install(data)

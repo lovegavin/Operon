@@ -13,7 +13,7 @@ import zipfile
 import pytest
 
 from scripts import build_portable, portable_tables
-from test_install_wheels import check_installed_gateway, check_portable_resources, wheels
+from test_install_wheels import check_installed_url_gateway, check_portable_resources, wheels
 
 
 @pytest.mark.parametrize("system,machine,target", [
@@ -54,6 +54,7 @@ def test_runtime_mismatch_aborts_before_extracting(tmp_path):
 
 def test_untrusted_or_incomplete_tables_never_replace_a_library(wheels, tmp_path):
     app, library, _ = wheels
+    version = library.name.split("-")[1]
     target = tmp_path / "library/tables"
     with pytest.raises(ValueError):
         portable_tables.install(app, target)
@@ -107,9 +108,9 @@ def test_untrusted_or_incomplete_tables_never_replace_a_library(wheels, tmp_path
                             value = {"library_id": "other", "operator_id": "chart.bar", "library_version": "1.0.1"}
                             payload = json.dumps({**json.loads(payload), change: value[change]}).encode()
                     if change == "distribution_version":
-                        name = name.replace("-1.3.0.dist-info/", "-1.0.3.dist-info/")
+                        name = name.replace(f"-{version}.dist-info/", "-1.0.3.dist-info/")
                         if name.endswith("/METADATA"):
-                            payload = payload.replace(b"Version: 1.3.0", b"Version: 1.0.3")
+                            payload = payload.replace(f"Version: {version}".encode(), b"Version: 1.0.3")
                     item.writestr(name, payload)
                 if change == "extra":
                     item.writestr("library/tables/data.csv", "x,y\n")
@@ -313,12 +314,12 @@ def _download_installers(tmp_path, archive, library, reference, record_property)
     import socket
     import ssl
     import httpx
-    from operon.root_maintenance import tls_rotate
-    from operon.serve import create_gateway
+    from operonsi.root_maintenance import tls_rotate
+    from operonsi.serve import create_gateway
     from test_studio_analysis_live import _serve_studio
 
     release = archive.parent
-    assert (release / library.name).read_bytes() == library.read_bytes()
+    assert not (release / library.name).exists()
     out = tmp_path / "下载"
     out.mkdir()
     root = tmp_path / "发布根"
@@ -334,8 +335,9 @@ def _download_installers(tmp_path, archive, library, reference, record_property)
             with pytest.raises(httpx.ConnectError):
                 httpx.get(url + "/downloads", trust_env=False, timeout=10)
             rows = web.get("/api/downloads").raise_for_status().json()["files"]
-            names = {archive.name, library.name, reference["name"]}
+            names = {archive.name, reference["name"]}
             assert {row["name"] for row in rows} == names
+            assert web.get("/downloads/" + library.name).status_code == 404
             assert {**reference, "platform": "any", "build": 0} in rows
             page = web.get("/downloads").raise_for_status().text
             for row in rows:
@@ -351,28 +353,27 @@ def _download_installers(tmp_path, archive, library, reference, record_property)
                 assert row["sha256"] == build_portable.digest(dest) == build_portable.digest(source)
             record_property("http_downloads", json.dumps(rows))
             record_property("verified_tls", True)
-    return out / archive.name, out / library.name, out / reference["name"]
+    return out / archive.name, out / reference["name"]
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_PORTABLE_RUNTIME"),
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_PORTABLE_RUNTIME"),
                     reason="Provide the standalone runtime archive and its upstream SHA256")
 def test_unpacked_studio_without_host_python(wheels, tmp_path, record_property):
     app, library, stage = wheels
-    runtime = Path(os.environ["OPERON_TEST_PORTABLE_RUNTIME"])
-    digest = os.environ["OPERON_TEST_PORTABLE_SHA256"]
-    offline = os.getenv("OPERON_TEST_PORTABLE_WHEELHOUSE")
+    runtime = Path(os.environ["OPERONSI_TEST_PORTABLE_RUNTIME"])
+    digest = os.environ["OPERONSI_TEST_PORTABLE_SHA256"]
+    offline = os.getenv("OPERONSI_TEST_PORTABLE_WHEELHOUSE")
     report = build_portable.build(runtime, digest, app, tmp_path / "dist", Path(offline) if offline else None,
                                   include_table_data=True)
     for key in ("runtime_sha256", "app_sha256", "sha256", "bytes"):
         record_property(key, report[key])
-    assert report["table_library"] == {"name": library.name, "bytes": library.stat().st_size,
-                                       "sha256": build_portable.digest(library)}
+    assert "table_library" not in report
     archive = Path(report["archive"])
     import platform
     target = build_portable.archive_target(sys.platform, platform.machine())
     assert report["target"] == target and archive.name.endswith("-portable-" + target)
     record_property("target", target)
-    archive, library, reference = _download_installers(tmp_path, archive, library, report["table_data"], record_property)
+    archive, reference = _download_installers(tmp_path, archive, library, report["table_data"], record_property)
     clean = tmp_path / "独立 安装"
     started = time.monotonic()
     if os.name == "nt":
@@ -381,19 +382,19 @@ def test_unpacked_studio_without_host_python(wheels, tmp_path, record_property):
     else:
         with tarfile.open(archive) as bundle:
             bundle.extractall(clean, filter="data")
-    directory = clean / "Operon"
+    directory = clean / "OperonSI"
     record_property("install_seconds", round(time.monotonic() - started, 2))
     workspace = directory / "workspace"
     if os.name == "nt":
         assert not workspace.exists()
     else:
-        assert sorted(p.relative_to(workspace).as_posix() for p in workspace.rglob("*")) == ["bin", "bin/operon"]
-        assert os.access(workspace / "bin/operon", os.X_OK)
+        assert sorted(p.relative_to(workspace).as_posix() for p in workspace.rglob("*")) == ["bin", "bin/operonsi"]
+        assert os.access(workspace / "bin/operonsi", os.X_OK)
     assert not list(directory.rglob("m49-regions.csv"))
-    assert not list(directory.rglob("operon_studio-*.dist-info/direct_url.json"))
+    assert not list(directory.rglob("operonsi_studio-*.dist-info/direct_url.json"))
     for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES"):
         assert (directory / name).exists()
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERON_", "PYTHON", "VIRTUAL_ENV"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERONSI_", "PYTHON", "VIRTUAL_ENV"))}
     home = tmp_path / "home"
     home.mkdir()
     env.update(HOME=str(home), USERPROFILE=str(home), PYTHONPATH=str(stage), PYTHONHOME=str(home / "invalid"))
@@ -406,52 +407,32 @@ def test_unpacked_studio_without_host_python(wheels, tmp_path, record_property):
         env["PATH"] = str(path)
     assert all(shutil.which(name, path=env["PATH"]) is None for name in ("python", "python3", "pip"))
     suffix = ".cmd" if os.name == "nt" else ""
-    operon = directory / ("operon" + suffix)
-    tables = directory / ("tables" + suffix)
+    operonsi = directory / ("operonsi" + suffix)
     assert (directory / ("studio" + suffix)).is_file()
-
-    def manage(*args):
-        subprocess.run([tables, *args], cwd=tmp_path, env=env, check=True, timeout=30)
+    assert not (directory / ("tables" + suffix)).exists() and not (directory / "tables.py").exists()
+    site, = (directory / "python").glob("**/site-packages/operonsi/__init__.py")
+    tables = site.parents[1] / "library/tables"
+    assert not tables.exists()
 
     check_portable_resources(directory, wheels, env, record_property)
-    check_installed_gateway([operon], env, tmp_path, stage, directory / "workspace", record_property,
-                            lambda: manage("install", library), lambda: manage("remove"), reference=reference)
-    assert (directory / "workspace/data").is_dir()
+    check_installed_url_gateway([operonsi], env, tmp_path, stage, workspace, record_property,
+                                library, reference=reference)
+    assert (workspace / "data").is_dir()
+    assert not (home / ".operonsi").exists()
     if os.name != "nt":
-        from operon.root_remote import _ssh_remote_command
-        from operon.root_state import root_fingerprint
-        import shlex
+        version = subprocess.check_output([workspace / "bin/operonsi", "--version"], cwd=tmp_path, env=env)
+        assert b"OperonSI " in version
 
-        # Use the unmodified command the SSH client will send to the login shell.
-        request = json.dumps({"method": "root.info", "params": {}}).encode()
-        command = _ssh_remote_command({"remote_root": str(workspace)})
-        peer = subprocess.run(shlex.split(command), cwd=tmp_path, env={**env, "PATH": os.environ["PATH"]},
-                              input=request, capture_output=True, timeout=30, check=True)
-        assert json.loads(peer.stdout)["result"]["root_id"] == root_fingerprint(workspace)
-    assert not (home / ".operon").exists()
-
-    def analysis_cli(*args):
-        result = subprocess.run([operon, "--json", "analysis", *args], cwd=tmp_path, env=env,
-                                check=True, timeout=30, capture_output=True)
-        return json.loads(result.stdout)
-
-    # The flow above removed the library and linked a real M49 asset. Repair
-    # from an empty installation, then restore a partial copy with a bad member.
-    match = analysis_cli("list", "--group", "门店", "--value", "收入")["matches"][0]
-    flags = ("--capsule", match["capsule_id"], "--run", match["run_id"])
-    bundle = analysis_cli("export", *flags)
-    root = directory / "workspace/data"
+    # Repairing a test fixture must leave the service installation and its records intact.
+    root = workspace / "data"
     assets, analysis = _snapshot(root / "assets"), _snapshot(root / "analysis")
     assert assets and analysis
-    manage("repair", library)
-    group, = (directory / "python").glob("**/site-packages/library/tables/table.group/operator.py")
+    portable_tables.repair(library, tables)
+    group = tables / "table.group/operator.py"
     original = _snapshot(group.parents[1])
     group.unlink()
     (group.parent / "operator.json").write_bytes(b"broken")
-    manage("repair", library)
+    portable_tables.repair(library, tables)
     assert _snapshot(group.parents[1]) == original
+    portable_tables.remove(tables)
     assert _snapshot(root / "assets") == assets and _snapshot(root / "analysis") == analysis
-    assert len(analysis_cli("discover")["operators"]) == 4
-    assert analysis_cli("export", *flags) == bundle
-    manage("remove")
-    assert analysis_cli("export", *flags) == bundle

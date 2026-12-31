@@ -124,7 +124,7 @@ def _read_matrix(node, label: str) -> tuple[np.ndarray, str]:
 
 
 class H5muReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'h5mu_reader.parameters.json'
     definition = {
         'protocol_revision': '1.0',

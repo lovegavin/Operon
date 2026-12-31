@@ -40,7 +40,7 @@ def correlation_matrix(ME: np.ndarray, traits: np.ndarray) -> np.ndarray:
 class ModuleTraitCorrelationStep(Step):
     """Correlate module eigengenes with sample traits."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "module_trait_correlation.parameters.json"
 
     definition = {

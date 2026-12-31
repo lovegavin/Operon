@@ -11,7 +11,7 @@ from ._ext_common import labels_in_order, reorder, require_dims
 
 
 class FlowTransformStep(Step):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'flow_transform.FlowTransformStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

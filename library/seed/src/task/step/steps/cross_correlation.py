@@ -12,7 +12,7 @@ from ._timeseries63_common import aligned_series
 
 
 class CrossCorrelationStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'cross_correlation.CrossCorrelationStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -62,8 +62,10 @@ class CrossCorrelationStep(Step):
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         first_label = ctx.step_params["first_label"]
         second_label = ctx.step_params["second_label"]
-        lags = int(ctx.step_params.get("lags", 10))
-        alpha = float(ctx.step_params.get("alpha", 0.05))
+        lags = ctx.step_params.get("lags", 10)
+        alpha = ctx.step_params.get("alpha", 0.05)
+        if type(lags) is not int or type(alpha) not in (int, float) or not 0.001 <= alpha <= 0.5:
+            raise StepError("cross_correlation: invalid lags or alpha")
         out_name = ctx.step_params.get("output", self.name)
         x, y = aligned_series(inputs[0], inputs[1], sample_dim, feature_dim, first_label, second_label, self.name)
         n = int(x.size)

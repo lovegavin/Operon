@@ -9,11 +9,11 @@ import sys
 
 import pytest
 
-from operon import analysis, analysis_files
-from operon.accounts import Accounts
-from operon.analysis_queue import work_once
-from operon.capsules import interpreter
-from operon.workspace_actions import perform
+from operonsi import analysis, analysis_files
+from operonsi.accounts import Accounts
+from operonsi.analysis_queue import work_once
+from operonsi.capsules import interpreter
+from operonsi.workspace_actions import perform
 from test_analysis_named_outputs import _supply
 from test_analysis_queue import failure, snapshot, stored
 from test_table_library_status import tables
@@ -55,9 +55,9 @@ def _submit_without_reply(accounts, capsule, request_id):
     script = """
 import os, sys
 from pathlib import Path
-from operon import analysis
-from operon.accounts import Accounts
-from operon.workspace_actions import perform
+from operonsi import analysis
+from operonsi.accounts import Accounts
+from operonsi.workspace_actions import perform
 accounts = Accounts(sys.argv[1], sys.argv[2])
 analysis.TABLES = Path(sys.argv[3])
 args = {'capsule': sys.argv[4], 'request_id': sys.argv[5]}

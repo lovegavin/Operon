@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from operon.assets.install import load_cached_plan
-from operon.assets.plan import build_library_plan, finalize_plan, prepare_store_plan
-from operon.libraries import LibraryError, deploy_assets, fetch_library_assets, fetch_status, verify_library_assets
+from operonsi.assets.install import load_cached_plan
+from operonsi.assets.plan import build_library_plan, finalize_plan, prepare_store_plan
+from operonsi.libraries import LibraryError, deploy_assets, fetch_library_assets, fetch_status, verify_library_assets
 
 
 def _sha(raw):

@@ -11,7 +11,8 @@ from fastapi.testclient import TestClient
 
 from src.web.api import create_app
 from src.web.service import Settings
-from test_analysis_surfaces import analysts
+from test_analysis_surfaces import _build, analysts, provisioned
+from test_iris_table_capsule import TABLE_RELEASE
 from test_studio import _historical_output
 
 YAML = """
@@ -84,7 +85,8 @@ def test_import_rejects_paths_outside_both_configured_roots(tmp_path, relative):
         assert response.status_code == 422, response.text
 
 
-def test_imported_code_root_inputs_prepare_save_export_and_run(analysts):
+@pytest.mark.usefixtures("provisioned")
+def test_imported_code_root_inputs_prepare_save_export_and_run(analysts, monkeypatch):
     # Keep test data inside the configured source installation even when the
     # caller's normal pytest temp directory is on another drive.
     root = Path(__file__).resolve().parents[1]
@@ -112,17 +114,32 @@ def test_imported_code_root_inputs_prepare_save_export_and_run(analysts):
             assert client.post('/api/validate', json=graph).status_code == 200
             assert client.post('/api/contracts', json=graph).status_code == 200
             assert client.post('/api/export', json=graph).status_code == 200
-            key = _historical_output(client, graph)
+            # Build the source-unit fixture independently. Its legacy index belongs
+            # to an earlier checkout and must not be used as a current execution pin.
+            from operonsi.library_location import source_root
+            from operonsi_sdk.declarations import DeclarationCompiler, load_class, source_declarations
+            from src.task.step import STEPS
+
+            seed = source_root()
+            module = "src.task.step.steps.normalize"
+            declaration, = source_declarations(seed / "src/task/step/steps/normalize.py", module)
+            compiler = DeclarationCompiler(seed)
+            descriptor = compiler.compile(declaration)
+            compiler.verify()
+            assert descriptor["id"] == "normalize"
+            with monkeypatch.context() as scoped:
+                scoped.setitem(STEPS.loaded, "normalize", load_class(descriptor))
+                key = _historical_output(client, graph)
             job = client.get(f'/api/jobs/{key}').raise_for_status().json()
             assert job['status'] == 'complete' and job['summary']['steps'][0]['name'] == 'normalize'
             api = analysts[0].http
             current = api('discover')['example']['graph']
             group, = [n for n in current['nodes'] if n['operator'] == {
-                'library_id': 'tables', 'library_version': '1.3.0', 'operator_id': 'table.group'}]
+                'library_id': 'tables', 'library_version': TABLE_RELEASE, 'operator_id': 'table.group'}]
             group['params'] = {'group': 'a', 'value': 'b'}
             revision = api('save', graph=json.dumps(current))['revision']
             contents = source.read_text(encoding='utf-8')
-            capsule = api('build', revision=revision, inputs=json.dumps({'csv': contents}))['capsule_id']
+            capsule = _build(api, revision=revision, inputs=json.dumps({'csv': contents}))['capsule_id']
             result = api('run', capsule=capsule, request_id='import')
             assert result['steps'][0]['outputs']['groups'] == [dict(group='1', count=1, sum=2, mean=2)]
             assert source.read_text(encoding='utf-8') == 'a,b\n1,2\n'

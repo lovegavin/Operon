@@ -1,24 +1,25 @@
 """Atomic first saves and later edits under docs/protocol/graph.md."""
 
-import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import json
 import subprocess
 import sys
+from pathlib import Path
 from threading import Barrier, Event
 
 import httpx
 import pytest
-from mcp.shared.memory import create_connected_server_and_client_session
 
-from operon import analysis, mcp_server, root_cli
-from operon.accounts import Accounts
-from operon.receipts import ReceiptStore
+from operonsi import analysis, mcp_server, root_cli
+from operonsi.accounts import Accounts
+from operonsi.receipts import ReceiptStore
 from test_analysis_http_mcp import gateway
 from test_analysis_revisions import _graph
-from test_analysis_stdio_live import SOURCE, live_root
 from test_analysis_surfaces import analysts
 from test_codex_mcp_live import _codex, _payload, native_client
+
+
+SOURCE = Path(__file__).resolve().parents[1]
 
 
 def _check_conflict(error, winner):
@@ -44,8 +45,9 @@ def test_duplicate_create_is_account_local_and_preserves_every_saved_revision(an
     edited = alice.mcp('save', graph=draft, base_revision=first['revision'])
     assert edited == independent
     _check_conflict(alice.http('save', graph=original, create_only=True, error='revision_conflict'), edited)
-    assert alice.http('save', graph=original, create_only=False) == first
-    assert alice.cli('save', graph=draft) == edited
+    _check_conflict(alice.http('save', graph=original, create_only=False, error='revision_conflict'), edited)
+    assert alice.http('save', graph=original, base_revision=edited['revision']) == first
+    assert alice.cli('save', graph=draft, base_revision=first['revision']) == edited
     assert alice.http('show', revision=first['revision']) == first
     assert len(alice.cli('list')['graphs']) == 2
 
@@ -64,43 +66,40 @@ def test_invalid_create_only_never_becomes_an_unconditional_save(analysts, tmp_p
             'command': 'analysis.save', 'args': {'graph': graph, 'create_only': value}})
         assert reply.status_code == 400 and reply.json()['error']['code'] == 'invalid_argument'
 
-    async def check_mcp():
-        async with create_connected_server_and_client_session(alice.server) as session:
-            for value in invalid:
-                reply = await session.call_tool('analysis__save', {'graph': graph, 'create_only': value})
-                assert reply.isError
-
-    asyncio.run(check_mcp())
+        alice.mcp('save', graph=graph, create_only=value, error='invalid_arguments')
     assert ws.list() == alice.cli('list') == {'graphs': [], 'capsules': []}
 
 
-def test_competing_cli_processes_publish_exactly_one_first_revision(live_root):
-    accounts, base, cli, api = live_root
+def test_competing_cli_processes_publish_exactly_one_first_revision(analysts, tmp_path):
+    alice, _ = analysts
+    accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
     gate = Barrier(4, timeout=15)
 
+    def save(name, *, base_revision=None):
+        args = {"graph": _graph(name), "create_only": True}
+        if base_revision:
+            args["base_revision"] = base_revision
+        return subprocess.run([sys.executable, "-B", "-m", "operonsi", "--url", str(alice.client.base_url),
+                               "--session-stdin", "analysis", "save", "--args", json.dumps(args)],
+                              input=alice.token.encode() + b"\n", cwd=SOURCE, capture_output=True, timeout=40)
+
     def create(index):
-        content = _graph(f'草稿 {index}')
-        args = ['--graph-stdin'] if index % 2 else ['--graph', content]
         gate.wait()
-        return subprocess.run([sys.executable, *base, '--json', 'analysis', 'save', '--create-only', *args],
-                              input=content.encode('utf-8'), cwd=SOURCE, capture_output=True, timeout=40)
+        return save(f"草稿 {index}")
 
     with ThreadPoolExecutor(max_workers=4) as workers:
         replies = list(workers.map(create, range(4)))
-    winner, = [json.loads(reply.stdout) for reply in replies if reply.returncode == 0]
+    winner, = [json.loads(reply.stdout)["result"] for reply in replies if reply.returncode == 0]
     for reply in replies:
         if reply.returncode:
-            _check_conflict(json.loads(reply.stderr)['error'], winner)
-    rejected = subprocess.run([sys.executable, *base, '--json', 'analysis', 'save', '--create-only',
-                               '--base-revision', winner['revision'], '--graph', _graph('替换')],
-                              cwd=SOURCE, capture_output=True, timeout=40)
-    assert rejected.returncode and json.loads(rejected.stderr)['error']['code'] == 'invalid_argument'
-    plain = subprocess.run([sys.executable, *base, 'analysis', 'save', '--create-only', '--graph', _graph('草稿')],
-                           cwd=SOURCE, capture_output=True, timeout=40)
-    assert plain.returncode and b'revision_conflict' in plain.stderr and winner['revision'].encode() in plain.stderr
-    row, = api('list')['graphs']
-    assert row['current'] and row['revision'] == winner['revision']
-    assert cli('show', revision=row['revision']) == winner
+            _check_conflict(json.loads(reply.stderr)["error"], winner)
+    rejected = save("替换", base_revision=winner["revision"])
+    assert rejected.returncode and json.loads(rejected.stderr)["error"]["code"] == "invalid_argument"
+    plain = save("草稿")
+    assert plain.returncode and b"revision_conflict" in plain.stderr and winner["revision"].encode() in plain.stderr
+    row, = alice.http("list")["graphs"]
+    assert row["current"] and row["revision"] == winner["revision"]
+    assert alice.cli("show", revision=row["revision"]) == winner
     store = ReceiptStore(accounts.data_root)
     rows = json.loads(store.index_path.read_bytes())
     assert [r['seq'] for r in rows] == list(range(1, len(rows) + 1))

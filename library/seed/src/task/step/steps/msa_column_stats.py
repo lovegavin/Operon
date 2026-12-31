@@ -11,7 +11,7 @@ from ._msa_utils import alignment_records, column_statistics, resolve_alphabet
 
 
 class MsaColumnStatsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "msa_column_stats.parameters.json"
     definition = {
         'protocol_revision': '1.0',

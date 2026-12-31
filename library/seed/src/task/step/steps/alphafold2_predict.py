@@ -100,18 +100,18 @@ def database_arguments(
 
 
 def data_directory(params, where: str = "alphafold2_predict") -> Path:
-    """Parameter, then ``OPERON_ALPHAFOLD2_DATA``, then the declared resource env."""
+    """Parameter, then ``OPERONSI_ALPHAFOLD2_DATA``, then the declared resource env."""
 
     value = str(
         params.get("data_dir")
-        or os.environ.get("OPERON_ALPHAFOLD2_DATA")
-        or os.environ.get("OPERON_ALPHAFOLD_DATA")
+        or os.environ.get("OPERONSI_ALPHAFOLD2_DATA")
+        or os.environ.get("OPERONSI_ALPHAFOLD_DATA")
         or ""
     ).strip()
     if not value:
         raise StepError(
             f"{where}: data_dir is required; pass data_dir or export "
-            "OPERON_ALPHAFOLD2_DATA with the AlphaFold-2 parameter and MSA database directory"
+            "OPERONSI_ALPHAFOLD2_DATA with the AlphaFold-2 parameter and MSA database directory"
         )
     path = Path(value).expanduser()
     if not path.is_dir():
@@ -128,7 +128,7 @@ def runner_path(params, where: str = "alphafold2_predict") -> Path:
         if candidate.is_file():
             return candidate
         raise StepError(f"{where}: runner {candidate} does not exist")
-    home = os.environ.get("OPERON_ALPHAFOLD2_HOME") or os.environ.get("OPERON_ALPHAFOLD_HOME") or ""
+    home = os.environ.get("OPERONSI_ALPHAFOLD2_HOME") or os.environ.get("OPERONSI_ALPHAFOLD_HOME") or ""
     if home:
         candidate = Path(home).expanduser() / value
         if candidate.is_file():
@@ -137,7 +137,7 @@ def runner_path(params, where: str = "alphafold2_predict") -> Path:
     if found:
         return Path(found)
     raise StepError(
-        f"{where}: runner '{value}' was not found; point OPERON_ALPHAFOLD2_HOME at an "
+        f"{where}: runner '{value}' was not found; point OPERONSI_ALPHAFOLD2_HOME at an "
         "AlphaFold-2 checkout containing run_alphafold.py or pass an explicit runner path"
     )
 
@@ -342,7 +342,7 @@ def run_prediction(
 class Alphafold2PredictStep(Step):
     """Predict one structure with a local AlphaFold-2 checkout."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
 
     parameters_file = "alphafold2_predict.Alphafold2PredictStep.parameters.json"
 

@@ -75,7 +75,7 @@ def settings(name, case):
 
 
 def r_controls():
-    archive = Path(os.environ["OPERON_OUTLIERS_SOURCE"])
+    archive = Path(os.environ["OPERONSI_OUTLIERS_SOURCE"])
     assert _sha(archive) == OUTLIERS
     spec, lines = {}, []
     for name, cases in SCALAR.items():
@@ -91,8 +91,8 @@ def r_controls():
                 data = package.extractfile("outliers/R/"+key).read()
                 sources[key] = sha256(data).hexdigest()
                 (Path(work)/key).write_bytes(data)
-        cmd = [os.environ["OPERON_UNIVARIATE_R"], "--vanilla", "--slave", "-f", str(SCRIPT)]
-        proc = subprocess.run(cmd, env=dict(os.environ, OPERON_R_SOURCE_DIR=work), check=True,
+        cmd = [os.environ["OPERONSI_UNIVARIATE_R"], "--vanilla", "--slave", "-f", str(SCRIPT)]
+        proc = subprocess.run(cmd, env=dict(os.environ, OPERONSI_R_SOURCE_DIR=work), check=True,
                               input="".join(lines), text=True, capture_output=True, timeout=60)
     first, *rows = proc.stdout.splitlines()
     r, nortest = first.split()
@@ -218,8 +218,11 @@ def _reference(name, case, params, ids, data):
             t = stats.t.isf(0.05/(2*n), n-2)
             cutoff = (n-1)/math.sqrt(n) * math.sqrt(t*t/(n-2+t*t))
             assert abs(critical-cutoff) < 1e-9
+            # Invert the two-sided critical region using U and the equivalent beta distribution.
+            tail = min(1., n * float(stats.beta.cdf(u, (n-2)/2, 0.5)))
             decision = dict(alpha=0.05, r_qgrubbs=critical, scipy_cutoff=cutoff, reject_by_statistic=g > critical,
-                            reject_by_r_probability=p < 0.05)
+                            reject_by_r_probability=p < 0.05, r_probability=p, capped_two_sided=tail)
+            assert (tail < 0.05) == decision["reject_by_statistic"]
         return expected, decision
     statistic, p, variance = ref["result"]
     fields = dict(statistic=statistic, p=p, outlier=x, n=n)
@@ -345,23 +348,21 @@ def test_archived_univariate(name, case, isolated_runtime, record_property):
         if decision:
             decision["reject_by_reported_p"] = actual["log"]["p"] < decision["alpha"]
             conflict = decision["reject_by_statistic"] != decision["reject_by_reported_p"]
+            decision["tail_error"] = abs(actual["log"]["p"] - decision["capped_two_sided"])
+            assert not conflict and decision["tail_error"] <= TOL["float64"]
+            assert abs(actual["form"]["data"][2][0] - decision["capped_two_sided"]) <= TOL["float32"]
         state = "pass" if not conflict and all(row["within"] for row in errors) else "discrepancy"
     assert _snapshot(form) == before and ctx.step_params == params
+    if decision and decision["reject_by_r_probability"] != decision["reject_by_statistic"]:
+        proof.update(issue="R outliers p disagrees with qgrubbs and the inverted two-sided critical region")
     proof.update(expected=expected, observed=actual, errors=errors, decision=decision, conclusion=state)
     record_property("source_univariate", json.dumps(proof, sort_keys=True, ensure_ascii=False, allow_nan=False))
     if case in ERRORS:
         assert state == "rejected"
     elif case in ("two_flat", "two_distinct"):
         assert state == "discrepancy" and decision["reject_by_r_probability"] and not decision["reject_by_statistic"]
-    elif name == CI and case.endswith("_extreme"):
-        assert state == "discrepancy"
-        failed = [e for e in errors if not e["within"]]
-        method = params["method"]
-        if method in ("clopper_pearson", "jeffreys"):
-            assert all(e["observed"] == 1 and e["expected"] < 1 for e in failed)
-        else:
-            assert any(e["observed"] == "NaN" for e in failed)
-        assert {e["path"][0] for e in failed} == {"form", "log"}
+        assert decision["r_probability"] == 0 and decision["capped_two_sided"] == actual["log"]["p"] == 1
+        assert {tuple(e["path"]) for e in errors if not e["within"]} == {("form", "data", 2, 0), ("log", "p")}
     else:
         assert state == "pass", [e for e in errors if not e["within"]]
 
@@ -372,7 +373,7 @@ def test_univariate_controls(record_property):
     assert set(doc["cases"]) == {name+"/"+case for name in SCALAR for case in SCALAR[name]}
     for k, row in doc["cases"].items():
         assert settings(*k.split("/")).items() <= row.items()
-    live = bool(os.getenv("OPERON_UNIVARIATE_R"))
+    live = bool(os.getenv("OPERONSI_UNIVARIATE_R"))
     if live:
         assert r_controls() == doc
     record_property("univariate_controls", json.dumps(dict(

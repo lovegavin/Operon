@@ -12,7 +12,7 @@ from ._protein_motifs import sanitize
 
 
 class ProteinErRetentionStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'protein_er_retention.ProteinErRetentionStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

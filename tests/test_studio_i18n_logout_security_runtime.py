@@ -1,46 +1,37 @@
-"""Runtime regression coverage for Studio logout and locale hardening.
+"""Check live session changes under docs/protocol/identity.md and security.md."""
 
-The JavaScript harness evaluates the real Studio app.js renderer and handlers
-in a Node VM with a minimal DOM shim. Deliberately unresolved API promises
-exercise one-time token erasure, generation/operation guards around late
-profile and token responses, owner demotion, cached MCP failures, and dynamic
-operation messages across Chinese/English switches.
-"""
 from pathlib import Path
-import shutil
-import subprocess
+
+import pytest
+
+from test_studio_analysis_live import live_studio, studio_chrome
+from test_studio_i18n_switch_runtime import I18N
 
 
-ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = Path(__file__).resolve().with_name("studio_i18n_logout_security_runtime.mjs")
+SECURITY = I18N + Path(__file__).with_name("studio_i18n_logout_security_runtime.mjs").read_text(encoding="utf-8")
 
 
-def _node():
-    candidates = [
-        shutil.which("node"),
-        str(Path.home() / ".local" / "node" / "bin" / "node"),
-        "/usr/local/bin/node",
-        "/usr/bin/node",
-    ]
-    for candidate in candidates:
-        if candidate and Path(candidate).is_file():
-            return candidate
-    return None
+@pytest.mark.parametrize(("live_studio", "kind"), [
+    (SECURITY + f'\nawait personalCredentials("{kind}");', kind) for kind in ("api", "mcp")
+], ids=["api", "mcp"], indirect=["live_studio"])
+def test_studio_i18n_logout_security_runtime(live_studio, kind):
+    observed = live_studio[0].get(timeout=90)
+    assert observed == {"kind": kind, "account": "alice", "active": True}, observed
 
 
-def test_studio_i18n_logout_security_runtime():
-    node = _node()
-    if node is None:
-        import pytest
-        pytest.skip("Node.js is required for the Studio i18n logout security runtime test")
-    completed = subprocess.run(
-        [node, str(SCRIPT)],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    assert completed.returncode == 0, (
-        f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
-    )
-    assert "Studio i18n logout security runtime:" in completed.stdout
+@pytest.mark.parametrize(("live_studio", "demote"), [
+    (SECURITY + "\nawait retireAdminReplies(true);", True),
+    (SECURITY + "\nawait retireAdminReplies(false);", False),
+], ids=["demote", "switch-admin"], indirect=["live_studio"])
+def test_late_profile_account_list_and_confirmed_password_reset_lose_authority(live_studio, demote):
+    observations, resume, accounts, _ = live_studio
+    assert observations.get(timeout=45) == {"probe": "promote"}
+    owner, = accounts.list(only="owner")
+    accounts.set_role(owner, "alice", "admin")
+    resume.set()
+    if demote:
+        assert observations.get(timeout=45) == {"probe": "demote"}
+        accounts.set_role(owner, "alice", "user")
+        resume.set()
+    result = observations.get(timeout=45)
+    assert result == {"account": "alice" if demote else "owner", "demote": demote, "latePassword": False}, result

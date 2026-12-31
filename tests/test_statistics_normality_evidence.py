@@ -9,7 +9,7 @@ import runpy
 
 import pytest
 
-from operon.capsules.validation import canonical
+from operonsi.capsules.validation import canonical
 from scripts import build_statistics_library as library
 from test_statistics_observation_evidence import (
     ABS_TOL, FEATURES, REL_TOL, SIDES, _source, check_outputs, compare, fixture as observations,
@@ -87,7 +87,7 @@ def measurement(name, path):
 @pytest.mark.parametrize("name", sorted(METHODS))
 def test_direct_normality_measurements(name, tmp_path, record_property):
     from test_packaged_scientific_replay import _compare
-    from operon.libraries.manifest import operator_declaration
+    from operonsi.libraries.manifest import operator_declaration
 
     source = _source(name, tmp_path)
     actual = measurement(name, source)

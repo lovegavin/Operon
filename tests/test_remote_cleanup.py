@@ -3,7 +3,7 @@ import sys
 
 import pytest
 
-from operon.remote import provision
+from operonsi.remote import provision
 
 
 def test_cleanup_removes_previous_installations(tmp_path):
@@ -58,7 +58,7 @@ def test_retire_script_clears_pool_directory_after_force_stop():
 
 def test_retire_script_stops_the_pool_before_the_daemons():
     script = provision.RETIRE_SCRIPT
-    assert script.index('def pool_pids') < script.index('if "operon.remote.server" not in joined')
+    assert script.index('def pool_pids') < script.index('if "operonsi.remote.server" not in joined')
     assert 'shared pool is running; stop it first or use force' in script
     assert 'pool record without a process' in script
 
@@ -74,8 +74,8 @@ def test_retire_script_survives_a_pool_found_only_through_proc(tmp_path):
     home = tmp_path / 'home'
     workspace = home / 'workspace'
     workspace.mkdir(parents=True)
-    pool = _idle([str(home), 'operon.managed_pool'], home)
-    server = _idle(['--workspace', str(workspace), 'operon.remote.server'], home)
+    pool = _idle([str(home), 'operonsi.managed_pool'], home)
+    server = _idle(['--workspace', str(workspace), 'operonsi.remote.server'], home)
     script = tmp_path / 'retire-test.py'
     script.write_text(provision.RETIRE_SCRIPT)
     try:

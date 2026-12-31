@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from operon import analysis, mcp_server
+from operonsi import analysis, mcp_server
 from test_install_wheels import wheels
 from test_web_v0 import env, _owner_headers
 
@@ -23,8 +23,10 @@ def test_standalone_tables_are_read_only_across_workspace_interfaces(env, wheels
 
     def check_inventory():
         listed = web.get("/api/libraries", headers=headers).raise_for_status().json()["result"]
-        assert listed == {"action": "library_list", "libraries": [], "table_library": expected,
-                          "release_url": "https://github.com/lovegavin/Operon/releases/tag/operator-libraries"}
+        inventory = {"action": "library_list", "libraries": [], "table_library": expected}
+        if account == "owner":
+            inventory["release_url"] = "https://github.com/lovegavin/OperonSI/releases/tag/operator-libraries"
+        assert listed == inventory
         assert mcp_server.dispatch_tool(root, key, "library-installer.list", {}) == listed
         targets = mcp_server.dispatch_tool(root, key, "root.targets", {})["targets"]
         local, = [row for row in targets if row["local"]]

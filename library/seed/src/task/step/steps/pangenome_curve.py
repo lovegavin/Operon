@@ -1,4 +1,4 @@
-"""Operon operator pangenome_curve."""
+"""OperonSI operator pangenome_curve."""
 import numpy as np
 from src.core import Form
 from src.task.step.base import Step

@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from operon.installation_maintenance import installation_root, prune_versions  # noqa: E402
+from operonsi.installation_maintenance import installation_root, prune_versions  # noqa: E402
 
 
 def _installation(tmp_path):
@@ -39,5 +39,5 @@ def test_data_receipt_locates_the_root(tmp_path):
 
 def test_release_marker_does_not_masquerade_as_the_root(tmp_path):
     root = _installation(tmp_path)
-    (root / "versions" / "6.0.0-tf-a" / "operon-install.json").write_text("{}", encoding="utf-8")
+    (root / "versions" / "6.0.0-tf-a" / "operonsi-install.json").write_text("{}", encoding="utf-8")
     assert installation_root(root / "versions" / "6.0.0-tf-a") == root

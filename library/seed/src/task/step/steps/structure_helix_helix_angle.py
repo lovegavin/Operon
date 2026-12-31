@@ -163,7 +163,7 @@ def pair_rows(ca: np.ndarray, labels: list[str], runs: list[list[int]], *, cutof
 
 
 class StructureHelixHelixAngleStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_helix_helix_angle.StructureHelixHelixAngleStep.parameters.json"
 
     definition = {

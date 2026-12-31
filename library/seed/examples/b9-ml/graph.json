@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Breast cancer model selection: stratified folds, split, logistic fit and feature ablation",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/b9_ml",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/b9_ml",
     "nodes": [
       {
         "id": "features",
@@ -63,7 +63,7 @@
         "id": "ml_stratified_folds_1",
         "kind": "operator",
         "operator": "ml_stratified_folds",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "ml_stratified_folds",
         "position": {
@@ -85,7 +85,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -110,7 +110,7 @@
         "id": "ml_train_test_split_3",
         "kind": "operator",
         "operator": "ml_train_test_split",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "ml_train_test_split",
         "position": {
@@ -131,7 +131,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -156,7 +156,7 @@
         "id": "ml_logistic_fit_5",
         "kind": "operator",
         "operator": "ml_logistic_fit",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "ml_logistic_fit",
         "position": {
@@ -180,7 +180,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -205,7 +205,7 @@
         "id": "ml_feature_ablation_7",
         "kind": "operator",
         "operator": "ml_feature_ablation",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "ml_feature_ablation",
         "position": {
@@ -230,7 +230,7 @@
         "id": "export_results_8",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

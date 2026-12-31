@@ -39,7 +39,7 @@ def _loglik(params, x, y, codes, n_groups):
 
 
 class GlmmLogisticStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "glmm_logistic.GlmmLogisticStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

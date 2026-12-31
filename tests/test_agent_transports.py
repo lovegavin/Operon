@@ -51,7 +51,7 @@ def test_cli_and_mcp_share_context_transactions_and_permissions(live_root):
     scope = "analysis.discover,analysis.show,analysis.save"
     issued = accounts.issue_mcp_key("agent1", scope=scope)
     config = StdioServerParameters(command=sys.executable, cwd=str(SOURCE), args=[*base, "mcp", "serve"],
-                                   env={"OPERON_MCP_TOKEN": issued["key"]})
+                                   env={"OPERONSI_MCP_TOKEN": issued["key"]})
 
     async def exercise_mcp():
         async with stdio_client(config) as streams, ClientSession(*streams) as client:

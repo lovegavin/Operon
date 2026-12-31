@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "GO semantic similarity across EcoCyc annotations",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/go_semantic_similarity",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/go_semantic_similarity",
     "nodes": [
       {
         "id": "genes",
@@ -81,7 +81,7 @@
         "id": "go_ic_profile_1",
         "kind": "operator",
         "operator": "go_ic_profile",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "GO information content profile",
         "position": {
@@ -104,7 +104,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -129,7 +129,7 @@
         "id": "go_term_similarity_3",
         "kind": "operator",
         "operator": "go_term_similarity",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "GO term semantic similarity",
         "position": {
@@ -154,7 +154,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -179,7 +179,7 @@
         "id": "go_gene_similarity_5",
         "kind": "operator",
         "operator": "go_gene_similarity",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "GO gene semantic similarity",
         "position": {
@@ -204,7 +204,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

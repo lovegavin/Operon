@@ -31,7 +31,7 @@
       "x-ui-order": 4
     },
     "structure_path": {
-      "x-operon-path": "workflow",
+      "x-operonsi-path": "workflow",
       "type": "string",
       "default": "",
       "title": "结构文件路径",
@@ -40,7 +40,7 @@
       "x-ui-order": 0
     },
     "fasta_path": {
-      "x-operon-path": "workflow",
+      "x-operonsi-path": "workflow",
       "type": "string",
       "default": "",
       "title": "序列 FASTA 路径",
@@ -52,7 +52,7 @@
       "type": "string",
       "default": "",
       "title": "ProteinMPNN 仓库",
-      "description": "官方 ProteinMPNN  checkout 目录，留空时读取 OPERON_PROTEINMPNN_PATH。",
+      "description": "官方 ProteinMPNN  checkout 目录，留空时读取 OPERONSI_PROTEINMPNN_PATH。",
       "x-ui-group": "basic",
       "x-ui-order": 20
     },

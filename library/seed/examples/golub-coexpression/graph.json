@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Golub leukemia co-expression network: soft threshold, modules, eigengenes and traits",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/golub_coexpression",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/golub_coexpression",
     "nodes": [
       {
         "id": "expression",
@@ -63,7 +63,7 @@
         "id": "wgcna_soft_threshold_1",
         "kind": "operator",
         "operator": "wgcna_soft_threshold",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Scale-free topology fit for soft-threshold powers",
         "position": {
@@ -87,7 +87,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -112,7 +112,7 @@
         "id": "coexpression_modules_3",
         "kind": "operator",
         "operator": "coexpression_modules",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Co-expression modules from topological overlap",
         "position": {
@@ -136,7 +136,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -161,7 +161,7 @@
         "id": "module_eigengenes_5",
         "kind": "operator",
         "operator": "module_eigengenes",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Module eigengenes",
         "position": {
@@ -181,7 +181,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -206,7 +206,7 @@
         "id": "module_trait_correlation_7",
         "kind": "operator",
         "operator": "module_trait_correlation",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Module-trait correlations",
         "position": {
@@ -225,7 +225,7 @@
         "id": "export_results_8",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

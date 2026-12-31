@@ -10,7 +10,7 @@ from src.task.step.base import Step
 
 
 class ChiSquareStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'chi_square.ChiSquareStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -49,13 +49,19 @@ class ChiSquareStep(Step):
         table = np.asarray(inputs[0].data, dtype=np.float64)
         if table.ndim != 2 or min(table.shape) < 2:
             raise StepError("chi_square needs a 2D table with at least 2 rows and 2 columns")
+        if not np.isfinite(table).all():
+            raise StepError("chi_square requires finite counts")
         if (table < 0).any():
             raise StepError("chi_square requires non-negative counts")
+        if (table != np.trunc(table)).any() or (table >= 2**53).any():
+            raise StepError("chi_square requires exactly representable integer counts below 2**53")
+        if not table.any(axis=1).all() or not table.any(axis=0).all():
+            raise StepError("chi_square requires positive row and column totals")
         chi2, p, dof, _expected = stats.chi2_contingency(
             table, correction=bool(ctx.step_params.get("correction", True))
         )
         n = float(table.sum())
-        cramers_v = float(np.sqrt(chi2 / (n * (min(table.shape) - 1)))) if n > 0 else float("nan")
+        cramers_v = float(np.sqrt(chi2 / (n * (min(table.shape) - 1))))
         ctx[ctx.step_params.get("output", self.name)] = Form(
             data=np.asarray([[chi2, p, dof, cramers_v]], dtype=np.float32),
             dims=["metric", "statistic"],

@@ -2,7 +2,7 @@ name: Protocol and registry
 on:
   push:
     branches: ['fix/**', 'release/**']
-    tags-ignore: ['library-v*']
+    tags-ignore: ['library-v*', 'studio-v*']
     paths-ignore: ['.github/release-transfer.json', '.github/workflows/release-tail.yml']
   pull_request:
 jobs:
@@ -41,12 +41,12 @@ jobs:
       - run: python -m pytest tests/test_engine_cache_environment.py tests/test_engine_state.py tests/test_engine_pool.py tests/test_engine_environment_gate.py tests/test_pool_service.py tests/test_pool_scientific_product.py tests/test_unified_pool_entry.py tests/test_remote_concurrency.py -q
       - run: python -m pytest tests/test_format_adaptation.py tests/test_static_format_migration.py -q
       - run: python -m pytest tests/test_dependency_processes.py tests/test_bytecode_cancel.py tests/test_remote_install_readiness.py tests/test_remote_provision.py tests/test_remote_slow_catalog.py -q
-      - run: python -m pytest tests/test_remote_library.py tests/test_remote_handshake.py tests/test_remote_transfer.py tests/test_remote_upgrade.py tests/test_operon_import_compatibility.py tests/test_environment_checks.py tests/test_execution_plan.py tests/test_readiness.py tests/test_remote_bridge_close.py tests/test_control_limits.py tests/test_pin_validation.py -q
+      - run: python -m pytest tests/test_remote_library.py tests/test_remote_handshake.py tests/test_remote_transfer.py tests/test_remote_upgrade.py tests/test_operonsi_import_compatibility.py tests/test_environment_checks.py tests/test_execution_plan.py tests/test_readiness.py tests/test_remote_bridge_close.py tests/test_control_limits.py tests/test_pin_validation.py -q
       - run: bash -n scripts/install_server.sh
       - run: python -m pytest tests/test_server_package.py tests/test_server_setup.py tests/test_workflow_import_errors.py tests/test_workflow_spec_v3.py -q
         env:
-          OPERON_TEST_SERVER_INSTALL: '1'
-          OPERON_TEST_SERVER_BOOTSTRAP: '1'
+          OPERONSI_TEST_SERVER_INSTALL: '1'
+          OPERONSI_TEST_SERVER_BOOTSTRAP: '1'
   remote-idle-linux:
     runs-on: ubuntu-latest
     steps:
@@ -68,7 +68,7 @@ jobs:
           sudo passwd -d runner || true
           sudo usermod -U runner || true
           sudo passwd -S runner
-          key="$RUNNER_TEMP/operon_test_key"
+          key="$RUNNER_TEMP/operonsi_test_key"
           ssh-keygen -t rsa -b 3072 -N '' -f "$key"
           mkdir -p "$HOME/.ssh"
           cat "$key.pub" >> "$HOME/.ssh/authorized_keys"
@@ -99,12 +99,12 @@ jobs:
               sudo cat "$RUNNER_TEMP/sshd.log" || true
               exit 1
             }
-          echo "OPERON_LOCAL_SSH_PORT=2222" >> "$GITHUB_ENV"
-          echo "OPERON_LOCAL_SSH_USER=runner" >> "$GITHUB_ENV"
-          echo "OPERON_LOCAL_SSH_KEY=$key" >> "$GITHUB_ENV"
+          echo "OPERONSI_LOCAL_SSH_PORT=2222" >> "$GITHUB_ENV"
+          echo "OPERONSI_LOCAL_SSH_USER=runner" >> "$GITHUB_ENV"
+          echo "OPERONSI_LOCAL_SSH_KEY=$key" >> "$GITHUB_ENV"
       - name: Same-bridge daemon recovery and production idle smoke
         env:
-          OPERON_REAL_IDLE: '1'
+          OPERONSI_REAL_IDLE: '1'
         run: python -m pytest tests/test_remote_idle_recovery_linux.py -q
   check:
     runs-on: windows-latest
@@ -130,8 +130,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - run: dotnet run --project tests/native_setup/SetupTests.csproj -- "${{ runner.temp }}/operon-native-setup"
-      - run: dotnet build installer/OperonSetup.csproj -v quiet
+      - run: dotnet run --project tests/native_setup/SetupTests.csproj -- "${{ runner.temp }}/operonsi-native-setup"
+      - run: dotnet build installer/OperonSISetup.csproj -v quiet
       # Source-library refresh probes HDF5 and sklearn classes as well as the SDK.
       - run: python -m pip install -c constraints-py311-windows.txt -e ".[analysis,agent,dev]" "h5py>=3.10" "scikit-learn>=1.4" "biopython>=1.81" "hictkpy>=1.4,<2"
       - name: Check asset plans and independent Python environments
@@ -144,13 +144,13 @@ jobs:
       - run: python -m pytest tests/test_agent_guidance.py tests/test_agent_canvas_loop.py tests/test_artifact_remote.py tests/test_environments.py tests/test_dependencies.py tests/test_dependency_processes.py tests/test_bytecode_cancel.py tests/test_smoke_route.py -q
       - run: python -m pytest tests/test_engine_cache_environment.py tests/test_engine_state.py tests/test_engine_pool.py tests/test_engine_environment_gate.py tests/test_pool_service.py tests/test_pool_scientific_product.py tests/test_unified_pool_entry.py tests/test_remote_concurrency.py tests/test_execution_cache.py -q
       - run: python -m pytest tests/test_optional_library_imports.py tests/test_resource_downloads.py tests/test_remote_handshake.py -q
-      - run: python -m pytest tests/test_remote_library.py tests/test_remote_upgrade.py tests/test_operon_import_compatibility.py tests/test_environment_checks.py tests/test_execution_plan.py tests/test_readiness.py tests/test_remote_bridge_close.py tests/test_control_limits.py tests/test_pin_validation.py tests/test_fasta_cdr_contract.py -q
+      - run: python -m pytest tests/test_remote_library.py tests/test_remote_upgrade.py tests/test_operonsi_import_compatibility.py tests/test_environment_checks.py tests/test_execution_plan.py tests/test_readiness.py tests/test_remote_bridge_close.py tests/test_control_limits.py tests/test_pin_validation.py tests/test_fasta_cdr_contract.py -q
       - run: python -m pytest tests/test_server_package.py tests/test_server_setup.py tests/test_workflow_import_errors.py tests/test_workflow_spec_v3.py tests/test_setup_wrapper.py tests/test_bundled_long_imports.py tests/test_script_operators_v3.py -q
-      - run: python -m operon registry check --scope packages
+      - run: python -m operonsi registry check --scope packages
       # Route indexes are generated and gitignored in the independent library.
       # Validate generation and reproducibility without changing that library.
-      - run: python -m operon registry build --scope routes --output-dir .verification/registry-ci
-      - run: python -m operon registry check --scope routes --output-dir .verification/registry-ci
+      - run: python -m operonsi registry build --scope routes --output-dir .verification/registry-ci
+      - run: python -m operonsi registry check --scope routes --output-dir .verification/registry-ci
       # The factory seed belongs to its independent library release. A newer
       # application template (including branding) must not rewrite that seed.
       # Registry check above verifies its declarations and document hashes;
@@ -159,7 +159,8 @@ jobs:
       - run: python -m pytest tests/test_manifest_v3.py tests/test_contracts.py tests/test_protocol_v2.py tests/test_sdk_agent.py tests/test_pin_refresh_rebuilt.py tests/test_route_parameters.py tests/test_desktop.py -q
       - run: python -m pytest tests/test_headless_application.py tests/test_wheel_execution.py tests/test_application_library_separation.py tests/test_memory_system.py tests/test_memory_runtime.py -q
       - run: python -m pytest tests/test_result_viewers.py tests/test_viewer_lifetime.py tests/test_export_domain.py tests/test_export_results.py tests/test_hic_workflow.py -q
-      - run: python -m pytest tests/test_plugin_refresh.py tests/test_transfers.py tests/test_remote_transfer.py tests/test_release_build.py tests/test_release_agent_harness.py tests/test_storage.py tests/test_storage_runtime.py tests/test_service_long_paths.py tests/test_library_install_500.py::test_minimum_application_newer_than_running_is_rejected -q
+      - run: python -m pytest tests/test_packaging.py tests/test_release_gate_assets.py -q
+      - run: python -m pytest tests/test_plugin_refresh.py tests/test_transfers.py tests/test_remote_transfer.py tests/test_release_agent_harness.py tests/test_storage.py tests/test_storage_runtime.py tests/test_service_long_paths.py tests/test_library_install_500.py::test_minimum_application_newer_than_running_is_rejected -q
 
 
 

@@ -1,13 +1,23 @@
 """Portable graph files never carry local input names or paths."""
 
 import json
+from uuid import uuid4
 
 import pytest
 
-from operon import analysis
-from operon.graphs import exchange
+from operonsi import analysis
+from operonsi.graphs import exchange
 from runtime_assets import install
 from test_analysis_surfaces import analysts
+
+
+def _upload_graph(analyst, document):
+    response = analyst.client.post(
+        "/api/workspace/upload", headers={"Authorization": "Bearer " + analyst.api_key},
+        params={"directory": "~/graphs/", "name": uuid4().hex + ".opgraph"}, content=document.encode(),
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["path"]
 
 
 def graph():
@@ -99,16 +109,22 @@ def test_opgraph_shared_command_exchange_roundtrip(analysts):
     assert json.loads(exported["document"])["inputs"] == {"csv": {"type": "text"}}
     assert "private-local-name.csv" not in exported["document"]
 
-    imported = alice.cli("import-graph", document=exported["document"])
-    assert imported == alice.http("import-graph", document=exported["document"])
-    assert imported == alice.mcp("import_graph", document=exported["document"])
+    path = _upload_graph(alice, exported["document"])
+    imported = alice.cli("import-graph", source_path=path)
+    assert imported == alice.http("import-graph", source_path=path)
+    assert imported == alice.mcp("import_graph", source_path=path)
+    alice.cli("import-graph", document=exported["document"], error="invalid_argument")
     assert imported["graph"]["inputs"] == {"csv": {"type": "text", "file": "unbound-1.txt"}}
     assert imported["inputs"] == {}
     assert imported["graph"]["nodes"] == original["nodes"]
     rebound = imported["graph"]
     rebound["inputs"]["csv"]["file"] = "receiver-local.csv"
     saved = alice.cli("save", graph=json.dumps(rebound, ensure_ascii=False))
-    assert saved["graph"]["inputs"]["csv"]["file"] == "receiver-local.csv"
+    assert saved["graph"]["inputs"] == {"csv": {"type": "text"}}
+    assert "receiver-local.csv" not in json.dumps(saved)
+    for read in (alice.http, alice.mcp):
+        assert read("show", revision=saved["revision"]) == saved
+        assert read("show", revision=saved["revision"], graph_inputs=True)["files"] == {}
 
 
 def test_opgraph_rejects_invalid_exchange_and_supports_reserved_logical_names(analysts):
@@ -117,11 +133,11 @@ def test_opgraph_rejects_invalid_exchange_and_supports_reserved_logical_names(an
     source["inputs"] = {"CON": source["inputs"]["csv"]}
     source["nodes"][0]["inputs"] = {"csv": "input.CON"}
     document = exchange.export_document(source).decode()
-    imported = alice.cli("import-graph", document=document)
+    imported = alice.cli("import-graph", source_path=_upload_graph(alice, document))
     assert imported["graph"]["inputs"]["CON"]["file"] == "unbound-1.txt"
     assert imported["inputs"] == {}
     alice.cli("import-graph", error="invalid_graph",
-              document='{"graph_id":"g","graph_id":"bad","inputs":{},"nodes":[],"outputs":{}}')
+              source_path=_upload_graph(alice, '{"graph_id":"g","graph_id":"bad","inputs":{},"nodes":[],"outputs":{}}'))
 
 
 @pytest.mark.parametrize("issue", [
@@ -234,14 +250,14 @@ def test_opgraph_rejects_non_form_edges_without_publishing_across_interfaces(ana
     alice, _ = analysts
     document = json.loads(exchange.export_document(graph()))
     document["nodes"][1]["inputs"]["groups"] = "grouped.groups"
-    args = {"document": json.dumps(document), "error": "invalid_graph"}
+    args = {"source_path": _upload_graph(alice, json.dumps(document)), "error": "invalid_graph"}
     for call, verb in [(alice.cli, "import-graph"), (alice.http, "import-graph"), (alice.mcp, "import_graph")]:
         assert "Form" in call(verb, **args)["message"]
     assert alice.cli("list") == {"graphs": [], "capsules": []}
 
 
 def test_graph_exchange_numbers_use_the_same_precision_rules_as_studio(analysts, tmp_path):
-    from operon.libraries import install_library
+    from operonsi.libraries import install_library
     from scripts.build_official_library import build
     from test_official_form_formats import _node
 
@@ -256,21 +272,24 @@ def test_graph_exchange_numbers_use_the_same_precision_rules_as_studio(analysts,
     for token in ("9007199254740993.0", "1e-500", "1.00000000000000001", "1e500", "-1e-99999999999999999999999"):
         doc = portable.replace('"TOKEN"', token)
         raw = local.replace('"TOKEN"', token)
+        path = _upload_graph(alice, doc)
         for method in (alice.cli, alice.http, alice.mcp):
-            for verb, arg in (("import-graph", {"document": doc}), ("export-graph", {"graph": raw}),
+            for verb, arg in (("import-graph", {"source_path": path}), ("export-graph", {"graph": raw}),
                               ("save", {"graph": raw})):
                 command = verb.replace("-", "_") if method == alice.mcp else verb
                 assert "significant digits" in method(command, error="invalid_graph", **arg)["message"]
     assert alice.cli("list") == {"graphs": [], "capsules": []}
+    base = {}
     for token, encoded in (("5.0", "5.0"), ("-0.0", "-0.0"), ("5e-324", "5e-324"), ("1e20", "1e+20"),
                            ("9007199254740993", "9007199254740993"), ("1.00e-2", "0.01")):
         raw = local.replace('"TOKEN"', token)
         doc = alice.cli("export-graph", graph=raw)["document"]
         assert '"max_value":' + encoded in doc
-        imported = alice.http("import-graph", document=doc)["graph"]
+        imported = alice.http("import-graph", source_path=_upload_graph(alice, doc))["graph"]
         value = imported["nodes"][1]["params"]["max_value"]
         assert json.dumps(value) == encoded
-        saved = alice.mcp("save", graph=json.dumps(imported))
+        saved = alice.mcp("save", graph=json.dumps(imported), **base)
+        base = {"base_revision": saved["revision"]}
         assert json.dumps(saved["graph"]["nodes"][1]["params"]["max_value"]) == encoded
 
 
@@ -294,7 +313,7 @@ def test_opgraph_input_order_cannot_change_rebound_capsule(tmp_path):
 
 
 def test_canonical_graph_size_is_checked_before_revision_and_capsule_publication(tmp_path):
-    from operon.libraries import install_library
+    from operonsi.libraries import install_library
     from scripts.build_official_library import build
     from test_official_form_formats import _node
 

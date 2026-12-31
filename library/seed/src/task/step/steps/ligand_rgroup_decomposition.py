@@ -20,7 +20,7 @@ def _substituent_heavy_atoms(smiles: str) -> int:
 
 
 class LigandRgroupDecompositionStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     """Per-R-group heavy-atom counts against a dummy-labelled scaffold."""
     parameters_file = "ligand_rgroup_decomposition.LigandRgroupDecompositionStep.parameters.json"
     definition = {

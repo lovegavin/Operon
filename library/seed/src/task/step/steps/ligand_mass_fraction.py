@@ -18,7 +18,7 @@ _STATISTICS = ("C", "H", "N", "O", "P", "S", "halogens", "other", "total_mass")
 
 
 class LigandMassFractionStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     """Ligand element mass fraction"""
     parameters_file = "ligand_mass_fraction.LigandMassFractionStep.parameters.json"
     definition = {

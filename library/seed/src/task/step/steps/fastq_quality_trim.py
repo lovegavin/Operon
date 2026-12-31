@@ -33,7 +33,7 @@ _LABELS = (
 class FastqQualityTrimStep(Step):
     """Trim the 3' end of reads while the running quality score improves."""
 
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'fastq_quality_trim.parameters.json'
     definition = {
         'protocol_revision': '1.0',

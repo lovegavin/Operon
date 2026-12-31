@@ -10,7 +10,7 @@ from ._matrix_common import matrix
 
 
 class BootstrapCiStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'bootstrap_ci.BootstrapCiStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

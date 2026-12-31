@@ -56,7 +56,7 @@ def cai_value(sequence, weights, operator):
 
 
 class CodonAdaptationStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "codon_adaptation.parameters.json"
     definition = {
         'protocol_revision': '1.0',

@@ -38,7 +38,7 @@ class FisherAlphaStep(Step):
     contain only singletons have no finite solution and report ``inf``.
     """
 
-    provider = 'operon-microbiome'
+    provider = 'operonsi-microbiome'
 
     parameters_file = 'fisher_alpha.FisherAlphaStep.parameters.json'
     definition = {

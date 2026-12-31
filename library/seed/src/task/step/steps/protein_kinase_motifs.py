@@ -18,7 +18,7 @@ from ._sequence_common import decode_sequences
 
 
 class ProteinKinaseMotifsStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'protein_kinase_motifs.ProteinKinaseMotifsStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

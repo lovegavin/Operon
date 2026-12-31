@@ -13,7 +13,7 @@ from ._ext_common import make_form
 
 
 class SkillingsMackTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Skillings-Mack test for an arbitrary incomplete block design.
 
     Blocks may contain different numbers of treatments and cells may be

@@ -5,7 +5,7 @@ from ._ml_common import _RegressionBase
 
 
 class DecisionTreeRegressorStep(_RegressionBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'decision_tree_regressor.DecisionTreeRegressorStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

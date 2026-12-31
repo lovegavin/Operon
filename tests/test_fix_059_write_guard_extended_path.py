@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from operon.job_paths import install_write_guard
+from operonsi.job_paths import install_write_guard
 
 
 def _extended(path):
@@ -31,7 +31,7 @@ def test_escape_is_still_refused(tmp_path):
     run_dir = tmp_path / 'run'
     run_dir.mkdir()
     install_write_guard(run_dir)
-    outside = Path.home() / 'operon-guard-escape.txt'
+    outside = Path.home() / 'operonsi-guard-escape.txt'
     with pytest.raises(PermissionError, match='write outside the run directory'):
         with open(_extended(outside), 'w', encoding='utf-8') as stream:
             stream.write('x')

@@ -85,7 +85,7 @@ class GenomeRearrangementSummaryStep(Step):
         value_dim = str(params.get("value_dim", "value"))
         out_name = str(params.get("output", "summary"))
 
-        temporary = Path(tempfile.mkdtemp(prefix="operon_genome_rearrangement_"))
+        temporary = Path(tempfile.mkdtemp(prefix="operonsi_genome_rearrangement_"))
         try:
             query_path = temporary / "query.fasta"
             reference_path = temporary / "reference.fasta"

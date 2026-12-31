@@ -5,7 +5,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from operon.capsule import CapsuleError, check_plan_encoding
+from operonsi.capsule import CapsuleError, check_plan_encoding
 
 
 def test_crlf_text_is_rejected(tmp_path):

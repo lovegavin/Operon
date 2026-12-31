@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "vhh_cdr_quantification",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/vhh_cdr_quantification",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/vhh_cdr_quantification",
     "nodes": [
       {
         "id": "pdb",
@@ -31,7 +31,7 @@
         "id": "structure_interface_core_1",
         "kind": "operator",
         "operator": "structure_interface_core",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Interface core residues",
         "position": {
@@ -56,7 +56,7 @@
         "id": "structure_paratope_predict_2",
         "kind": "operator",
         "operator": "structure_paratope_predict",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Paratope prediction",
         "position": {
@@ -79,7 +79,7 @@
         "id": "join_3",
         "kind": "operator",
         "operator": "join",
-        "library": "operon-microbiome",
+        "library": "operonsi-microbiome",
         "library_version": "1.0.0",
         "title": "Join",
         "position": {
@@ -100,7 +100,7 @@
         "id": "aggregate_4",
         "kind": "operator",
         "operator": "aggregate",
-        "library": "operon-microbiome",
+        "library": "operonsi-microbiome",
         "library_version": "1.0.0",
         "title": "Aggregate",
         "position": {
@@ -120,7 +120,7 @@
         "id": "export_results_5",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -200,7 +200,7 @@
     "params": {},
     "runtime": {},
     "manifest_extra": {
-      "format": "operon.task",
+      "format": "operonsi.task",
       "version": 1
     },
     "plugin_lock": {}

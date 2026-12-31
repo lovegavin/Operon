@@ -357,10 +357,10 @@
       "tolerance": 0
     }
   ],
-  "metadata_sha256": "35c6016c5f2f1ee742d33a1e6009ca9202bcac691ef53a93e4e9203bb23aaa6f",
+  "metadata_sha256": "a24b7942bc987d103fe2aae3f069b08aa27e86ecfc28570f0829d921defd845c",
   "operator": {
     "library_id": "tables",
-    "library_version": "1.4.1",
+    "library_version": "1.4.2",
     "operator_id": "table.group"
   },
   "source_sha256": "7cf4715d465474eba6fed4eeacfab1ab707fc95ae5f6ab68605cc19664ccc5ce"

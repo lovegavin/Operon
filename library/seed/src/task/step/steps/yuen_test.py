@@ -3,16 +3,16 @@ from __future__ import annotations
 
 import numpy as np
 
-from src.core import StepError
+from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
 
-from ._ext_common import labels_in_order, make_form
+from ._ext_common import labels_in_order
 from ._tests39_common import select_groups, yuen_columns
 
 
 class YuenTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'yuen_test.YuenTestStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -80,13 +80,15 @@ class YuenTestStep(Step):
                 rows.append(values)
         if not any(np.isfinite(row[0]) for row in rows):
             raise StepError("yuen_test: no feature has enough finite observations")
-        out = make_form(
+        out = Form(
             np.asarray(rows, dtype=np.float64),
             [feature_dim, "statistic"],
             {feature_dim: {name: i for i, name in enumerate(features)},
              "statistic": {name: i for i, name in enumerate(columns)}},
+            info={"missing_code": np.nan},
         )
         out.info.update({"group_a": group_a, "group_b": group_b, "trim": trim, "confidence": confidence})
+        out.validate()
         ctx[out_name] = out
         self._export_data = {
             "group_a": group_a, "group_b": group_b, "trim": trim,

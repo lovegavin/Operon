@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from operon.bridge import Bridge
+from operonsi.bridge import Bridge
 
 
 class FakeRemotes:
@@ -28,7 +28,7 @@ def _client(tmp_path):
     (tmp_path / "config.json").write_text(
         json.dumps({"agent_scopes": ["context", "edit", "run", "plugins"]}), encoding="utf-8")
     client = TestClient(app)
-    response = client.post("/api/agent/connect", headers={"x-operon-bridge": bridge.secret},
+    response = client.post("/api/agent/connect", headers={"x-operonsi-bridge": bridge.secret},
                            json={"scopes": ["context", "edit", "run", "plugins"], "name": "test"})
     assert response.status_code == 200
     return client, remotes, {"authorization": "Bearer " + response.json()["token"]}

@@ -36,24 +36,12 @@ REJECT = {
     "duplicate_selection": ({"columns": ["x", "x"]}, "duplicates"),
     "no_measurement": ({"columns": ["id"]}, "no data columns"),
 }
-# Exact preservation of an input field is a separate comparison from
-# uniqueness of Form labels. Even documented renaming loses a spelling.
-LOSSES = {
-    "leading_zero": ("samples", ["1", "1#1", "10"]),
-    "duplicate_id": ("samples", ["same", "same#1", "last"]),
-    "empty_id": ("samples", ["nan", "A"]),
-    "na_id": ("samples", ["nan", "nan#1", "nan#2"]),
-    "numeric_info": ("batch", ["1", "1", "10"]),
-    "na_info": ("group", ["", "", ""]),
-    "exponent_info": ("code", ["1000.0", "1000.0"]),
-    "large_integer": ("data", [[9007199254740992], [9007199254740992]]),
-    "adjacent": ("data", [[0.3], [0.3]]),
-}
-UNDETECTED = {
-    "duplicate_header": (["x", "x.1"], ["A"], [[1, 2]]),
-    "empty_header": (["Unnamed: 1", "x"], ["A"], [[1, 2]]),
-    "short": (["x", "y"], ["A", "B"], [[1, 2], [3, None]]),
-    "wide": (["x"], ["1", "3"], [[2], [4]]),
+INVALID_FIELDS = {
+    "duplicate_id": "Duplicate row identifier", "empty_id": "Empty row identifier",
+    "large_integer": "Integer cannot be represented exactly",
+    "duplicate_header": "duplicate column names", "empty_header": "Empty column name",
+    "short": "Short record", "wide": "Expected 2 fields",
+    "empty": "No columns", "no_rows": "zero data rows", "unclosed": "unexpected end of data",
 }
 
 
@@ -78,7 +66,7 @@ def registry(isolated_runtime):
     return dict(sources.pop("TxtReader"), delegates=sources, scope="source_unit", acceptance=False,
                 protocol_identity=None, environment=isolated_runtime, test_sha256=_sha(Path(__file__)),
                 inputs_sha256=_sha(Path(__file__).with_name("text_io_cases.py")),
-                registry_sha256=_sha(SEED / "operon/builtin_packages.json"),
+                registry_sha256=_sha(SEED / "operonsi/builtin_packages.json"),
                 versions={k: version(k) for k in ("pandas", "numpy", "jsonschema", "pydantic")})
 
 
@@ -148,8 +136,9 @@ def test_txt_registry(case, registry, tmp_path, record_property):
         if case in REJECT:
             settings, error = REJECT[case]
             options.update(settings)
-        else:
-            error = {"empty": "No columns", "no_rows": "zero data rows", "unclosed": "EOF inside"}.get(case)
+    if case in INVALID_FIELDS:
+        error = INVALID_FIELDS[case]
+        expected = "reject"
     path = tmp_path / ("matrix" + (table.suffix if table else ".txt"))
     path.write_bytes(raw.encode("utf8"))
     assert type(pick_reader(path)).__name__ == "TxtReader"
@@ -162,25 +151,14 @@ def test_txt_registry(case, registry, tmp_path, record_property):
         conclusion = "rejected"
     else:
         actual = _observed(read_source(path, **deepcopy(options)))
-        if case in UNDETECTED:
-            features, samples, data = UNDETECTED[case]
-            assert actual == dict(features=features, samples=samples, data=data, dims=DIMS,
-                                  info=dict(missing_code=None), axis_info={})
-            errors = [dict(field="structure", expected="reject", observed="accepted")]
-        else:
-            errors = list(_errors(expected, actual))
-            if case in LOSSES:
-                name, values = LOSSES[case]
-                assert (actual if name in actual else actual["info"])[name] == values
-                assert {e["field"] for e in errors} == {name}
-            else:
-                assert not errors
-        conclusion = "discrepancy" if errors else "pass"
+        errors = list(_errors(expected, actual))
+        assert not errors
+        conclusion = "pass"
     assert path.read_bytes() == raw.encode("utf8")
     proof = dict(registry, case=case, input=raw, filename=path.name, input_sha256=_sha(path), parameters=options,
                  reference="Python csv.reader(strict=True), original UTF-8 fields and explicit rejection controls",
                  provenance="Synthetic delimited tables", tolerance=0, metric="Exact cells, signs, shape, labels, "
                  "missing positions and annotations. Reject malformed or ambiguous structure and bad selections.",
-                 limitations="Archived TxtReader with CSV and TSV delegates only. No other formats or encoders.",
+                 limitations="Source TxtReader with CSV and TSV delegates only. No other formats or encoders.",
                  expected=expected, observed=actual, errors=errors, deviation=len(errors), conclusion=conclusion)
     record_property("source_text", json.dumps(proof, ensure_ascii=False, allow_nan=False, sort_keys=True))

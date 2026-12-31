@@ -12,7 +12,7 @@ from src.task.step.steps._ml_utils import (
 
 class MlFeatureAblationStep(Step):
     """Change in AUC or accuracy when each feature is removed and refit."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'ml_feature_ablation.parameters.json'
     definition = {
         'protocol_revision': '1.0',

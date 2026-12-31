@@ -19,7 +19,7 @@ import time
 
 import pytest
 
-from operon import environments, env_worker
+from operonsi import environments, env_worker
 
 
 def test_bridge_context_exposes_task_dir(tmp_path):

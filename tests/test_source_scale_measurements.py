@@ -87,8 +87,8 @@ def _reference(name, p, samples):
             dict(log, group_a="0", group_b="1"), log)
 
 
-def _proof(name, case):
-    forms, p, samples = _fixture(name, case)
+def _proof(name, case, fixture=None):
+    forms, p, samples = fixture or _fixture(name, case)
     step, proof = _source(name)
     folder = (SEED / proof["source"]).parent
     helpers = (["_stats20_common.py", "_stats21_common.py"] if name == "mood_median_test"
@@ -109,14 +109,20 @@ def _record(record_property, proof):
 def test_independent_two_group_statistics(name, case, record_property):
     pytest.importorskip("scipy.stats")
     pytest.importorskip("pandas")
-    step, forms, p, samples, proof = _proof(name, case)
+    _compare_scale(name, case, record_property)
+
+
+def _compare_scale(name, case, record_property, fixture=None, provenance=None):
+    step, forms, p, samples, proof = _proof(name, case, fixture)
+    if provenance:
+        proof.update(provenance=provenance, limitations="Two groups from a public table. No population inference.")
     fields, expected, info, summary = _reference(name, p, samples)
     ctx = _Context(**p)
     step.run(ctx, forms)
     assert list(ctx) == ["test"] and ctx.step_params == proof["parameters"]
     actual = _snapshot(ctx["test"])
     assert [_snapshot(x) for x in forms] == proof["inputs"]
-    assert actual["axis_info"] == {} and actual["dtype"] == "float32"
+    assert actual["axis_info"] == {} and actual["dtype"] == ("float64" if name == "yuen_test" else "float32")
     assert actual["info"] == dict(info, missing_code=None)
     log = step.export(ctx)
     assert log.keys() == summary.keys()
@@ -142,16 +148,7 @@ def test_independent_two_group_statistics(name, case, record_property):
                  tolerance=ATOL, deviation=float(errors.max()),
                  conclusion="matched" if errors.max() <= ATOL else "discrepancy")
     _record(record_property, proof)
-    if name == "yuen_test" and p["trim"] > 0:
-        # Historical interpolated clipping can change standard errors and degrees of freedom.
-        assert errors[0, [0, 6, 7, 8, 9]].max() <= ATOL
-        assert errors[0, 1:6].min() > ATOL
-        assert proof["conclusion"] == "discrepancy"
-    elif name == "mood_scale" and case == "ties":
-        assert errors[0, 2:].max() == 0 and errors[0, :2].min() > ATOL
-        assert proof["conclusion"] == "discrepancy"
-    else:
-        assert proof["conclusion"] == "matched" and errors.max() <= ATOL
+    assert proof["conclusion"] == "matched" and errors.max() <= ATOL
 
 
 @pytest.mark.parametrize("name", NAMES)

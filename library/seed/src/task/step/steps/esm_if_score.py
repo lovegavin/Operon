@@ -23,7 +23,7 @@ _STATISTICS = ("log_prob",)
 class EsmIfScoreStep(Step):
     """Score every residue of a chain with the official ESM-IF1 inverse-folding model."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "esm_if_score.EsmIfScoreStep.parameters.json"
 
     definition = {

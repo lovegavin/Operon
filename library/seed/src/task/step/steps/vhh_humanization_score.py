@@ -131,7 +131,7 @@ def _export_summary(form) -> dict:
     }
 
 class VhhHumanizationScoreStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "vhh_humanization_score.VhhHumanizationScoreStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

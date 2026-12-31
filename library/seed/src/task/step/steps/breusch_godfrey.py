@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import statsmodels.stats.diagnostic as diag
 
+from src.core import StepError
 from src.task.context import Context
 from src.task.step.base import Step
 
@@ -11,7 +12,7 @@ from ._ext_common import make_form
 
 
 class BreuschGodfreyStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'breusch_godfrey.BreuschGodfreyStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -52,7 +53,9 @@ class BreuschGodfreyStep(Step):
         response_label = ctx.step_params["response_label"]
         predictors = list(ctx.step_params["predictors"])
         categorical = list(ctx.step_params.get("categorical", []))
-        lags = int(ctx.step_params.get("lags", 1))
+        lags = ctx.step_params.get("lags", 1)
+        if type(lags) is not int:
+            raise StepError("breusch_godfrey: lags must be an integer")
         out_name = ctx.step_params.get("output", self.name)
         result, X, y, _ = fit_linear(
             inputs[0], sample_dim, feature_dim, response_label, predictors, categorical, self.name
@@ -76,6 +79,7 @@ class BreuschGodfreyStep(Step):
                 "statistic": {name: i for i, (name, _) in enumerate(rows)},
                 "value": {"value": 0},
             },
+            dtype=float,
         )
         self._export = {
             "lm_statistic": float(lm),

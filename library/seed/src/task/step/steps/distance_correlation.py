@@ -12,7 +12,18 @@ import numpy as np
 from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
-from ._matrix_common import matrix
+from ._ext_common import labels_in_order
+from ._matrix_common import _impute
+from ._observed_values import observed_matrix
+
+
+def _aligned_values(data, labels, shared):
+    block = data[[labels[name] for name in shared]]
+    if np.isnan(block).all(axis=0).any():
+        raise StepError("distance_correlation: every shared feature needs observed values")
+    # Distance correlation is invariant to a positive change of units.
+    scale = np.nanmax(np.abs(block), axis=0)
+    return _impute(block / np.where(scale > 0, scale, 1.))
 
 
 def _dcor(u: np.ndarray, v: np.ndarray) -> float:
@@ -20,10 +31,8 @@ def _dcor(u: np.ndarray, v: np.ndarray) -> float:
     b = np.abs(v[:, None] - v[None, :]).astype(np.float64)
     a -= a.mean(axis=0, keepdims=True)
     a -= a.mean(axis=1, keepdims=True)
-    a += a.mean()
     b -= b.mean(axis=0, keepdims=True)
     b -= b.mean(axis=1, keepdims=True)
-    b += b.mean()
     cov = float((a * b).mean())
     var_x = float((a * a).mean())
     var_y = float((b * b).mean())
@@ -34,7 +43,7 @@ def _dcor(u: np.ndarray, v: np.ndarray) -> float:
 
 
 class DistanceCorrelationStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'distance_correlation.DistanceCorrelationStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -80,15 +89,18 @@ class DistanceCorrelationStep(Step):
 
     def run(self, ctx: Context, inputs) -> None:
         sample_dim = ctx.step_params.get("sample_dim", "sample")
-        x, xs, xf = matrix(inputs[0], sample_dim, ctx.step_params.get("x_feature_dim", "feature"))
-        y, ys, yf = matrix(inputs[1], sample_dim, ctx.step_params.get("y_feature_dim", "feature"))
-        xpos = {name: i for i, name in enumerate(xs)}
-        ypos = {name: i for i, name in enumerate(ys)}
-        shared = [name for name in ys if name in xpos]
+        fx = ctx.step_params.get("x_feature_dim", "feature")
+        fy = ctx.step_params.get("y_feature_dim", "feature")
+        x = observed_matrix(inputs[0], sample_dim, fx, "distance_correlation")
+        y = observed_matrix(inputs[1], sample_dim, fy, "distance_correlation")
+        xf = labels_in_order(inputs[0], fx)
+        yf = labels_in_order(inputs[1], fy)
+        xpos, ypos = (form.labels[sample_dim] for form in inputs)
+        shared = [name for name in labels_in_order(inputs[0], sample_dim) if name in ypos]
         if len(shared) < 4:
             raise StepError(f"only {len(shared)} shared samples between inputs")
-        x = x[[xpos[name] for name in shared]]
-        y = y[[ypos[name] for name in shared]]
+        x = _aligned_values(x, xpos, shared)
+        y = _aligned_values(y, ypos, shared)
         out = np.empty((x.shape[1], y.shape[1]), dtype=np.float64)
         for i in range(x.shape[1]):
             for j in range(y.shape[1]):

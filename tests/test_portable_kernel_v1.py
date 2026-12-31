@@ -10,18 +10,18 @@ from pathlib import Path
 
 import pytest
 
-from operon.contracts.base import ContractError, sha256_hex
-from operon.contracts.run_plan import (
+from operonsi.contracts.base import ContractError, sha256_hex
+from operonsi.contracts.run_plan import (
     CodeRef, EnvironmentRequirement, InvocationSpec, PlacementPolicy, ResourceRequestSpec,
     RunPlan, TargetSpec, UnitSpec,
 )
-from operon.environment_store import EnvironmentStore
-from operon.environment_store.verification import inventory
-from operon.export.collector import collect, kernel_files, validate_coverage
-from operon.export.kernel import _parameters, inspect_bundle, run_bundle
-from operon.export.planner import bindable_plan
-from operon.planning.validation import validate_run_plan
-from operon.bytecode import io_path
+from operonsi.environment_store import EnvironmentStore
+from operonsi.environment_store.verification import inventory
+from operonsi.export.collector import collect, kernel_files, validate_coverage
+from operonsi.export.kernel import _parameters, inspect_bundle, run_bundle
+from operonsi.export.planner import bindable_plan
+from operonsi.planning.validation import validate_run_plan
+from operonsi.bytecode import io_path
 
 
 def _write(path, value):
@@ -34,8 +34,8 @@ def test_explicit_kernel_manifest_contains_lazy_native_public_api():
     files = kernel_files(Path(__file__).resolve().parents[1])
     for module in ('src/task/context/__init__.py', 'src/task/context/base.py',
                    'src/task/manifest.py', 'src/task/runner.py', 'src/task/step/base.py',
-                   'operon_sdk/resources.py', 'operon_sdk/figures.py',
-                   'operon/execution/containment.py'):
+                   'operonsi_sdk/resources.py', 'operonsi_sdk/figures.py',
+                   'operonsi/execution/containment.py'):
         assert module in files
     assert not any(name.startswith(('frontend/', 'library/')) for name in files)
 
@@ -46,7 +46,7 @@ def plan_for(path):
     params = {'threshold': 0, 'flag': False, 'optional': None, 'empty': []}
     unit = UnitSpec(
         unit_id='native-chain', node_ids=('transform',),
-        invocation=InvocationSpec(kind='native', entrypoint='operon.execution.worker_main',
+        invocation=InvocationSpec(kind='native', entrypoint='operonsi.execution.worker_main',
                                   code_ref=CodeRef(kind='workflow', ref='fixture'), environment_ref='cpython'),
         input_bindings={'matrix': str(path)},
         resource_request=ResourceRequestSpec(managed_budget_bytes=16, process_reservation_bytes=32),
@@ -80,7 +80,7 @@ def bundle_at(root, source):
     directory = store.root / 'generations' / generation
     directory.mkdir()
     temporary.rename(directory / 'payload')
-    _write(directory / 'manifest.json', {'format': 'operon.environment-generation', 'schema_version': 1,
+    _write(directory / 'manifest.json', {'format': 'operonsi.environment-generation', 'schema_version': 1,
         'generation_id': generation, 'identity': identity, 'files': files,
         'requirement_digest': sha256_hex(requirement), 'requirement': requirement.model_dump(mode='json'),
         'content_digest': sha256_hex(files)})
@@ -96,13 +96,13 @@ def bundle_at(root, source):
 
 
 def refresh_inventory(root, plan):
-    _write(root / 'bundle.json', {'format': 'operon.portable', 'schema_version': 1,
+    _write(root / 'bundle.json', {'format': 'operonsi.portable', 'schema_version': 1,
                                 'status': 'complete', 'plan_id': plan.plan_id,
                                 'files': inventory(root / 'payload'), 'network_resolution': False})
 
 
 def test_export_uses_measured_scan_budget_and_retains_failure_receipt(tmp_path, monkeypatch):
-    import operon.export.service as service
+    import operonsi.export.service as service
     source = tmp_path / 'data.fixture'; source.write_bytes(b'synthetic')
     fixture = tmp_path / 'fixture'; plan = bundle_at(fixture, source)
     binding = json.loads((fixture / 'payload/bindings.json').read_text())['environments']
@@ -128,7 +128,7 @@ def test_export_uses_measured_scan_budget_and_retains_failure_receipt(tmp_path, 
 
 
 def test_relocation_budget_remains_bounded_and_rejects_invalid_measurements():
-    from operon.export.service import _relocation_probe_timeout
+    from operonsi.export.service import _relocation_probe_timeout
     assert _relocation_probe_timeout(0) == 180
     assert _relocation_probe_timeout(0, prepare=True) == 600
     assert _relocation_probe_timeout(300, prepare=True) == 1920
@@ -139,7 +139,7 @@ def test_relocation_budget_remains_bounded_and_rejects_invalid_measurements():
 
 
 def test_legacy_launch_upgrades_working_copy_without_mutating_bundle(tmp_path, monkeypatch):
-    import operon.export.kernel as kernel
+    import operonsi.export.kernel as kernel
     source = tmp_path / 'data.fixture'; source.write_bytes(b'synthetic')
     root = tmp_path / 'legacy'; bundle_at(root, source)
     before = inventory(root / 'payload')
@@ -311,7 +311,7 @@ def test_payload_corruption_and_missing_implementation_coverage_block_export(tmp
 
 def test_collector_rejects_missing_explicit_kernel_roots_and_changed_files(tmp_path):
     with pytest.raises(ContractError):
-        kernel_files(tmp_path, modules=('operon.missing_required_kernel',))
+        kernel_files(tmp_path, modules=('operonsi.missing_required_kernel',))
     source = tmp_path / 'source'
     source.mkdir()
     (source / 'operator.py').write_text('saved implementation')
@@ -334,11 +334,11 @@ def test_work_and_output_directories_cannot_modify_immutable_payload(tmp_path):
 
 
 def test_collector_does_not_mistake_imported_attributes_for_modules(tmp_path):
-    package = tmp_path / 'operon'
+    package = tmp_path / 'operonsi'
     (package / 'context').mkdir(parents=True)
     (package / '__init__.py').write_text('from .context import Context\n')
     (package / 'context/__init__.py').write_text('class Context: pass\n')
-    from operon.export.collector import module_file
-    assert module_file(tmp_path, 'operon.Context') is None
-    assert module_file(tmp_path, 'operon.context') == package / 'context/__init__.py'
-    assert set(kernel_files(tmp_path, modules=('operon',))) == {'operon/__init__.py', 'operon/context/__init__.py'}
+    from operonsi.export.collector import module_file
+    assert module_file(tmp_path, 'operonsi.Context') is None
+    assert module_file(tmp_path, 'operonsi.context') == package / 'context/__init__.py'
+    assert set(kernel_files(tmp_path, modules=('operonsi',))) == {'operonsi/__init__.py', 'operonsi/context/__init__.py'}

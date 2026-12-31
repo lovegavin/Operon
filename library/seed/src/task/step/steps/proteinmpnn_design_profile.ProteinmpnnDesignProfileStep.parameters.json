@@ -17,7 +17,7 @@
       "x-ui-order": 2
     },
     "structure_path": {
-      "x-operon-path": "workflow",
+      "x-operonsi-path": "workflow",
       "type": "string",
       "default": "",
       "title": "结构文件",

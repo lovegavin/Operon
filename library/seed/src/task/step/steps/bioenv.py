@@ -23,7 +23,7 @@ def _correlation(left, right, method):
 
 
 class BioenvStep(Step):
-    provider = "operon-microbiome"
+    provider = "operonsi-microbiome"
     parameters_file = "bioenv.BioenvStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

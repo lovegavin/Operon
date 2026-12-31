@@ -11,7 +11,7 @@ from ._cointegration_common import pair_series
 
 
 class EngleGrangerStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'engle_granger.EngleGrangerStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -59,7 +59,11 @@ class EngleGrangerStep(Step):
         out_name = ctx.step_params.get("output", self.name)
 
         y, x, n = pair_series(inputs[0], sample_dim, feature_dim, y_label, x_label, self.name)
-        maxlag = None if lags is None else int(lags)
+        if trend not in ("c", "ct", "ctt") or (lags is not None and (type(lags) is not int or lags < 0)):
+            raise StepError("engle_granger: invalid trend or lag")
+        if np.linalg.matrix_rank(np.column_stack((np.ones(n), x, y))) < 3:
+            raise StepError("engle_granger: collinear variables")
+        maxlag = lags
         autolag = "aic" if lags is None else None
         if maxlag is not None and maxlag >= n - 2:
             raise StepError(f"{self.name}: lags must be less than n - 2")
@@ -72,7 +76,7 @@ class EngleGrangerStep(Step):
             raise StepError(f"{self.name}: cointegration computation failed: {exc}") from exc
 
         critical = np.asarray(critical, dtype=np.float64).ravel()
-        if critical.size != 3 or not np.isfinite(critical).all():
+        if critical.size != 3 or not np.isfinite(critical).all() or not np.isfinite([statistic, pvalue]).all():
             raise StepError(f"{self.name}: invalid critical values")
         rows = [
             ("statistic", float(statistic)),

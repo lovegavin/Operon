@@ -1,16 +1,16 @@
 using Microsoft.Win32;
 
-namespace Operon.Desktop;
+namespace OperonSI.Desktop;
 
-// Operon never registers Python at login. Older builds or manual experiments may
+// OperonSI never registers Python at login. Older builds or manual experiments may
 // have left an entry behind; remove only names that belong to this product so a
 // closed desktop can never relaunch a backend that holds files open.
 internal static class Autostart
 {
     private static readonly string[] Values =
-        { "Operon Studio", "OperonStudio" };
+        { "OperonSI Studio", "OperonSIStudio" };
     private static readonly string[] Links =
-        { "Operon Studio.lnk" };
+        { "OperonSI Studio.lnk" };
 
     public static void RemoveOwnEntries()
     {

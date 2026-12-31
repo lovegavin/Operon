@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from operon.assets import AssetError, plan
+from operonsi.assets import AssetError, plan
 from scripts.build_official_library import SEED
 from test_source_evidence_inventory import _digest, _review
 
@@ -173,7 +173,7 @@ def test_review_every_historical_plan_without_installation_or_conversion(record_
                    current_evidence_inherited=0, files_downloaded=0, aggregate_sha256=aggregate_sha256)
     data = json.dumps(dict(summary=summary, entries=rows, selectors=selectors), ensure_ascii=False, sort_keys=True,
                       indent=2, allow_nan=False).encode()
-    if path := os.getenv("OPERON_HISTORICAL_ASSET_REVIEW"):
+    if path := os.getenv("OPERONSI_HISTORICAL_ASSET_REVIEW"):
         with Path(path).open("xb") as destination:
             destination.write(data)
     record_property("historical_assets", json.dumps(dict(summary, sha256=sha256(data).hexdigest())))

@@ -9,7 +9,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from operon.assets.plan import SCHEMA_ID, build_operator_plan, publish_plan, write_library_plan
+from operonsi.assets.plan import SCHEMA_ID, build_operator_plan, publish_plan, write_library_plan
 from src.web.studio_api import mount_studio
 
 
@@ -60,9 +60,9 @@ ROUTE = "/api/studio/plans"
 
 def _old_draft(client):
     plan = build_operator_plan("studio-manual", [entry()])
-    draft = {"schema": "operon.asset-plan-draft/1", "draft_id": "aa1234567890", "title": "旧草稿",
+    draft = {"schema": "operonsi.asset-plan-draft/1", "draft_id": "aa1234567890", "title": "旧草稿",
              "plan": plan, "updated_by": "user", "updated_at": "2026-01-01T00:00:00Z",
-             "imported_from": {"schema": "operon.asset-plan/1"},
+             "imported_from": {"schema": "operonsi.asset-plan/1"},
              "readiness": {"status": "plan_missing"}, "published": None}
     path = client.service.directory / "asset-plan-drafts" / (draft["draft_id"] + ".json")
     path.parent.mkdir()
@@ -77,7 +77,7 @@ def _retired(client, method, path, body):
     assert response.json()["error"]["code"] == "asset_plan_read_only"
 
 
-@pytest.mark.parametrize("schema", sorted({SCHEMA_ID, "operon.asset-plan/1", "asset-plan/1", "other"}))
+@pytest.mark.parametrize("schema", sorted({SCHEMA_ID, "operonsi.asset-plan/1", "asset-plan/1", "other"}))
 def test_cannot_make_an_editable_plan_from_a_payload_or_an_alias(client, schema):
     original = {"schema": schema, "source": {"type": "library"}, "entries": [entry()]}
     _retired(client, "POST", ROUTE, original)
@@ -177,7 +177,7 @@ def test_existing_published_selection_remains_readable(client):
 
 
 def test_current_gateway_does_not_mount_the_legacy_plan_apps(tmp_path):
-    from operon.serve import create_gateway
+    from operonsi.serve import create_gateway
 
     with TestClient(create_gateway(tmp_path)) as current:
         for path in (ROUTE, ROUTE + "/import", "/api/v1/assets/plans", "/api/v1/assets/plans/old/install"):

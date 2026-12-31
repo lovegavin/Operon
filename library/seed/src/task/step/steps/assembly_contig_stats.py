@@ -11,7 +11,7 @@ from ._assembly_utils import composition, contiguity, gap_runs, contig_records
 
 
 class AssemblyContigStatsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "assembly_contig_stats.parameters.json"
     definition = {
         'protocol_revision': '1.0',

@@ -12,7 +12,7 @@ from ._ext_common import make_form
 
 
 class PoissonRegressionStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'poisson_regression.PoissonRegressionStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -67,6 +67,8 @@ class PoissonRegressionStep(Step):
         except Exception as exc:
             raise StepError(f"{self.name}: fit failed: {exc}") from exc
 
+        if not result.converged:
+            raise StepError(f"{self.name}: fit did not converge")
         params = np.asarray(result.params, dtype=np.float64)
         bse = np.asarray(result.bse, dtype=np.float64)
         pvalues = np.asarray(result.pvalues, dtype=np.float64)

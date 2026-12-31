@@ -3,7 +3,7 @@ from src.task.step.base import Step
 
 
 class BuildContactsStep(Step):
-    provider = 'operon-hic'
+    provider = 'operonsi-hic'
     parameters_file = 'build_contacts.parameters.json'
     definition = {
         'protocol_revision': '1.0',

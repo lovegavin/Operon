@@ -39,7 +39,7 @@ from src.task.step.steps._plot_helpers import save_figure, setup_style, figure_r
 
 class KaplanMeierStep(Step):
     """Draw Kaplan-Meier survival curves."""
-    provider = 'operon-plots'
+    provider = 'operonsi-plots'
     parameters_file = 'kaplan_meier.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -115,18 +115,13 @@ class KaplanMeierStep(Step):
             for k, v in group_map.items():
                 group_map_norm[str(k)] = str(v)
 
-        sample_dim, feature_dim = form.dims[0], form.dims[1]
-        labels = form.labels.get(feature_dim, {})
-        for lbl, name in (
-            (time_label, "time_label"),
-            (event_label, "event_label"),
-            (group_label, "group_label"),
-        ):
-            if lbl not in labels:
-                raise StepError(
-                    f"kaplan_meier: {name}='{lbl}' not in dim "
-                    f"'{feature_dim}'. Available: {sorted(labels)}"
-                )
+        required = {time_label, event_label, group_label}
+        candidates = [dim for dim in form.dims if required <= set(form.labels.get(dim, {}))]
+        if len(candidates) != 1 or len(required) != 3:
+            raise StepError("kaplan_meier: expected three distinct fields on one unambiguous axis")
+        feature_dim, = candidates
+        sample_dim, = [d for d in form.dims if d != feature_dim]
+        labels = form.labels[feature_dim]
 
         def col(lbl):
             return np.take(
@@ -138,6 +133,8 @@ class KaplanMeierStep(Step):
         times = col(time_label).astype(float)
         events = col(event_label).astype(float)
         groups_raw = col(group_label)
+        if np.isinf(times).any() or (times < 0).any() or not np.isin(events[~np.isnan(events)], [0, 1]).all():
+            raise StepError("kaplan_meier: nonnegative finite times and binary event codes required")
 
         encoders = form.info.get("encoders", {})
         encoder = None
@@ -152,8 +149,6 @@ class KaplanMeierStep(Step):
             t = times[i]
             e = events[i]
             if not (np.isfinite(t) and np.isfinite(e)):
-                continue
-            if t < 0:
                 continue
             name = _decode(groups_raw[i], encoder)
             if name is None:
@@ -176,6 +171,8 @@ class KaplanMeierStep(Step):
                 raise StepError(
                     "kaplan_meier: 'groups' must be a non-empty list"
                 )
+            if len(set(groups_arg)) != len(groups_arg):
+                raise StepError("kaplan_meier: group names must be unique")
             missing = [g for g in groups_arg if g not in by_group]
             if missing:
                 raise StepError(
@@ -200,19 +197,21 @@ class KaplanMeierStep(Step):
             c = curves[g]
             color = cmap(idx % 10)
             label = f"{g} (n={c['n']})"
-            ax.step(
-                c["time"], c["survival"], where="post",
-                color=color, lw=1.5, label=label,
-            )
-            if show_ci and c["ci_low"] is not None:
-                ax.fill_between(
-                    c["time"], c["ci_low"], c["ci_high"],
-                    step="post", color=color, alpha=0.15, lw=0,
-                )
+            xs, ys = c["time"], c["survival"]
+            lower, upper = c["ci_low"], c["ci_high"]
+            if c["censor_times"] and c["censor_times"][-1] > xs[-1]:
+                xs = np.append(xs, c["censor_times"][-1])
+                ys = np.append(ys, ys[-1])
+                lower, upper = np.append(lower, lower[-1]), np.append(upper, upper[-1])
+            vertices = np.column_stack((np.repeat(xs, 2)[1:], np.repeat(ys, 2)[:-1]))
+            if len(ys) > 1 and ys[-1] == ys[-2]:
+                vertices = vertices[:-1]
+            ax.plot(*vertices.T, color=color, lw=1.5, label=label)
+            if show_ci:
+                ax.fill_between(xs, lower, upper, step="post", color=color, alpha=0.15, lw=0)
             if show_censors and c["censor_times"]:
-                censor_y = np.interp(
-                    c["censor_times"], c["time"], c["survival"]
-                )
+                positions = np.searchsorted(xs, c["censor_times"], side="right") - 1
+                censor_y = ys[positions]
                 ax.plot(
                     c["censor_times"], censor_y, "+",
                     color=color, markersize=6, markeredgewidth=1.0,
@@ -244,6 +243,8 @@ class KaplanMeierStep(Step):
                 "survival": curves[g]["survival"].tolist(),
                 "at_risk": curves[g]["at_risk"].tolist(),
                 "censor_times": curves[g]["censor_times"],
+                "ci_low": curves[g]["ci_low"].tolist() if show_ci else None,
+                "ci_high": curves[g]["ci_high"].tolist() if show_ci else None,
             }
             for g in group_order
         }
@@ -294,10 +295,15 @@ def _km_estimate(times: np.ndarray, events: np.ndarray) -> dict:
     km_at_risk = [n_total]
 
     s = 1.0
+    greenwood = 0.0
+    half_widths = [0.0]
     for ti in unique_event_times:
         at_risk = int((t >= ti).sum())
         d_i = int(((t == ti) & (e == 1)).sum())
         s *= 1.0 - d_i / at_risk if at_risk > 0 else 1.0
+        if at_risk > d_i:
+            greenwood += d_i / (at_risk * (at_risk - d_i))
+        half_widths.append(1.959963984540054 * s * np.sqrt(greenwood))
         km_times.append(float(ti))
         km_surv.append(float(s))
         km_at_risk.append(at_risk)
@@ -322,8 +328,8 @@ def _km_estimate(times: np.ndarray, events: np.ndarray) -> dict:
         "n_events": n_events,
         "n_censored": n_censored,
         "median_survival": median,
-        "ci_low": None,
-        "ci_high": None,
+        "ci_low": np.maximum(0., km_surv - half_widths),
+        "ci_high": np.minimum(1., km_surv + half_widths),
     }
 
 

@@ -102,7 +102,7 @@ def masked_marginal(
 
 
 class EsmMaskedMarginalStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Score substitution effects with ESM masked marginals."""
     parameters_file = 'esm_masked_marginal.EsmMaskedMarginalStep.parameters.json'
     definition = {

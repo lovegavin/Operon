@@ -1,5 +1,5 @@
 # Portable CPU environment. No machine-specific prefix or CUDA toolchain.
-name: operon
+name: operonsi
 channels:
   - conda-forge
 dependencies:

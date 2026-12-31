@@ -11,7 +11,7 @@ from ._sequence_common import decode_sequences, reverse_complement
 
 
 class ReverseComplementStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'reverse_complement.ReverseComplementStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

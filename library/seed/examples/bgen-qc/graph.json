@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "bgen_qc",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/bgen_qc",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/bgen_qc",
     "nodes": [
       {
         "id": "geno",
@@ -34,7 +34,7 @@
         "id": "missing_1",
         "kind": "operator",
         "operator": "missing",
-        "library": "operon-genetics",
+        "library": "operonsi-genetics",
         "library_version": "1.0.0",
         "title": "缺失值过滤",
         "position": {
@@ -53,7 +53,7 @@
         "id": "missing_2",
         "kind": "operator",
         "operator": "missing",
-        "library": "operon-genetics",
+        "library": "operonsi-genetics",
         "library_version": "1.0.0",
         "title": "缺失值过滤",
         "position": {
@@ -72,7 +72,7 @@
         "id": "maf_3",
         "kind": "operator",
         "operator": "maf",
-        "library": "operon-genetics",
+        "library": "operonsi-genetics",
         "library_version": "1.0.0",
         "title": "MAF",
         "position": {
@@ -91,7 +91,7 @@
         "id": "ld_prune_4",
         "kind": "operator",
         "operator": "ld_prune",
-        "library": "operon-genetics",
+        "library": "operonsi-genetics",
         "library_version": "1.0.0",
         "title": "LD pruning",
         "position": {
@@ -111,7 +111,7 @@
         "id": "pca_5",
         "kind": "operator",
         "operator": "pca",
-        "library": "operon-genetics",
+        "library": "operonsi-genetics",
         "library_version": "1.0.0",
         "title": "PCA",
         "position": {
@@ -130,7 +130,7 @@
         "id": "scatter_6",
         "kind": "operator",
         "operator": "scatter",
-        "library": "operon-plots",
+        "library": "operonsi-plots",
         "library_version": "1.0.0",
         "title": "散点图",
         "position": {
@@ -157,7 +157,7 @@
         "id": "describe_7",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {
@@ -172,7 +172,7 @@
         "id": "describe_8",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {

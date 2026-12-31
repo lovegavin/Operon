@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "E. coli gene-level counting",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/ecoli_gene_counts",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/ecoli_gene_counts",
     "nodes": [
       {
         "id": "annotation",
@@ -55,7 +55,7 @@
         "id": "bam_gene_counts_1",
         "kind": "operator",
         "operator": "bam_gene_counts",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "bam_gene_counts",
         "position": {
@@ -77,7 +77,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -102,7 +102,7 @@
         "id": "counts_normalize_3",
         "kind": "operator",
         "operator": "counts_normalize",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "counts_normalize",
         "position": {
@@ -121,7 +121,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -146,7 +146,7 @@
         "id": "bam_gene_bias_5",
         "kind": "operator",
         "operator": "bam_gene_bias",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "bam_gene_bias",
         "position": {
@@ -169,7 +169,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

@@ -10,7 +10,7 @@ from src.task.step.steps._ml_validation import learning_curve
 
 
 class MlLearningCurveStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'ml_learning_curve.parameters.json'
     definition = {
         'protocol_revision': '1.0',

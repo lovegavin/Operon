@@ -6,11 +6,11 @@ import threading
 
 import pytest
 
-from operon.analysis_queue import LocalQueue
-from operon.capsules import interpreter
+from operonsi.analysis_queue import LocalQueue
+from operonsi.capsules import interpreter
 from src.web.v0 import commands
 from test_studio_analysis_live import live_studio, studio_chrome
-from test_studio_canvas_capsule_live import BUILD, CHART, SETUP, _digest
+from test_studio_canvas_capsule_live import BUILD, CHART, SETUP, _digest, runtime
 from test_studio_queue_live import _wait_for
 
 
@@ -54,7 +54,9 @@ READY = SETUP + CHART + BUILD + r"""
     return {run, steps, content:raw.textContent};
   }
 
-  check(c('target').value === 'local', 'local job');
+  const currentAccount = () => !c('target') && !q('#run-target') &&
+    c('target-summary').textContent.includes('alice');
+  check(currentAccount(), 'job uses the signed-in account on the current root');
   await observe({lease:'ready', capsule, saved});
 """
 
@@ -63,11 +65,17 @@ PAIR = READY + r"""
   await wait('first job held at chart', () => selected() && state(selected()) === 'started' &&
     progress(1) && receipt.innerText.includes('chart.bar') && visible(c('submit')));
   const first = selected();
+  const toggle = get('toggle-queue');
+  toggle.click();
+  check(get('queue-body').hidden && toggle.getAttribute('aria-expanded') === 'false', 'fold running queue');
+  toggle.click();
+  check(!get('queue-body').hidden && toggle.getAttribute('aria-expanded') === 'true' && selected() === first,
+    'expand without changing selection');
   check(rows().length === 1 && !detail('outputs'), 'only first job, no partial result');
   press('submit');
   await wait('review same capsule while first runs', preview);
-  check(dialog.innerText.includes(capsule) && c('target').value === 'local' &&
-    calls('submit').length === 1 && calls('build').length === 1, 'review does not enqueue or rebuild');
+  check(dialog.innerText.includes(capsule) && currentAccount() &&
+    calls('submit').length === 1 && calls('build-files').length === 1 && !calls('build').length, 'review does not enqueue or rebuild');
   press('confirm-submit');
   await wait('two distinct concurrent rows', () => rows().length === 2 && state(first) === 'started' &&
     rows().some(el => el.dataset.run && el.dataset.run !== first && el.dataset.state === 'queued'));
@@ -130,9 +138,11 @@ CANCEL = PAIR + r"""
   await wait('first completes independently', () => state(first) === 'succeeded');
   check(cancelled() && !detail('outputs'), 'first completion cannot overwrite cancelled details');
   const success = await read(first);
+  check(visible(detail('export')) && visible(detail('extract')), 'successful job offers explicit result actions');
   await choose(second);
   await wait('cancelled details after switch', cancelled);
-  check(!detail('outputs') && !receipt.querySelector('.canvas-result-chart'), 'no stale output');
+  check(!detail('outputs') && !receipt.querySelector('.canvas-result-chart') &&
+    !detail('export') && !detail('extract'), 'cancelled job has no result actions or stale output');
 
   const states = snapshot();
   const empty = () => !rows().length && !selected() && !receipt.textContent && get('queue').hidden;
@@ -146,7 +156,7 @@ CANCEL = PAIR + r"""
   await logout();
   await login('Alice', 'canvas');
   await wait('original jobs restored', () => rows().length === 2 &&
-    state(first) === 'succeeded' && state(second) === 'cancelled');
+    state(first) === 'succeeded' && state(second) === 'cancelled' && visible(row(second)));
   await choose(second);
   await wait('cancelled record restored', cancelled);
   check(!detail('outputs') && !detail('cancel-job'), 'restored cancellation is terminal');
@@ -193,7 +203,7 @@ LOST = READY + r"""
 
 
 @pytest.mark.parametrize('live_studio', [QUEUE], indirect=True, ids=['two-local-runs'])
-def test_canvas_queue_switches_details_and_restores_both_runs(live_studio, monkeypatch, record_property):
+def test_canvas_queue_switches_details_and_restores_both_runs(runtime, live_studio, monkeypatch, record_property):
     observed, resume, accounts, _ = live_studio
 
     def milestone(name):
@@ -219,12 +229,12 @@ def test_canvas_queue_switches_details_and_restores_both_runs(live_studio, monke
             requests.append((spec.id, dict(args)))
         return execute(root, spec, args, *rest, **kwargs)
 
-    def pause_each_chart(env, operator, inputs, params):
+    def pause_each_chart(env, operator, inputs, params, **kwargs):
         name = operator[0]['operator_id']
         attempted.append(name)
         if name == 'chart.bar':
             assert release[attempted.count(name) - 1].wait(45)
-        return launch(env, operator, inputs, params)
+        return launch(env, operator, inputs, params, **kwargs)
 
     monkeypatch.setattr(commands, 'execute', trace)
     monkeypatch.setattr(interpreter, '_run', pause_each_chart)
@@ -299,7 +309,7 @@ def test_canvas_queue_switches_details_and_restores_both_runs(live_studio, monke
 
 
 @pytest.mark.parametrize('live_studio', [CANCEL], indirect=True, ids=['cancel-queued'])
-def test_canvas_cancel_queued_job_keeps_first_and_clears_on_signout(live_studio, monkeypatch, record_property):
+def test_canvas_cancel_queued_job_keeps_first_and_clears_on_signout(runtime, live_studio, monkeypatch, record_property):
     observed, resume, accounts, _ = live_studio
     preview = observed.get(timeout=40)
     assert preview.get('lease') == 'ready', preview
@@ -309,11 +319,11 @@ def test_canvas_cancel_queued_job_keeps_first_and_clears_on_signout(live_studio,
     plan = (folder / 'plan.json').read_bytes()
     launch, release, attempted = interpreter._run, threading.Event(), []
 
-    def pause_chart(env, operator, inputs, params):
+    def pause_chart(env, operator, inputs, params, **kwargs):
         attempted.append(operator[0]['operator_id'])
         if attempted[-1] == 'chart.bar':
             assert release.wait(45)
-        return launch(env, operator, inputs, params)
+        return launch(env, operator, inputs, params, **kwargs)
 
     monkeypatch.setattr(interpreter, '_run', pause_chart)
     try:
@@ -337,7 +347,7 @@ def test_canvas_cancel_queued_job_keeps_first_and_clears_on_signout(live_studio,
     assert done.get('states') == {first: 'succeeded', second: 'cancelled'}, done
     assert done['states'] == done['restored'] == {job['run_id']: job['state'] for job in queue.jobs()['jobs']}
     assert done['cancelled'] == [{'run': second}] and done['submissions'] == 2
-    assert set(done['exports']) == {first} and attempted == ['table.group', 'chart.bar']
+    assert not done['exports'] and attempted == ['table.group', 'chart.bar']
     assert path.read_bytes() == before and (folder / 'plan.json').read_bytes() == plan
     assert {p.stem for p in (folder / 'runs').glob('*.json')} == {first, second}
     success = queue.workspace.result(capsule, first)
@@ -351,7 +361,7 @@ def test_canvas_cancel_queued_job_keeps_first_and_clears_on_signout(live_studio,
 
 
 @pytest.mark.parametrize('live_studio', [LOST], indirect=True, ids=['lost-submit'])
-def test_canvas_retry_after_queue_reload_merges_the_original_run(live_studio, monkeypatch, record_property):
+def test_canvas_retry_after_queue_reload_merges_the_original_run(runtime, live_studio, monkeypatch, record_property):
     observed, resume, accounts, _ = live_studio
     ready = observed.get(timeout=40)
     assert ready.get('lease') == 'ready', ready

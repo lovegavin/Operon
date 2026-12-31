@@ -19,7 +19,7 @@ def _file_path(artifact, operator):
 
 
 class HicContactMatrixStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "hic_contact_matrix.parameters.json"
     definition = {
         'protocol_revision': '1.0',

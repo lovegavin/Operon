@@ -6,6 +6,7 @@ from importlib import import_module
 import inspect
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import struct
 
@@ -26,7 +27,7 @@ DATA = np.arange(-12, 12, dtype=np.int16).reshape(4, 2, 3)
 ARRAY = [[1.25, None], [2.5, -2], [3, -0.25]]
 
 
-def _measure(path, name, case, params, reference, expected, invalid, record_property, lost=()):
+def _measure(path, name, case, params, reference, expected, invalid, record_property, lost=(), provenance=None):
     item, = [i for i in json.loads((SEED / "reader_index.json").read_bytes()) if i["id"] == name]
     module, cls = item["entry_point"].split(":")
     reader = getattr(import_module(module), cls)()
@@ -42,14 +43,7 @@ def _measure(path, name, case, params, reference, expected, invalid, record_prop
     assert before
     actual = _snapshot(reader.read(path, **deepcopy(params)))
     outcome = dict(metric="exact_cells_labels_and_metadata", deviation=0, conclusion="matched")
-    if name == "NiftiReader" and expected["info"]["description"] == "grid":
-        padded = deepcopy(expected)
-        padded["info"]["description"] += "\x00" * 76
-        assert actual == padded
-        outcome.update(metric="unexpected_trailing_nul_bytes", deviation=76, conclusion="differs",
-                       issue="description_retains_nul_padding")
-    else:
-        assert actual == expected
+    assert actual == expected
     rejected = {}
     for fault, (change, pattern) in invalid.items():
         options = dict(deepcopy(params), **change)
@@ -62,7 +56,8 @@ def _measure(path, name, case, params, reference, expected, invalid, record_prop
                  test_sha256=_sha(Path(__file__)), case=case, scope="source_unit", protocol_identity=None,
                  acceptance=False, input_sha256=before, parameters=params, reference=reference,
                  observed=actual, expected=expected, rejected=rejected, tolerance=0, lost=list(lost),
-                 limitations="Synthetic files only. No scale or domain claims.", **outcome)
+                 provenance=provenance, limitations="Specified projection of one public file. No domain claim."
+                 if provenance else "Synthetic files only. No scale or domain claims.", **outcome)
     record_property("source_array", json.dumps(proof, ensure_ascii=False, allow_nan=False, sort_keys=True))
 
 
@@ -221,3 +216,192 @@ def test_source_named_array_with_missing_and_additional_dataset(name, tmp_path, 
     np.testing.assert_array_equal(output, data)
     expected = dict(data=ARRAY, dims=params["dims"], labels=labels, info=info, axis_info={})
     _measure(path, name, "named", params, ref, expected, invalid, record_property, lost=["units"])
+
+
+BUNNY_MEMBER = "bunny/reconstruction/bun_zipper_res4.ply"
+BUNNY_PLY = "2ca4b1c9206eb2768f10eeb06f30d2dcf576c21f69243335660c896605d1f0ab"
+
+
+def _observations(filename):
+    from public_table_pins import PUBLIC_ARRAYS
+
+    location = os.getenv("OPERONSI_PUBLIC_INPUTS")
+    if not location:
+        pytest.skip("Set OPERONSI_PUBLIC_INPUTS to the pinned public files")
+    path = Path(location) / filename
+    url, pin = PUBLIC_ARRAYS[filename]
+    assert _sha(path) == pin
+    return path, dict(file=filename, url=url, sha256=pin)
+
+
+@pytest.mark.parametrize("kind", ("ply", "obj", "off", "stl", "stl_corners"))
+def test_stanford_mesh(kind, tmp_path, record_property):
+    import tarfile
+    from hashlib import sha256
+
+    trimesh = pytest.importorskip("trimesh")
+    source, provenance = _observations("bunny.tar.gz")
+    with tarfile.open(source, "r:gz") as archive:
+        member = archive.getmember(BUNNY_MEMBER)
+        assert member.isfile() and member.size < 100000
+        raw = archive.extractfile(member).read()
+    assert sha256(raw).hexdigest() == BUNNY_PLY
+    original = trimesh.load_mesh(BytesIO(raw), file_type="ply", process=False, maintain_order=True)
+    parts = raw.split(b"end_header\n", 1)[1].decode("ascii").splitlines()
+    xyz = np.loadtxt(parts[:453], usecols=(0, 1, 2))
+    faces = np.loadtxt(parts[453:], dtype=int)
+    assert faces.shape == (948, 4) and np.all(faces[:, 0] == 3)
+    faces = faces[:, 1:]
+    np.testing.assert_array_equal(original.faces, faces)
+    np.testing.assert_array_equal(original.vertices, xyz.astype(np.float32))
+    kind_ext = kind.split("_")[0]
+    path = tmp_path / ("bunny." + kind_ext)
+    params = dict(dims=["element", "field"], labels={}, max_faces=948)
+    lost = ["PLY vertex confidence", "PLY vertex intensity", "comments"]
+    info = dict(missing_code=None, n_faces=948)
+    if kind_ext == "stl":
+        merge = kind == "stl"
+        path.write_bytes(trimesh.exchange.stl.export_stl(original))
+        points = original.triangles.reshape(-1, 3)
+        if merge:
+            _, first, inv = np.unique(points, axis=0, return_index=True, return_inverse=True)
+            order = first.argsort()
+            xyz = points[first[order]]
+            faces = order.argsort()[inv].reshape(-1, 3)
+        else:
+            xyz, faces = points, np.arange(len(points)).reshape(-1, 3)
+        info.update(format="binary", merge_vertices=merge, name="")
+        params.update(merge_vertices=merge)
+        lost.extend(["PLY vertex indexing", "facet normals", "source text beyond binary32 precision"])
+    else:
+        info.update(triangulated=True, polygons=0)
+        params.update(triangulate=True)
+        positions = [" ".join(row.split()[:3]) for row in parts[:453]]
+        if kind == "obj":
+            lines = ["o bunny", *("v "+s for s in positions), *("f "+" ".join(map(str, f+1)) for f in faces)]
+            path.write_bytes(("\n".join(lines)+"\n").encode())
+            info.update(format="obj", objects=["bunny"])
+        elif kind == "off":
+            lines = ["OFF", "453 948 0", *positions, *parts[453:]]
+            path.write_bytes(("\n".join(lines)+"\n").encode())
+            info.update(format="ascii", variant="OFF")
+        else:
+            assert kind == "ply"
+            path.write_bytes(raw)
+            info.update(format="ascii", elements=["vertex", "face"], face_property="vertex_indices")
+    mesh = trimesh.load_mesh(BytesIO(path.read_bytes()), file_type=kind_ext, process=False, maintain_order=True)
+    # The PLY declaration stores binary32 coordinates. Compare those and the original ASCII tokens separately.
+    np.testing.assert_array_equal(mesh.triangles.astype(np.float32), original.triangles)
+    np.testing.assert_array_equal(xyz[faces].astype(np.float32), original.triangles)
+    info.update(n_vertices=len(xyz))
+    data = [v+[None]*3 for v in xyz.tolist()] + [[None]*3+f for f in faces.tolist()]
+    indices = [f"vertex{i}" for i in range(len(xyz))] + [f"face{i}" for i in range(948)]
+    labels = dict(element=_labels(indices), field=_labels(FIELDS))
+    expected = dict(data=data, dims=params["dims"], labels=labels, info=info, axis_info={})
+    ref = dict(method="trimesh.load_mesh(process=False, maintain_order=True), numpy.loadtxt original PLY, "
+                      "and stable indexing of binary corners", version=trimesh.__version__, numpy=np.__version__,
+               triangle_count=948, max_abs_xyz_against_trimesh=float(np.max(abs(mesh.triangles-xyz[faces]))))
+    provenance.update(dataset="Stanford 3D Scanning Repository, Stanford Bunny", credit="Stanford Computer Graphics Laboratory",
+                      member=BUNNY_MEMBER, member_sha256=BUNNY_PLY, conversion=kind,
+                      scope="Original PLY or a geometry projection. No physical unit assumed.")
+    invalid = dict(limit=({"max_faces": 947}, "max_faces"), axes=({"dims": ["only"]}, "dims"))
+    _measure(path, kind_ext.capitalize()+"Reader", kind, params, ref, expected, invalid, record_property,
+             lost=lost, provenance=provenance)
+
+
+@pytest.mark.parametrize("kind", ("nii", "nrrd"))
+def test_nickel_radiographs(kind, tmp_path, record_property):
+    tif = pytest.importorskip("tifffile")
+    source, provenance = _observations("nickel_solidification.tif")
+    all_frames = tif.imread(source)
+    assert all_frames.dtype == np.uint16 and all_frames.shape == (11, 384, 512)
+    crop = all_frames[:, 160:224, 208:304]
+    provenance.update(dataset="scikit-image nickel solidification", original_shape=list(all_frames.shape),
+                      projection="Rows 160:224, columns 208:304 of each frame. Frame index as third array "
+                                 "axis, identity index affine only. No spatial depth or physical spacing assumed.")
+    path = tmp_path / ("frames." + kind)
+    params = dict(dims=AXES.copy(), labels={}, slice_start=0, slice_stop=11)
+    info = dict(missing_code=None, byte_order="little", slice_start=0, slice_stop=11, affine=np.eye(4).tolist())
+    ref = dict(tifffile=tif.__version__, numpy=np.__version__)
+    if kind == "nii":
+        name = "NiftiReader"
+        nib = pytest.importorskip("nibabel")
+        image = nib.Nifti1Image(crop.T.copy(), np.eye(4))
+        image.header["descrip"] = "frame index only"
+        nib.save(image, path)
+        decoded = nib.load(path)
+        values = decoded.get_fdata()
+        hdr = decoded.header
+        assert decoded.affine.tolist() == info["affine"]
+        info.update(format="NIfTI-1", ndim=3, nx=96, ny=64, nz=11, datatype=512, datatype_name="uint16",
+                    pixdim=hdr["pixdim"].tolist(), voxel_size=list(map(float, hdr.get_zooms())),
+                    qform_code=int(hdr["qform_code"]), sform_code=int(hdr["sform_code"]), vox_offset=decoded.dataobj.offset,
+                    scl_slope=1.0, scl_inter=0.0, scaled=True, intent_code=0, cal_min=0, cal_max=0,
+                    description=hdr["descrip"].item().decode("ascii"))
+        ref.update(method="nibabel.load().get_fdata and TIFF frame comparison", version=nib.__version__)
+    else:
+        name = "NrrdReader"
+        nrrd = pytest.importorskip("nrrd")
+        nrrd.write(str(path), crop.T.copy(), header={"encoding": "gzip", "kinds": ["domain", "domain", "time"]},
+                   index_order="F")
+        values, hdr = nrrd.read(str(path), index_order="F")
+        info.update(format="NRRD", type=hdr["type"], datatype="uint16", dimension=3, sizes=[96, 64, 11],
+                    space="", space_origin=[], space_directions=[], encoding="gzip", line_skip=0, byte_skip=0,
+                    kinds=["domain", "domain", "time"])
+        ref.update(method="nrrd.read(index_order=F) and TIFF frame comparison", version=nrrd.__version__)
+    np.testing.assert_array_equal(values.T, crop)
+    expected = dict(dims=AXES, info=info, axis_info={}, data=crop.reshape(11, -1).tolist(),
+                    labels=dict(slice=_labels(range(11)), voxel=_labels(range(64*96))))
+    invalid = dict(bounds=({"slice_stop": 12}, "slice range"), limit=({"max_cells": 256}, "max_cells"))
+    _measure(path, name, "nickel", params, ref, expected, invalid, record_property, provenance=provenance,
+             lost=["TIFF-specific metadata", "pixels outside crop"])
+
+
+@pytest.mark.parametrize("name", ("H5Reader", "ZarrReader"))
+def test_penguin_chunked_arrays(name, tmp_path, record_property):
+    from field_observations import ID, observations
+
+    _, frame, fields, _, details = observations("penguins")
+    x = frame[fields].to_numpy(dtype=float)
+    ids = frame[ID].tolist()
+    units = [details["source"]["units"][k] for k in fields]
+    assert x.shape == (344, 6) and int(np.isnan(x).sum()) == 35
+    params = dict(dims=["sample", "feature"], labels={})
+    lost = ["units", "nonnumeric columns during projection"]
+    invalid = dict(wrong_axes=({"dims": ["only"]}, "dims"))
+    if name == "H5Reader":
+        h5 = pytest.importorskip("h5py")
+        path = tmp_path / "penguin.h5"
+        with h5.File(path, "w") as f:
+            ds = f.create_dataset("data", data=x, chunks=(29, 2), compression="gzip")
+            ds.attrs.update(dict(rows=ids, columns=fields, units=units))
+            f.create_dataset("other", data=x[:, 0])
+        with h5.File(path, "r") as f:
+            actual = np.empty_like(x, order="C")
+            f["data"].read_direct(actual)
+            assert list(f["data"].attrs["units"]) == units and list(f["data"].attrs["rows"]) == ids
+        params.update(dataset="data")
+        labels = dict(sample=_labels(range(344)), feature=_labels(range(6)))
+        info = dict(dataset="/data", missing_code=None)
+        invalid["vector"] = ({"dataset": "other"}, "2D")
+        ref = dict(method="h5py.Dataset.read_direct and Palmer CSV", version=h5.__version__)
+        lost.extend(["rows", "columns"])
+    else:
+        zarr = pytest.importorskip("zarr", minversion="3")
+        path = tmp_path / "penguin.zarr"
+        group = zarr.open_group(str(path), mode="w")
+        ds = group.create_array("data", data=x, chunks=(29, 2))
+        ds.attrs.update(dict(rows=ids, columns=fields, units=units))
+        group.create_array("other", data=x[:, 0])
+        other = zarr.open_group(str(path), mode="r")["data"]
+        actual = other.get_orthogonal_selection((slice(None), slice(None)))
+        assert other.attrs["units"] == units and other.attrs["rows"] == ids and other.attrs["columns"] == fields
+        params.update(array="data")
+        info = dict(missing_code=None, array="data", format="Zarr")
+        labels = dict(sample=_labels(ids), feature=_labels(fields))
+        invalid["ambiguous"] = ({"array": None}, "choose one")
+        ref = dict(method="zarr.open_group and orthogonal selection, Palmer CSV", version=zarr.__version__)
+    np.testing.assert_array_equal(actual, x)
+    expected = dict(dims=params["dims"], labels=labels, axis_info={}, info=info, data=np.where(np.isnan(x), None, x).tolist())
+    provenance = dict(details["source"], key=details["key"], fields=fields, original_order=ids, chunks=[29, 2])
+    _measure(path, name, "penguins", params, ref, expected, invalid, record_property, lost=lost, provenance=provenance)

@@ -7,9 +7,9 @@ from pathlib import Path
 import platform
 import threading
 
-from operon.documents import capsule_required
-from operon.remote.client import RemoteError
-from operon.pool_service import PoolClientError
+from operonsi.documents import capsule_required
+from operonsi.remote.client import RemoteError
+from operonsi.pool_service import PoolClientError
 from .admission import process_alive
 from .contracts import analyze_graph
 from .execution_plan import ACTIVE, LOCAL, make_plan, target, target_key, settings
@@ -139,7 +139,7 @@ class ExecutionService:
     def infos(self, *, connected=True, graph=None, include_resources=True):
         catalog = self.service.catalog
         names = {tool for spec in catalog['operators'] + catalog['readers'] for tool in spec.get('resources', {}).get('external_tools', [])}
-        from operon.dependencies import find_tool
+        from operonsi.dependencies import find_tool
         system = platform.system().lower().replace('darwin', 'macos')
 
         result = [{'target': LOCAL, 'name': '本机', 'system': system, 'catalog': catalog,
@@ -154,7 +154,7 @@ class ExecutionService:
             info.update(target={'kind': 'ssh', 'profile_id': item['profile']['id']}, name=item['profile']['name'])
             result.append(info)
         if graph is not None:
-            from operon.pins import graphs
+            from operonsi.pins import graphs
             from .execution_pins import validated_pins
             requested = {}
             for part in graphs(graph):
@@ -186,7 +186,7 @@ class ExecutionService:
                     info['pin_validation_error'] = f'{type(exc).__name__}: {exc}'
         if graph is not None and len(result) > 1:
             try:
-                from operon import nodes as host_inventory
+                from operonsi import nodes as host_inventory
                 if settings(graph).get('mode') == 'auto':
                     # Automatic placement prefers the node with the most free
                     # capacity; its own pool still allocates inside that domain.
@@ -216,7 +216,7 @@ class ExecutionService:
         graph = freeze_graph(graph, catalog, self.service.root, input_roots=self.service.settings.input_roots)
         # Preserve the implementation pins for saved workflow inspection.
         available = {s['id']: s.get('implementation') for s in catalog['operators'] + catalog['readers']}
-        from operon.pins import graphs
+        from operonsi.pins import graphs
         for part in graphs(graph):
             for node in part.nodes:
                 if node.kind == 'operator' and available.get(node.operator):
@@ -257,8 +257,8 @@ class ExecutionService:
         checked = graph.model_copy(deep=True)
         catalog = self.catalog(graph)
         specs = {s['id']: s for s in catalog['operators']}
-        from operon.pins import graphs
-        from operon.file_formats import primary_ext
+        from operonsi.pins import graphs
+        from operonsi.file_formats import primary_ext
         checked.base_dir = '.'
         for part in graphs(checked):
             part.base_dir = '.'
@@ -269,14 +269,14 @@ class ExecutionService:
                     node.source.path = node.id + primary_ext(node.source.path)
                     node.source.location = None
                     for key in list(node.source.args):
-                        from operon.reader_selection import candidates
+                        from operonsi.reader_selection import candidates
                         field = next((r.get('parameters_schema', {}).get('properties', {}).get(key, {})
                                       for r in candidates(catalog['readers'], node.source.path, node.source.reader)), {})
-                        if field.get('x-operon-path'):
+                        if field.get('x-operonsi-path'):
                             node.source.args[key] = 'reference.dat'
                 elif node.kind == 'operator':
                     for key, field in specs[node.operator]['parameters_schema'].get('properties', {}).items():
-                        if field.get('x-operon-path') and node.params.get(key):
+                        if field.get('x-operonsi-path') and node.params.get(key):
                             node.params[key] = 'reference.dat'
         checked.runtime.pop('execution', None)
         return compile_graph(checked, catalog, self.service.root)

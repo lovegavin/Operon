@@ -1,12 +1,12 @@
 {
-  "schema": "operon.example/1",
+  "schema": "operonsi.example/1",
   "id": "microbiome-diff",
   "title": "microbiome_diff",
   "description": "",
   "tags": [],
   "version": 1,
   "source": "route:microbiome_diff",
-  "graph_format": "operon.graph/1",
+  "graph_format": "operonsi.graph/1",
   "graph_sha256": "a698ada440f5ac17f1fc6fafd37551e4edadaa63b27469a92bcd130788eb0d2a",
   "plan_id": "f92634b4bef33e93173fad33b697cff094904f1bc11287cc5a61e1d3b2cf8d16",
   "plan_scope": "example",
@@ -19,17 +19,17 @@
   "requires": [
     {
       "kind": "library",
-      "name": "operon-core",
+      "name": "operonsi-core",
       "version": "1.0.0"
     },
     {
       "kind": "library",
-      "name": "operon-expression",
+      "name": "operonsi-expression",
       "version": "1.0.0"
     },
     {
       "kind": "library",
-      "name": "operon-microbiome",
+      "name": "operonsi-microbiome",
       "version": "1.0.0"
     },
     {

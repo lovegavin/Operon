@@ -38,7 +38,7 @@ _STAT_LABELS = (
 
 class IntervalStatsStep(Step):
     """Per-chromosome interval count and length statistics."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'interval_stats.parameters.json'
     definition = {
         'protocol_revision': '1.0',

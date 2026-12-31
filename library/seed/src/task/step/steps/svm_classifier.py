@@ -4,7 +4,7 @@ from ._ml_common import _ClassificationBase
 
 
 class SvmClassifierStep(_ClassificationBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'svm_classifier.SvmClassifierStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

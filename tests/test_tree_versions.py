@@ -5,11 +5,11 @@ import json
 import zipfile
 from pathlib import Path
 
-from operon import gateway
-from operon.run_lease import TreeInstanceRunning, TreeLease, lease_path
-from operon.tree_registry import TreeRegistry
+from operonsi import gateway
+from operonsi.run_lease import TreeInstanceRunning, TreeLease, lease_path
+from operonsi.tree_registry import TreeRegistry
 
-ENTRY = "Operon Studio.exe"
+ENTRY = "OperonSI Studio.exe"
 
 
 def payload_zip(tmp_path, name, entry_bytes):

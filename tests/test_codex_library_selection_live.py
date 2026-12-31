@@ -7,9 +7,9 @@ import re
 import httpx
 import pytest
 
-from operon import command_tasks
-from operon.accounts import Accounts
-from operon.assets.plan import plan_path
+from operonsi import command_tasks
+from operonsi.accounts import Accounts
+from operonsi.assets.plan import plan_path
 from sales_library import FILES, NAME, RUNTIME, _install, asset_bytes
 from scripts.build_operator_runtime import FILENAME
 from test_asset_install_cli import local_mirror
@@ -64,12 +64,12 @@ def _check_answer(answer, report):
         assert statuses == {row["state"]}, row["id"]
 
 
-@pytest.mark.skipif(not os.environ.get("OPERON_TEST_CODEX_MODEL"),
-                    reason="Set OPERON_TEST_CODEX_MODEL for a signed-in conversation about synthetic libraries")
+@pytest.mark.skipif(not os.environ.get("OPERONSI_TEST_CODEX_MODEL"),
+                    reason="Set OPERONSI_TEST_CODEX_MODEL for a signed-in conversation about synthetic libraries")
 @native_client
 def test_codex_rechecks_installed_library_version_after_supply(tmp_path, local_mirror, record_property):
     app = Initiator(tmp_path, record_property)
-    app.env["OPERON_ASSET_CA_BUNDLE"] = os.environ["OPERON_ASSET_CA_BUNDLE"]
+    app.env["OPERONSI_ASSET_CA_BUNDLE"] = os.environ["OPERONSI_ASSET_CA_BUNDLE"]
     data = app.root / "data"
     url, files, downloads = local_mirror
     files.update({"/" + name + ".csv": raw for name, raw in FILES.items() if name != "regions"})
@@ -197,8 +197,8 @@ def test_codex_rechecks_installed_library_version_after_supply(tmp_path, local_m
 def test_codex_reopens_changed_library_selection_with_current_digest(gateway, tmp_path, record_property):
     from copy import deepcopy
 
-    from operon.assets import saved
-    from operon.libraries import uninstall_library
+    from operonsi.assets import saved
+    from operonsi.libraries import uninstall_library
     from test_library_plan_labels import URL, _label
     from test_selected_library_assets import _resolve
 

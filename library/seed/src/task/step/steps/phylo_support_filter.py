@@ -15,7 +15,7 @@ from src.task.step.steps._tree_ops_utils import (
 class PhyloSupportFilterStep(Step):
     """Remove splits whose bootstrap support is below a threshold."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "phylo_support_filter.parameters.json"
     definition = {
         'protocol_revision': '1.0',

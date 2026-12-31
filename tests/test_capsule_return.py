@@ -10,13 +10,13 @@ from pathlib import Path
 
 import pytest
 
-from operon.capsule import service as capsule_service
-from operon.capsule.errors import CAPSULE_RETURN_INVALID, CapsuleError
-from operon.capsule.service import CapsuleService
-from operon.documents import CommandError
-from operon.remote import plan_service
-from operon.remote.plan_service import RemotePlans
-from operon.remote_ops import RemoteOps
+from operonsi.capsule import service as capsule_service
+from operonsi.capsule.errors import CAPSULE_RETURN_INVALID, CapsuleError
+from operonsi.capsule.service import CapsuleService
+from operonsi.documents import CommandError
+from operonsi.remote import plan_service
+from operonsi.remote.plan_service import RemotePlans
+from operonsi.remote_ops import RemoteOps
 from legacy_gateway_fixture import LocalGatewayTransport, stored_history
 
 LIBRARY_CHECK = lambda operators: {"ok": True, "detail": "test library", "missing": []}  # noqa: E731
@@ -198,7 +198,7 @@ def test_historical_export_leaves_the_plan_tree_untouched(tmp_path: Path) -> Non
 @pytest.mark.parametrize("verb", ["test", "roots", "reconnect", "plan-upload", "plan-check", "plan-fetch",
                                   "environment", "submit", "capsule-fetch", "receipt"])
 def test_historical_cli_never_contacts_the_retired_peer(tmp_path, monkeypatch, verb):
-    from operon import cli, client
+    from operonsi import cli, client
 
     def forbidden(*args, **kwargs):
         pytest.fail("Historical remote CLI must not create a client")

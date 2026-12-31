@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Primer design and in-silico specificity on E. coli K-12",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/primer_design_qc",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/primer_design_qc",
     "nodes": [
       {
         "id": "genome",
@@ -93,7 +93,7 @@
         "id": "primer_tm_1",
         "kind": "operator",
         "operator": "primer_tm",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Primer melting temperature",
         "position": {
@@ -116,7 +116,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -141,7 +141,7 @@
         "id": "primer_design_3",
         "kind": "operator",
         "operator": "primer_design",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Primer pair design",
         "position": {
@@ -183,7 +183,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -208,7 +208,7 @@
         "id": "primer_design_5",
         "kind": "operator",
         "operator": "primer_design",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Primer pair design",
         "position": {
@@ -250,7 +250,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -275,7 +275,7 @@
         "id": "primer_design_7",
         "kind": "operator",
         "operator": "primer_design",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Primer pair design",
         "position": {
@@ -317,7 +317,7 @@
         "id": "export_results_8",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -342,7 +342,7 @@
         "id": "primer_design_9",
         "kind": "operator",
         "operator": "primer_design",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Primer pair design",
         "position": {
@@ -384,7 +384,7 @@
         "id": "export_results_10",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -409,7 +409,7 @@
         "id": "primer_design_11",
         "kind": "operator",
         "operator": "primer_design",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Primer pair design",
         "position": {
@@ -451,7 +451,7 @@
         "id": "export_results_12",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -476,7 +476,7 @@
         "id": "primer_specificity_13",
         "kind": "operator",
         "operator": "primer_specificity",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Primer specificity (in-silico PCR)",
         "position": {
@@ -503,7 +503,7 @@
         "id": "export_results_14",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

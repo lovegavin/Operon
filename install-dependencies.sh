@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Operon Operator Library: install the dependencies declared by the library.
+# OperonSI Operator Library: install the dependencies declared by the library.
 #
-#   ./install-dependencies.sh --profile-dir /srv/operon --dry-run
-#   ./install-dependencies.sh --profile-dir /srv/operon
-#   ./install-dependencies.sh --profile-dir /srv/operon --tools
+#   ./install-dependencies.sh --profile-dir /srv/operonsi --dry-run
+#   ./install-dependencies.sh --profile-dir /srv/operonsi
+#   ./install-dependencies.sh --profile-dir /srv/operonsi --tools
 #
 # The script re-launches itself with the interpreter recorded in server.json,
 # so the calling python only needs to be a recent Python 3.

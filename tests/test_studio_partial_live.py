@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from operon.capsules import frozen, interpreter, validation
-from operon.libraries import install_library
+from operonsi.capsules import frozen, interpreter, validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_partial_library as library
 from scripts.build_operator_runtime import runtime_declaration
@@ -24,7 +24,7 @@ def partial_root(official_library, tmp_path):
 
 
 def canvas(case):
-    return csv_canvas("operon-partial", 1, "partial.pearson", fixture(case)[1], "pairing",
+    return csv_canvas("operonsi-partial", 1, "partial.pearson", fixture(case)[1], "pairing",
                       graph_and_inputs(case)[1])
 
 
@@ -35,7 +35,7 @@ CASES = ("redundant", "mean_shared", "by_label")
 def test_partial_csv(partial_root, live_studio, case, tmp_path, record_property):
     seen = live_studio[0].get(timeout=75)
     assert "csv" in seen, seen
-    assert seen["catalog"] == [["operon-partial", "1.0.0", "partial.pearson"]]
+    assert seen["catalog"] == [["operonsi-partial", "1.0.0", "partial.pearson"]]
     for lang, text, options in [("zh", "按特征名配对", ["按特征名", "按列位置"]),
                                 ("en", "Match features", ["By feature name", "By column position"])]:
         hint = seen["hints"][lang]

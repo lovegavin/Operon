@@ -1,11 +1,11 @@
 """Descriptor-backed lazy Step registry; provider code loads on first lookup."""
 import os
-from operon.lazy import LazyRegistry
+from operonsi.lazy import LazyRegistry
 from src.task.step.base import Step
 STEPS = LazyRegistry()
-if os.getenv("OPERON_REGISTRY_MAINTENANCE") != "1":
-    from operon.packages import bundled_entries, load_entry
-    from operon.environments import proxy_step
+if os.getenv("OPERONSI_REGISTRY_MAINTENANCE") != "1":
+    from operonsi.packages import bundled_entries, load_entry
+    from operonsi.environments import proxy_step
 
     def _load(descriptor):
         environment = (descriptor.get("resources") or {}).get("environment")

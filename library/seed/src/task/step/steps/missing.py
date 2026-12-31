@@ -8,6 +8,7 @@ import numpy as np
 from src.core import StepError
 from src.task.context import Context
 from src.task.step.base import Step
+from ._observed_values import missing_mask
 
 
 class MissingStep(Step):
@@ -18,7 +19,7 @@ class MissingStep(Step):
         threshold : maximum allowed missing rate
         output    : context key for the result (default: step name)
     """
-    provider = 'operon-genetics'
+    provider = 'operonsi-genetics'
     parameters_file = 'missing.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -55,8 +56,14 @@ class MissingStep(Step):
 
     def run(self, ctx: Context, inputs) -> None:
         form = inputs[0]
-        dim = ctx.step_params["dim"]
-        threshold = float(ctx.step_params.get("threshold", 0.10))
+        form.validate()
+        dim = ctx.step_params.get("dim")
+        threshold = ctx.step_params.get("threshold", 0.10)
+        if (isinstance(threshold, (bool, np.bool_))
+                or not isinstance(threshold, (int, float, np.integer, np.floating))
+                or not 0 <= threshold <= 1):
+            raise StepError("missing: threshold must be a number in [0, 1]")
+        threshold = float(threshold)
         out_name = ctx.step_params.get("output", self.name)
 
         if "missing_code" not in form.info:
@@ -73,12 +80,9 @@ class MissingStep(Step):
         axis = form.dims.index(dim)
         other_axes = tuple(i for i in range(form.data.ndim) if i != axis)
 
-        missing_code = form.info["missing_code"]
-        if isinstance(missing_code, float) and np.isnan(missing_code):
-            mask = np.isnan(form.data)
-        else:
-            mask = form.data == missing_code
-
+        mask = missing_mask(form.data, form.info)
+        if any(form.data.shape[i] == 0 for i in other_axes):
+            raise StepError("missing: cannot compute rates over empty dimensions")
         per_pos = mask.mean(axis=other_axes)
         keep = per_pos <= threshold
         n_before = form.data.shape[axis]

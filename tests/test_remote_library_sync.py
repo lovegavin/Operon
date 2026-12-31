@@ -6,7 +6,7 @@ from src.web.remote_service import RemoteManager
 
 
 def stub_manager(tmp_path, manifest, checked, calls):
-    local = SimpleNamespace(state=lambda: {'packages': [{'name': 'operon-core', 'version': '1.0.0',
+    local = SimpleNamespace(state=lambda: {'packages': [{'name': 'operonsi-core', 'version': '1.0.0',
                                                          'enabled': True, 'origin': 'wheel', 'sha256': 'a'}],
                                            'descriptors': []})
     manager = RemoteManager(SimpleNamespace(directory=tmp_path, plugins=local))
@@ -37,21 +37,21 @@ def stub_manager(tmp_path, manifest, checked, calls):
 def test_plan_adds_missing_and_removes_remote_only_packages(tmp_path):
     calls = []
     checked = {'local_revision': 'l1', 'remote_revision': 'r1',
-               'packages': [{'name': 'operon-core', 'selectable': True, 'reason': None},
-                            {'name': 'operon-extra', 'selectable': False, 'reason': 'different_provider'}]}
-    manifest = {'packages': [{'name': 'operon-core'}, {'name': 'operon-legacy'}]}
+               'packages': [{'name': 'operonsi-core', 'selectable': True, 'reason': None},
+                            {'name': 'operonsi-extra', 'selectable': False, 'reason': 'different_provider'}]}
+    manifest = {'packages': [{'name': 'operonsi-core'}, {'name': 'operonsi-legacy'}]}
     manager, key = stub_manager(tmp_path, manifest, checked, calls)
     plan = manager.library_plan(key)
-    assert plan['install'] == ['operon-core']
-    assert plan['remove'] == ['operon-legacy']
-    assert plan['blocked'] == [{'name': 'operon-extra', 'reason': 'different_provider'}]
+    assert plan['install'] == ['operonsi-core']
+    assert plan['remove'] == ['operonsi-legacy']
+    assert plan['blocked'] == [{'name': 'operonsi-extra', 'reason': 'different_provider'}]
     assert plan['removal_supported'] is True
 
 
 def test_sync_removes_extra_packages_and_reports_complete(tmp_path):
     calls = []
     checked = {'local_revision': 'l1', 'remote_revision': 'r1', 'packages': []}
-    manifest = {'packages': [{'name': 'operon-legacy'}, {'name': 'operon-second'}]}
+    manifest = {'packages': [{'name': 'operonsi-legacy'}, {'name': 'operonsi-second'}]}
     manager, key = stub_manager(tmp_path, manifest, checked, calls)
     manager.start_library_sync(key)
     deadline = time.monotonic() + 10
@@ -59,7 +59,7 @@ def test_sync_removes_extra_packages_and_reports_complete(tmp_path):
         time.sleep(.05)
     status = manager.library_status(key)
     assert status['status'] == 'complete', status
-    assert status['removed'] == ['operon-legacy', 'operon-second']
+    assert status['removed'] == ['operonsi-legacy', 'operonsi-second']
     removed = [params['name'] for method, params in calls if method == 'library_remove']
-    assert removed == ['operon-legacy', 'operon-second']
+    assert removed == ['operonsi-legacy', 'operonsi-second']
     assert any(method == 'refresh_registry' for method, _ in calls)

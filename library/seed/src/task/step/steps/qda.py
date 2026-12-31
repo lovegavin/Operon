@@ -69,7 +69,7 @@ def _log_posterior(x, means, covs, priors):
 
 
 class QdaStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "qda.QdaStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

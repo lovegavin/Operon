@@ -59,7 +59,7 @@ def _peak_count(element) -> int:
 
 
 class MzxmlReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """One row per mzXML scan; peak arrays are only counted."""
     parameters_file = 'mzxml_reader.MzxmlReader.parameters.json'
     definition = {

@@ -20,7 +20,7 @@ RELEASE_PROXY = SCRIPT_DIR / "release_proxy" / "publish_release.py"
 
 
 def load_publisher():
-    spec = importlib.util.spec_from_file_location("operon_publish_release", RELEASE_PROXY)
+    spec = importlib.util.spec_from_file_location("operonsi_publish_release", RELEASE_PROXY)
     if spec is None or spec.loader is None:
         raise SystemExit(f"cannot load {RELEASE_PROXY}")
     module = importlib.util.module_from_spec(spec)

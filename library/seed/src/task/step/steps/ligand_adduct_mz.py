@@ -27,7 +27,7 @@ _STATISTICS = ("neutral_exact_mass", "[M+H]+", "[M-H]-", "[M+Na]+", "[M+NH4]+", 
 
 
 class LigandAdductMzStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     """Ligand adduct m/z"""
     parameters_file = "ligand_adduct_mz.LigandAdductMzStep.parameters.json"
     definition = {

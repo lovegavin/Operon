@@ -18,7 +18,7 @@ class SelectStep(Step):
         labels : list of label names to keep, in output order
         output : context key for the result
     """
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'select.parameters.json'
     definition = {'protocol_version': 1, 'protocol_revision': '1.0', 'required_assets': [],
      'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form', 'file_artifact'], 'metadata': {}}],

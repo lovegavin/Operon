@@ -7,9 +7,9 @@ from threading import Barrier
 
 import pytest
 
-from operon import root_maintenance
-from operon.mailbox import Mailbox
-from operon.receipts import ReceiptError, ReceiptStore
+from operonsi import root_maintenance
+from operonsi.mailbox import Mailbox
+from operonsi.receipts import ReceiptError, ReceiptStore
 
 
 def test_empty_index_reads_leave_no_files(tmp_path):
@@ -160,7 +160,7 @@ def test_cli_captures_only_the_real_receipt_for_this_module_invocation(tmp_path,
 
 
 def test_another_invocation_cannot_suppress_a_module_failure_receipt(tmp_path, monkeypatch):
-    from operon import module_cli
+    from operonsi import module_cli
     from test_root_cli import bootstrap, invoke, login
 
     assert login(tmp_path, bootstrap(tmp_path)).code == 0

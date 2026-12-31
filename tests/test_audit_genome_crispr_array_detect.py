@@ -20,7 +20,7 @@ from src.task.step.steps.crispr_array_detect import (
     detect_arrays,
 )
 
-WORKSPACE = Path(r"D:/Operon Studio/Operon/workspace")
+WORKSPACE = Path(r"D:/OperonSI Studio/OperonSI/workspace")
 GENOME = WORKSPACE / "T55-genome-annotation-variants/input/ecoli_k12_genome.fasta"
 WINDOW_START = 2_865_000
 WINDOW_END = 2_906_000

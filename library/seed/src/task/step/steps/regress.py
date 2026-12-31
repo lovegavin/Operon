@@ -46,7 +46,7 @@ class RegressStep(Step):
         method     : "ols" | "logit" | "auto" (default)
         output     : context key for the result
     """
-    provider = 'operon-genetics'
+    provider = 'operonsi-genetics'
     parameters_file = 'regress.parameters.json'
     definition = {
         'protocol_revision': '1.0',

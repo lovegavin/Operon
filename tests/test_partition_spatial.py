@@ -11,10 +11,10 @@ import sys
 
 import pytest
 
-from operon import analysis
-from operon.capsules import exchange
-from operon.libraries import install_library
-from operon.libraries.package import wheel_filename
+from operonsi import analysis
+from operonsi.capsules import exchange
+from operonsi.libraries import install_library
+from operonsi.libraries.package import wheel_filename
 from scripts.build_partition_library import TITLES
 from test_packaged_scientific_replay import _packages, PARTITION, SEED
 from test_partition_evidence import PAIR, TOLERANCE
@@ -140,17 +140,17 @@ def _jobs(sources, predictions, truth, pairs):
         yield row["case"] + "-tissue", dict(kind="annotation", a=a, ari=row["ari"]), left, right
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_SPATIAL_PARTITIONS_OUT"), reason="Needs pinned 151673 series and wheels")
+@pytest.mark.skipif(not os.getenv("OPERONSI_SPATIAL_PARTITIONS_OUT"), reason="Needs pinned 151673 series and wheels")
 def test_spatial_partition_runs(tmp_path, record_property):
-    root = Path(os.environ["OPERON_PARTITION_SPATIAL_ROOT"])
-    out = Path(os.environ["OPERON_SPATIAL_PARTITIONS_OUT"])
+    root = Path(os.environ["OPERONSI_PARTITION_SPATIAL_ROOT"])
+    out = Path(os.environ["OPERONSI_SPATIAL_PARTITIONS_OUT"])
     index_path = root / "verified-2708.json"
-    pin = os.environ["OPERON_SPATIAL_INDEX_SHA256"]
+    pin = os.environ["OPERONSI_SPATIAL_INDEX_SHA256"]
     assert _hash(index_path) == pin
     sources, predictions, truth, encoding, pairs = _sources(root, json.loads(index_path.read_bytes()))
     ws = analysis.Workspace(tmp_path / "data", {"username": "analyst", "created_at": "test"})
-    libs = Path(os.environ["OPERON_TEST_LIBRARY_DIR"])
-    manifest = os.environ["OPERON_TEST_SUMS_SHA256"]
+    libs = Path(os.environ["OPERONSI_TEST_LIBRARY_DIR"])
+    manifest = os.environ["OPERONSI_TEST_SUMS_SHA256"]
     wheels = tmp_path / "wheels"
     rows, _, _ = _packages(libs, manifest, wheels)
     pins = {}

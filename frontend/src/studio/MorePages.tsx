@@ -266,7 +266,7 @@ export function GraphPage({graph, onBack}: {graph: Graph; onBack: () => void}) {
   const mapEdges = edges.map(edge => ({from: String(edge.source || ''), to: String(edge.target || ''), label: '数据'}))
     .filter(edge => mapNodes.some(item => item.id === edge.from) && mapNodes.some(item => item.id === edge.to));
   return <div className="sc-detail-pane">
-    <PageHead title="图" hint="协议 operon.graph/1；节点绑定按库名/库版本/算子名显示。" actions={<button className="sc-btn" onClick={onBack}>在画布中编辑</button>}/>
+    <PageHead title="图" hint="协议 operonsi.graph/1；节点绑定按库名/库版本/算子名显示。" actions={<button className="sc-btn" onClick={onBack}>在画布中编辑</button>}/>
     <div className="sc-metrics"><div><strong>{nodes.length}</strong><span>节点</span></div><div><strong>{edges.length}</strong><span>边</span></div>
       <div><strong>{nodes.filter(item => item.kind === 'route').length}</strong><span>路线节点（已停用）</span></div></div>
     <Block title="节点绑定" aside={<span className="sc-muted">点击行查看三行检查器</span>}>

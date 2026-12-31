@@ -6,13 +6,13 @@ import json
 
 import pytest
 
-from operon import analysis, root_modules
-from operon.accounts import Accounts
-from operon.analysis_delegation import _stored, can_submit, compute_usage
-from operon.analysis_queue import LocalQueue, work_once
-from operon.assets import AssetError, fetch, install, local_files, plan, saved
-from operon.capsules import frozen, interpreter
-from operon.libraries import LibraryError, deploy_assets, uninstall_library
+from operonsi import analysis, root_modules
+from operonsi.accounts import Accounts
+from operonsi.analysis_delegation import _stored
+from operonsi.analysis_queue import LocalQueue, work_once
+from operonsi.assets import AssetError, fetch, install, local_files, plan, saved
+from operonsi.capsules import frozen, interpreter
+from operonsi.libraries import LibraryError, deploy_assets, uninstall_library
 from runtime_assets import install as install_runtime, runtime_path
 from sales_library import FILES, NAME, RUNTIME, RUNTIME_REF, VERSION, _install
 from scripts.build_operator_runtime import FILENAME, SIZE
@@ -242,10 +242,12 @@ def test_capsule_mirrors_require_exact_approval_and_original(actors, tmp_path, l
                     "bytes_installed": report["bytes_installed"], "uninstalled": True, "second_downloads": 0}))
 
 
-def test_archived_without_plan_remains_read_only_and_accounted(actors, pair, monkeypatch):
+def test_archived_without_plan_remains_read_only(actors, pair, monkeypatch):
     accounts, user, _, ws = actors
     install_runtime(ws.data)
-    result = ws.group("group,value\nA,1\nB,4\n", "group", "value")
+    revision = ws.save(json.dumps(analysis._group_graph("group", "value")))["revision"]
+    built = ws.build(revision, json.dumps({"csv": "group,value\nA,1\nB,4\n"}))
+    result = ws.run(built["capsule_id"])
     now = ws.capsules / result["capsule_id"] / "plan.json"
     files = json.loads(now.read_bytes())["files"]
     del files[FILE]
@@ -278,7 +280,7 @@ def test_archived_without_plan_remains_read_only_and_accounted(actors, pair, mon
     archived = inbox.directory / "capsules" / cap
     archived.mkdir(parents=True)
     (archived / "plan.json").write_bytes(analysis._encode(old))
-    assert inbox.usage()["usage"]["stored_plan_bytes"] == len(analysis._encode(old))
+    assert (archived / "plan.json").read_bytes() == analysis._encode(old)
     assert not list((inbox.directory / "jobs").glob("*"))
 
     job = inbox.directory / "jobs" / run
@@ -288,8 +290,8 @@ def test_archived_without_plan_remains_read_only_and_accounted(actors, pair, mon
     analysis._publish(archived / "runs" / (run + ".json"), dict(record=record, sha256=analysis._digest(record)))
     monkeypatch.setattr(inbox, "_terminal", lambda *a, **kw: pytest.fail("recovery attempted on archived run"))
     snapshot = {p: p.read_bytes() for p in inbox.directory.rglob("*.json")}
-    usage = inbox.usage()["usage"]
-    assert usage["accepted_runs"] == 1 and usage["recorded_steps"] == len(record["steps"])
+    lookup = dict(request, capsule_id=cap, run_id=run)
+    assert inbox.fetch(lookup)["envelope"]["record"] == record
     assert snapshot == {p: p.read_bytes() for p in inbox.directory.rglob("*.json")}
 
 
@@ -329,8 +331,6 @@ def test_old_pending_runs_are_never_claimed_cancelled_or_recovered(actors, pair)
         with pytest.raises(analysis.AnalysisError) as exc:
             fn(arg)
         assert exc.value.code == "invalid_plan"
-    usage = inbox.usage()["usage"]
-    assert usage["accepted_runs"] == 1 and usage["queued"] == usage["reserved_steps"] == 0
     assert state() == before
 
 
@@ -345,7 +345,7 @@ def _archive_request(inbox, request, plan):
 
 
 @pytest.mark.parametrize("archive", ["queued", "execute", "cancel", "completed"])
-def test_archived_requests_leave_capacity_for_current_work(pair, archive, monkeypatch, record_property):
+def test_archived_requests_do_not_interfere_with_current_work(pair, archive, monkeypatch, record_property):
     outbox, inbox, (request, plan) = pair
     folder, job = _archive_request(inbox, request, plan)
     if archive != "queued":
@@ -359,70 +359,40 @@ def test_archived_requests_leave_capacity_for_current_work(pair, archive, monkey
         return {p: (p.read_bytes(), p.stat().st_mtime_ns) for root in (folder, job)
                 for p in root.rglob("*") if p.is_file()}
 
-    def check_usage(expected):
-        assert inbox.usage()["usage"] == expected
-        assert compute_usage(inbox.accounts, "root-b", "worker")["usage"] == expected
-
     before = snapshot()
     count = len(json.loads(plan["files"]["graph.json"])["nodes"])
-    size = len(analysis._encode(plan))
-    historical = dict(stored_plan_bytes=(folder / "plan.json").stat().st_size, accepted_runs=1, running=0, queued=0,
-                      reserved_steps=0, recorded_steps=count if archive == "completed" else 0,
-                      interrupted_steps=count if archive == "execute" else 0)
-    check_usage(historical)
-    limits = dict(max_plan_bytes=historical["stored_plan_bytes"] + size, max_runs=2, max_running=1,
-                  step_budget=historical["recorded_steps"] + historical["interrupted_steps"] + count)
-
-    def allocate(**changes):
-        inbox.accounts.set_compute_limits("worker", "root-b", actor="owner", binding=inbox.target["binding"],
-                                          limits={**limits, **changes})
-
-    for field in ("max_runs", "max_plan_bytes", "step_budget"):
-        allocate(**{field: limits[field] - 1})
-        with pytest.raises(analysis.AnalysisError) as denied:
-            inbox.submit(request, plan, immediate=True)
-        assert denied.value.code == ("budget_exhausted" if field == "step_budget" else "quota_exceeded")
-        check_usage(historical)
-
-    allocate()
-    assert can_submit(dict(limits=limits, usage=historical), steps=count, plan_bytes=size)
-    queued = inbox.submit(request, plan, immediate=True)
-    assert queued["state"] == "queued" and inbox.submit(request, plan, immediate=True) == queued
-    admitted = dict(historical, accepted_runs=2, stored_plan_bytes=limits["max_plan_bytes"], reserved_steps=count)
-    check_usage(dict(admitted, queued=1))
+    queued = inbox.submit(request, plan)
+    assert queued["state"] == "queued" and inbox.submit(request, plan) == queued
     calls = []
     execute = interpreter._run
 
     def observe(*args, **kwargs):
-        if not calls:
-            check_usage(dict(admitted, running=1))
         calls.append(args[1][0]["operator_id"])
         return execute(*args, **kwargs)
 
     monkeypatch.setattr(interpreter, "_run", observe)
     done = inbox.execute(request)
-    assert done["state"] == "succeeded" and inbox.submit(request, plan, immediate=True) == done
+    assert done["state"] == "succeeded" and inbox.submit(request, plan) == done
     assert inbox.execute(request) == done
     record = outbox.collect(request["run_id"], inbox.target, inbox.fetch(request))
     assert len(calls) == count and calls == [step["operator"]["operator_id"] for step in record["steps"]]
-    final = dict(admitted, reserved_steps=0, recorded_steps=historical["recorded_steps"] + count)
-    check_usage(final)
     assert before == snapshot()
-    record_property("archived_allocation", json.dumps(dict(
-        archive=archive, limits=limits, initial=historical, final=final,
+    record_property("archived_isolation", json.dumps(dict(
+        archive=archive,
         unchanged=True, current_run=request["run_id"], executed=calls)))
 
 
 @pytest.mark.parametrize("damage", ["missing_claim", "invalid_claim", "invalid_record"])
-def test_archived_accounting_still_rejects_inconsistent_evidence(pair, damage):
+def test_inconsistent_evidence_only_blocks_the_affected_record(pair, damage):
     _, inbox, (request, plan) = pair
     folder, job = _archive_request(inbox, request, plan)
     if damage != "missing_claim":
         analysis._publish(job / "claim.json", {"action": "unknown" if damage == "invalid_claim" else "execute"})
     if damage != "invalid_claim":
         analysis._publish(folder / "runs" / (job.name + ".json"), {})
+    lookup = dict(request, capsule_id=folder.name, run_id=job.name)
     with pytest.raises(analysis.AnalysisError) as denied:
-        inbox.submit(request, plan, immediate=True)
+        inbox.fetch(lookup)
     assert denied.value.code == "integrity_error"
-    assert not (inbox.directory / "jobs" / request["run_id"]).exists()
-    assert not (inbox.directory / "capsules" / request["capsule_id"]).exists()
+    assert inbox.submit(request, plan)["state"] == "queued"
+    assert inbox.execute(request)["state"] == "succeeded"

@@ -12,7 +12,7 @@ from ._multivariate35_common import aligned_matrices
 
 
 class CanonicalCorrelationStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Canonical correlations via reduced QR and an SVD cross-product."""
     parameters_file = 'canonical_correlation.CanonicalCorrelationStep.parameters.json'
     definition = {
@@ -67,8 +67,6 @@ class CanonicalCorrelationStep(Step):
         x_names, y_names, X, Y = aligned_matrices(
             form_x, form_y, sample_dim, x_dim, y_dim, "canonical_correlation"
         )
-        X = X - X.mean(axis=0, keepdims=True)
-        Y = Y - Y.mean(axis=0, keepdims=True)
         qx = np.linalg.qr(X, mode="reduced")[0]
         qy = np.linalg.qr(Y, mode="reduced")[0]
         _, singular, _ = np.linalg.svd(qx.T @ qy, full_matrices=False)

@@ -1,6 +1,6 @@
 import io
 
-from operon.remote.provision import Shell
+from operonsi.remote.provision import Shell
 
 
 class _SFTP:
@@ -34,8 +34,8 @@ def test_upload_uses_one_sftp_request():
     commands = []
     shell.run = lambda command, **kwargs: commands.append(command) or ''
     data = b'program-archive' * 1000
-    shell.upload('/tmp/operon.tar.gz', data)
-    assert connection.client.sftp.calls == [(data, '/tmp/operon.tar.gz', True)]
+    shell.upload('/tmp/operonsi.tar.gz', data)
+    assert connection.client.sftp.calls == [(data, '/tmp/operonsi.tar.gz', True)]
     assert connection.client.sftp.closed
     assert len(commands) == 1
     assert 'sha256sum -c -' in commands[0]

@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from operon import root_modules
-from operon.assets.canonical import canonical_bytes
-from operon.capsules import build as capsule_build
+from operonsi import root_modules
+from operonsi.assets.canonical import canonical_bytes
+from operonsi.capsules import build as capsule_build
 from legacy_graph_fixture import seed_graph
 
 
@@ -304,7 +304,7 @@ def _module_ctx(tmp_path: Path, account: str = "tester", **extra: object) -> dic
 
 @pytest.mark.parametrize("actor,role", [("alice", "agent"), ("bob", "agent"), ("alice", "owner"), ("admin", "admin")])
 def test_historical_capsule_module_reads_without_executing_or_altering_files(tmp_path, monkeypatch, actor, role):
-    from operon.capsules import interpreter
+    from operonsi.capsules import interpreter
 
     data = tmp_path / "data"
     ctx = _module_ctx(tmp_path, actor, role=role)
@@ -356,7 +356,7 @@ def test_historical_capsule_module_reads_without_executing_or_altering_files(tmp
 
 
 def test_local_visibility_does_not_make_archived_capsules_eligible_for_asset_resolution(tmp_path, monkeypatch):
-    from operon.root_state import root_fingerprint
+    from operonsi.root_state import root_fingerprint
 
     data = tmp_path / "data"
     _saved(tmp_path)

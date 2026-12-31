@@ -4,15 +4,15 @@ import os
 
 import pytest
 
-from operon.bytecode import io_path
-from operon.cluster.artifact_bindings import CommittedArtifactResolver
-from operon.cluster.invocation import InvocationDispatch, project_unit
-from operon.cluster.prepared_bindings import SharedConsumerPreparer, validate_prepared_projection
-from operon.contracts.base import ContractError, sha256_hex
-from operon.contracts.run_plan import RunPlan
-from operon.engine.contracts import IdempotencyConflictError, UnauthorizedError
-from operon.engine.fs import atomic_json
-from operon.engine.state import StateStore
+from operonsi.bytecode import io_path
+from operonsi.cluster.artifact_bindings import CommittedArtifactResolver
+from operonsi.cluster.invocation import InvocationDispatch, project_unit
+from operonsi.cluster.prepared_bindings import SharedConsumerPreparer, validate_prepared_projection
+from operonsi.contracts.base import ContractError, sha256_hex
+from operonsi.contracts.run_plan import RunPlan
+from operonsi.engine.contracts import IdempotencyConflictError, UnauthorizedError
+from operonsi.engine.fs import atomic_json
+from operonsi.engine.state import StateStore
 from test_cluster_artifact_bindings import producer
 
 
@@ -205,7 +205,7 @@ def test_missing_or_oversized_cached_record_is_not_rebuilt(consumer, monkeypatch
     path = c['preparer'].root / (prepared.preparation_id + '.json')
     if missing: io_path(path).unlink()
     else:
-        monkeypatch.setattr('operon.cluster.prepared_bindings.MAX_PREPARATION_BYTES', 128)
+        monkeypatch.setattr('operonsi.cluster.prepared_bindings.MAX_PREPARATION_BYTES', 128)
     with pytest.raises(ContractError) as caught: prepare(c)
     assert caught.value.code == 'binding_integrity_error'
     assert consumer_references(c)
@@ -214,7 +214,7 @@ def test_missing_or_oversized_cached_record_is_not_rebuilt(consumer, monkeypatch
 def test_failed_persistence_keeps_pins_and_claim_without_hidden_retry(consumer, monkeypatch):
     c = consumer
     def failed_write(*args, **kwargs): raise OSError('fixture persistence failure')
-    monkeypatch.setattr('operon.cluster.prepared_bindings.atomic_json', failed_write)
+    monkeypatch.setattr('operonsi.cluster.prepared_bindings.atomic_json', failed_write)
     with pytest.raises(OSError): prepare(c)
     assert consumer_references(c)
     monkeypatch.setattr(c['resolver'], 'resolve', lambda *a, **kw: pytest.fail('silent rebuild'))
@@ -271,7 +271,7 @@ def test_pure_projection_validator_rejects_changed_code_or_bound_content(consume
 
 def test_compact_projection_audit_has_an_independent_size_bound(consumer, monkeypatch):
     c = consumer
-    monkeypatch.setattr('operon.cluster.prepared_bindings.MAX_AUDIT_BYTES', 128)
+    monkeypatch.setattr('operonsi.cluster.prepared_bindings.MAX_AUDIT_BYTES', 128)
     with pytest.raises(ContractError) as caught: prepare(c)
     assert caught.value.code == 'binding_metadata_limit'
     assert consumer_references(c)

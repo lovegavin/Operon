@@ -38,7 +38,7 @@ def _ranks(values: np.ndarray) -> np.ndarray:
 
 
 class PeakWidthSignalCorrelationStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "peak_width_signal_correlation.PeakWidthSignalCorrelationStep.parameters.json"
 
     definition = {

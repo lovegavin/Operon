@@ -79,7 +79,7 @@ _STAT_LABELS = {
 
 class CompareGroupsStep(Step):
     """Compare groups along one dimension."""
-    provider = 'operon-expression'
+    provider = 'operonsi-expression'
     parameters_file = 'compare_groups.parameters.json'
     definition = {
         'protocol_revision': '1.0',

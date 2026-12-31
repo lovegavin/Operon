@@ -122,7 +122,7 @@ def _chain_index(chains: list[str], chain: str) -> int:
 class StructureInterfaceCoreStep(Step):
     """Classify interface residues into rim and core from buried surface area."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
 
     parameters_file = "structure_interface_core.StructureInterfaceCoreStep.parameters.json"
 

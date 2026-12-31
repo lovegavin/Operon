@@ -39,7 +39,7 @@ def disulfide_pairs(
 
 
 class StructureDisulfideBondsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_disulfide_bonds.StructureDisulfideBondsStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

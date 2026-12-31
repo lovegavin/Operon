@@ -100,7 +100,7 @@ def occupancy_table(
 
 
 class StructureMdDihedralOccupancyStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_md_dihedral_occupancy.StructureMdDihedralOccupancyStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

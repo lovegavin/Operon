@@ -5,10 +5,10 @@ import json
 
 import pytest
 
-from operon.accounts import Accounts
-from operon.assets import AssetError, blob_store, fetch, library_files, local_files, plan
-from operon.assets.sources import supply_files
-from operon.libraries import fetch_library_assets, install_library
+from operonsi.accounts import Accounts
+from operonsi.assets import AssetError, blob_store, fetch, library_files, local_files, plan
+from operonsi.assets.sources import supply_files
+from operonsi.libraries import fetch_library_assets, install_library
 from library_fixtures import legacy_wheel
 from sales_library import RUNTIME, asset_bytes
 from scripts.build_operator_runtime import FILENAME

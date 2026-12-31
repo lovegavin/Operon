@@ -11,7 +11,7 @@ from ._epi64_common import corrected_table, count_table, odds_ratio
 
 
 class OddsRatioStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'odds_ratio.OddsRatioStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

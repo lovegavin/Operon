@@ -23,7 +23,7 @@ from ._popgen_group_common import group_indices
 
 
 class PattersonFstStep(Step):
-    provider = 'operon-genetics'
+    provider = 'operonsi-genetics'
     parameters_file = 'patterson_fst.PattersonFstStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

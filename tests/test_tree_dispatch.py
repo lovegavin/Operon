@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from operon.analysis_queue import work_once
-from operon.tree_registry import TreeRegistry
+from operonsi.analysis_queue import work_once
+from operonsi.tree_registry import TreeRegistry
 from test_analysis_queue import local, snapshot, stored
 
-ENTRY = "Operon Studio.exe"
+ENTRY = "OperonSI Studio.exe"
 
 
 def _write(path: Path, text: str) -> None:
@@ -35,11 +35,11 @@ def install_tree(root: Path, *, uuid_value: str, slot_abi: int | None = 2,
     """Install one consistent tree payload and return its fingerprint."""
     payload_root = root / "versions" / ("v-" + uuid_value)
     payload_root.mkdir(parents=True)
-    entry_bytes = b"MZ-operon-entry"
+    entry_bytes = b"MZ-operonsi-entry"
     entry = payload_root / ENTRY
     entry.write_bytes(entry_bytes)
     entry.chmod(0o755)
-    _write(payload_root / "operon" / "version.py", _version_module(version, slot_abi, minors))
+    _write(payload_root / "operonsi" / "version.py", _version_module(version, slot_abi, minors))
     payload = hashlib.sha256(entry_bytes + uuid_value.encode()).hexdigest()
     _write(payload_root / "installation.json", json.dumps({"payload_sha256": payload}))
     _write(payload_root / "package-manifest.json", json.dumps({
@@ -67,7 +67,7 @@ def test_historical_payloads_cannot_change_or_own_frozen_execution(local, monkey
     def forbidden(*args, **kwargs):
         pytest.fail("The executing root consulted a historical tree")
 
-    monkeypatch.setenv("OPERON_TREE_FP", newer)
+    monkeypatch.setenv("OPERONSI_TREE_FP", newer)
     monkeypatch.setattr(TreeRegistry, "__init__", forbidden)
     second = ws.run(capsule, "after")
     queued = queue.submit(capsule, "offline")

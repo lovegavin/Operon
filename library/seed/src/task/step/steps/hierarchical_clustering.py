@@ -7,6 +7,8 @@ import numpy as np
 from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
+from ._microbiome import metadata
+from ._observed_values import observed_data
 
 
 _METHODS = {
@@ -23,7 +25,7 @@ def _ordered(labels: dict) -> list[str]:
 
 
 class HierarchicalClusteringStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Cluster samples with single/complete/average/Ward linkage."""
     parameters_file = 'hierarchical_clustering.HierarchicalClusteringStep.parameters.json'
     definition = {
@@ -68,7 +70,9 @@ class HierarchicalClusteringStep(Step):
         form = inputs[0]
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         feature_dim = ctx.step_params.get("feature_dim", "feature")
-        n_clusters = int(ctx.step_params.get("n_clusters", 3))
+        n_clusters = ctx.step_params.get("n_clusters", 3)
+        if type(n_clusters) is not int:
+            raise StepError("hierarchical_clustering: n_clusters must be an integer")
         method = ctx.step_params.get("linkage", "average")
         metric = ctx.step_params.get("metric", "euclidean")
 
@@ -88,8 +92,12 @@ class HierarchicalClusteringStep(Step):
                 f"hierarchical_clustering: metric must be one of {sorted(_METRICS)}"
             )
 
+        if sample_dim == feature_dim or sample_dim == "cluster":
+            raise StepError("hierarchical_clustering: conflicting sample or feature axis")
+        if method == "ward.D2" and metric != "euclidean":
+            raise StepError("hierarchical_clustering: Ward linkage requires Euclidean distances")
         axis = form.dims.index(sample_dim)
-        X = np.moveaxis(np.asarray(form.data), axis, 0).astype(np.float64)
+        X = np.moveaxis(observed_data(form), axis, 0)
         if X.shape[0] < 3:
             raise StepError("hierarchical_clustering: need at least three samples")
         if X.shape[1] < 1:
@@ -102,6 +110,8 @@ class HierarchicalClusteringStep(Step):
             )
 
         distances = pdist(X, metric=_METRICS[metric])
+        if not np.isfinite(distances).all() or np.ptp(distances) == 0:
+            raise StepError("hierarchical_clustering: cophenetic correlation needs varying finite distances")
         tree = linkage(distances, method=_METHODS[method])
         labels = [
             int(value) for value in cut_tree(tree, n_clusters=n_clusters).ravel().tolist()
@@ -114,6 +124,12 @@ class HierarchicalClusteringStep(Step):
 
         sample_names = _ordered(form.labels[sample_dim])
         output = ctx.step_params.get("output", self.name)
+        if np.ptp(tree[:, 2]) == 0:
+            raise StepError("hierarchical_clustering: constant merge heights")
+        correlation = float(cophenet(tree, distances)[0])
+        if not np.isfinite(correlation):
+            raise StepError("hierarchical_clustering: undefined cophenetic correlation")
+        info, axes = metadata(form, [sample_dim], "clusters")
         ctx[output] = Form(
             data=np.asarray(labels, dtype=np.float32).reshape(-1, 1),
             dims=[sample_dim, "cluster"],
@@ -121,7 +137,7 @@ class HierarchicalClusteringStep(Step):
                 sample_dim: {name: index for index, name in enumerate(sample_names)},
                 "cluster": {"cluster": 0},
             },
-            info={"missing_code": np.nan},
+            info=info, axis_info=axes,
         )
 
         heights = [float(value) for value in tree[:, 2].tolist()]
@@ -129,7 +145,6 @@ class HierarchicalClusteringStep(Step):
             [int(row[0]), int(row[1]), float(row[2]), int(row[3])]
             for row in tree.tolist()
         ]
-        correlation = float(cophenet(tree, distances)[0])
         self._export_data = {
             "method": "hierarchical_clustering",
             "linkage": method,

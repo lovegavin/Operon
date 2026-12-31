@@ -51,14 +51,14 @@ def main():
         report['version'] = command([binary/'postgres', '--version']).strip()
         if ' 17.' not in report['version']:
             raise ValueError('PostgreSQL 17 is required')
-        command([binary/'initdb', '-D', data, '-U', 'operon_acceptance',
+        command([binary/'initdb', '-D', data, '-U', 'operonsi_acceptance',
                  '--auth=scram-sha-256', '--pwfile', pw, '--encoding=UTF8', '--locale=C'], timeout=180)
         pw.unlink()
         with socket.socket() as endpoint:
             endpoint.bind(('127.0.0.1', 0)); port=endpoint.getsockname()[1]
         command([binary/'pg_ctl', '-D', data, '-l', log, '-o', f'-h 127.0.0.1 -p {port}', '-w', 'start'])
         started = True
-        env['OPERON_TEST_POSTGRES_DSN'] = f'host=127.0.0.1 port={port} dbname=postgres user=operon_acceptance password={password}'
+        env['OPERONSI_TEST_POSTGRES_DSN'] = f'host=127.0.0.1 port={port} dbname=postgres user=operonsi_acceptance password={password}'
         with (root/'pytest.log').open('wb') as output:
             result = subprocess.run([sys.executable, '-B', '-X', 'utf8', '-m', 'pytest',
                 'tests/test_cluster_repository.py', '-q', '--basetemp', str(root/'pytest'),

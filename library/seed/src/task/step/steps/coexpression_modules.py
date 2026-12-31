@@ -82,7 +82,7 @@ def cut_modules(
 class CoexpressionModulesStep(Step):
     """Detect co-expression modules from a TOM dendrogram."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "coexpression_modules.parameters.json"
 
     definition = {

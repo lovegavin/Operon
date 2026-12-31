@@ -163,7 +163,7 @@ _STATISTICS = ("total", "inter", "intra", "torsion", "intra_best")
 
 
 class VinaDockPythonStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "vina_dock_python.VinaDockPythonStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

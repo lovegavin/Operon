@@ -21,7 +21,7 @@ def _snapshot_source(temporary) -> Path:
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
     for name in ("LICENSE", "NOTICE"):
         shutil.copyfile(package_release.repo_root() / name, source / name)
-    for name in ("operon", "operon_sdk", "src", "THIRD_PARTY_NOTICES"):
+    for name in ("operonsi", "operonsi_sdk", "src", "THIRD_PARTY_NOTICES"):
         shutil.copytree(package_release.repo_root() / name, source / name, ignore=ignore)
     scripts = source / "scripts"
     scripts.mkdir(parents=True, exist_ok=True)
@@ -58,22 +58,22 @@ def test_manifest_describes_the_payload(built):
     with _read_zip(first["path"]) as archive:
         document = json.loads(archive.read("release.json").decode("utf-8"))
         names = set(archive.namelist())
-        version = archive.read("operon/_version.txt").decode("utf-8").strip()
-        build_module = archive.read("operon/__build__.py").decode("utf-8")
+        version = archive.read("operonsi/_version.txt").decode("utf-8").strip()
+        build_module = archive.read("operonsi/__build__.py").decode("utf-8")
     assert document["schema"] == "release/1"
-    assert document["product"] == "operon"
-    assert document["version"] == "1.0.2"
+    assert document["product"] == "operonsi"
+    assert document["version"] == "1.1.1"
     assert document["build"] == 1
     assert document["data_schema"] == "data/1"
     assert document["entry"] == "scripts/host_entry.py"
-    assert version == "1.0.2"
+    assert version == "1.1.1"
     assert "BUILD = 1" in build_module
     assert set(document) == {"product", "version", "schema", "build", "data_schema", "built_at", "entry", "files"}
-    assert "operon/capsules/interpreter.py" in names
-    assert "operon/capsules/frozen.py" in names
-    assert "operon/capsules/sources.py" in names
-    assert "operon/protocols.py" not in names
-    assert not any(name.startswith("operon/slots/") or name.endswith(".opslot") for name in names)
+    assert "operonsi/capsules/interpreter.py" in names
+    assert "operonsi/capsules/frozen.py" in names
+    assert "operonsi/capsules/sources.py" in names
+    assert "operonsi/protocols.py" not in names
+    assert not any(name.startswith("operonsi/slots/") or name.endswith(".opslot") for name in names)
     assert [entry["path"] for entry in document["files"]] == sorted(
         entry["path"] for entry in document["files"]
     )
@@ -85,10 +85,10 @@ def test_manifest_describes_the_payload(built):
     assert not any("__pycache__" in name for name in names)
     assert "scripts/host_entry.py" in names
     assert "scripts/install_server.py" in names
-    assert {"scripts/portable_tables.py", "scripts/tables_entry.py", "operon/table_wheel.py"} <= names
-    assert "operon/root_cli.py" in names
-    assert "operon/builtin.json" in names
-    assert "operon_sdk/protocol.py" in names
+    assert {"scripts/portable_tables.py", "scripts/tables_entry.py", "operonsi/table_wheel.py"} <= names
+    assert "operonsi/root_cli.py" in names
+    assert "operonsi/builtin.json" in names
+    assert "operonsi_sdk/protocol.py" in names
     assert "src/web/service.py" in names
     assert not any(name.startswith("library/") for name in names)
 
@@ -110,7 +110,7 @@ def test_check_release_accepts_fresh_archive_and_rejects_tampering(built, tmp_pa
     tampered = tmp_path / "tampered.zip"
     with _read_zip(first["path"]) as source:
         members = {name: source.read(name) for name in source.namelist()}
-    members["operon/version.py"] = members["operon/version.py"] + b"\n# tampered\n"
+    members["operonsi/version.py"] = members["operonsi/version.py"] + b"\n# tampered\n"
     with zipfile.ZipFile(tampered, "w") as out:
         for name, content in members.items():
             out.writestr(name, content)
@@ -119,8 +119,8 @@ def test_check_release_accepts_fresh_archive_and_rejects_tampering(built, tmp_pa
 
 
 @pytest.mark.parametrize("change", ["protocols", "protocol_version", "slot", "interpreter", "absent",
-                                    "scripts/portable_tables.py", "scripts/tables_entry.py", "operon/table_wheel.py",
-                                    "operon/capsules/sources.py", "operon/analysis_catalog.py",
+                                    "scripts/portable_tables.py", "scripts/tables_entry.py", "operonsi/table_wheel.py",
+                                    "operonsi/capsules/sources.py", "operonsi/analysis_catalog.py",
                                     "duplicate", "undeclared", "member", "build"])
 def test_check_and_install_refuse_an_invalid_application_before_writing(built, tmp_path, change):
     with _read_zip(built[0]["path"]) as source:
@@ -132,7 +132,7 @@ def test_check_and_install_refuse_an_invalid_application_before_writing(built, t
     elif change.endswith(".py"):
         document["files"] = [item for item in document["files"] if item["path"] != change]
     elif change == "absent":
-        document["files"] = [item for item in document["files"] if item["path"] != "operon/capsules/interpreter.py"]
+        document["files"] = [item for item in document["files"] if item["path"] != "operonsi/capsules/interpreter.py"]
     elif change == "duplicate":
         document["files"].append(document["files"][0])
     elif change == "member":
@@ -156,8 +156,8 @@ def test_check_and_install_refuse_an_invalid_application_before_writing(built, t
 def test_build_writes_stable_version_files(tmp_path):
     source = _snapshot_source(tmp_path / "snapshot")
     report = package_release.build_release(source=source, build=7, out_dir=tmp_path / "out")
-    assert Path(report["path"]).name == "operon-1.0.2-7.zip"
+    assert Path(report["path"]).name == "operonsi-1.1.1-7.zip"
     assert report["build"] == 7
     assert report["files"] > 100
     with _read_zip(report["path"]) as archive:
-        assert archive.read("operon/__build__.py").decode("utf-8").strip().endswith("BUILD = 7")
+        assert archive.read("operonsi/__build__.py").decode("utf-8").strip().endswith("BUILD = 7")

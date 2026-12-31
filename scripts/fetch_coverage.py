@@ -12,7 +12,7 @@ import sys
 import time
 from pathlib import Path
 
-DEST = Path("D:/OperonAssets")
+DEST = Path("D:/OperonSIAssets")
 PLAN = Path("library/seed/asset-plan.json")
 
 

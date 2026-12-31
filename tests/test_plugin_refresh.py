@@ -13,16 +13,16 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from operon.dropins import single_file_wheel, snapshot
-from operon.plugins import PluginManager, run_process
-from operon.bytecode import io_path
+from operonsi.dropins import single_file_wheel, snapshot
+from operonsi.plugins import PluginManager, run_process
+from operonsi.bytecode import io_path
 from src.web.api import create_app
 from src.web.models import Graph
 from src.web.service import Settings
 from test_packages import run_worker
 
 ROOT = Path(__file__).resolve().parents[1]
-REPORT = '''from operon_sdk import Step
+REPORT = '''from operonsi_sdk import Step
 class Hello(Step):
     name = "lab.hello"
     category = "Quality control"
@@ -37,10 +37,10 @@ class Hello(Step):
 
 def test_single_file_dropin_manifest_upgrades_legacy_descriptor(tmp_path):
     source = tmp_path / 'legacy.py'
-    write_extension(source, "OPERON_PLUGIN = {'name': 'lab-legacy'}\n" + REPORT)
+    write_extension(source, "OPERONSI_PLUGIN = {'name': 'lab-legacy'}\n" + REPORT)
     wheel = single_file_wheel(source, tmp_path / 'wheels')
     with zipfile.ZipFile(wheel) as archive:
-        manifest_name = next(name for name in archive.namelist() if name.endswith('.dist-info/operon.json'))
+        manifest_name = next(name for name in archive.namelist() if name.endswith('.dist-info/operonsi.json'))
         manifest = json.loads(archive.read(manifest_name))
     assert manifest['protocol_version'] == 1
     descriptor = manifest['descriptors'][0]
@@ -94,7 +94,7 @@ def test_single_file_wrapper_is_deterministic_and_does_not_execute(tmp_path):
     with zipfile.ZipFile(first) as archive:
         assert any(n.endswith('/entry_points.txt') for n in archive.namelist())
         assert all(str(tmp_path).encode() not in archive.read(n) for n in archive.namelist())
-    write_extension(source, 'OPERON_PLUGIN = {"dependencies": ["numpy\\nInvalid: value"]}\n' + REPORT)
+    write_extension(source, 'OPERONSI_PLUGIN = {"dependencies": ["numpy\\nInvalid: value"]}\n' + REPORT)
     with pytest.raises(ValueError, match='requirement strings'):
         single_file_wheel(source, tmp_path / 'bad')
 
@@ -128,7 +128,7 @@ def test_empty_and_syntax_failure_leave_registry_unchanged(tmp_path, monkeypatch
 def test_dropins_hot_run_update_rollback_and_retained_pins(tmp_path, monkeypatch):
     manager = PluginManager(tmp_path / 's', source_root=None)
     hello = manager.inbox / 'hello.py'
-    write_extension(hello, 'OPERON_PLUGIN = {"name": "lab-hello", "dependencies": ["numpy>=1.26"]}\n' + REPORT)
+    write_extension(hello, 'OPERONSI_PLUGIN = {"name": "lab-hello", "dependencies": ["numpy>=1.26"]}\n' + REPORT)
     resource = manager.inbox / 'resources.py'
     shutil.copy2(ROOT / 'examples/resource_plugin/resource_example/__init__.py', resource)
     for parameter in (ROOT / 'examples/resource_plugin/resource_example').glob('*.parameters.json'):
@@ -136,7 +136,7 @@ def test_dropins_hot_run_update_rollback_and_retained_pins(tmp_path, monkeypatch
     before_modules = set(sys.modules)
     result = manager.refresh()
     assert result['updated'] == ['hello.py', 'resources.py']
-    assert not any(n.startswith('operon_dropin_') for n in set(sys.modules) - before_modules)
+    assert not any(n.startswith('operonsi_dropin_') for n in set(sys.modules) - before_modules)
     old = manager.state()
     descriptor = next(d for d in old['descriptors'] if d['id'] == 'lab.hello')
     assert descriptor['category'] == 'Quality control' and descriptor['icon'] == 'CheckCircle'
@@ -183,8 +183,8 @@ def test_dropins_hot_run_update_rollback_and_retained_pins(tmp_path, monkeypatch
 
 
 def test_long_cached_wheel_paths_support_reinstall_and_failed_transaction(tmp_path):
-    from operon.bytecode import filesystem_path
-    from operon.install_targets import execution_digest, wheel_entries
+    from operonsi.bytecode import filesystem_path
+    from operonsi.install_targets import execution_digest, wheel_entries
 
     source = tmp_path / 'hello.py'
     write_extension(source, REPORT)
@@ -260,7 +260,7 @@ def test_refresh_preserves_installed_independent_library_without_reseeding(tmp_p
     assert any(d['id'] == OPERATOR for d in before['descriptors'])
     assert before['library_detached'] is True
     assert not manager.source_root.exists()
-    monkeypatch.setattr('operon.source_library.seed_sources',
+    monkeypatch.setattr('operonsi.source_library.seed_sources',
                         lambda *a, **k: pytest.fail('refresh reseeded a retired source library'))
     monkeypatch.setattr(manager, '_install_many',
                         lambda *a, **k: pytest.fail('refresh rebuilt the installed library'))

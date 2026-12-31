@@ -12,7 +12,7 @@ from ._stats20_common import scalar_form, table
 
 
 class WoolfTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Woolf test for homogeneity of odds ratios across 2x2 strata."""
     parameters_file = 'woolf_test.WoolfTestStep.parameters.json'
     definition = {

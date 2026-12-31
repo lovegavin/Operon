@@ -113,7 +113,7 @@ def _warnings(nonbonded: float, gb: float, cancellation_ratio: float | None) -> 
 
 
 class InterfaceMmgbsaDeltaStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "interface_mmgbsa_delta.InterfaceMmgbsaDeltaStep.parameters.json"
 
     definition = {

@@ -4,14 +4,15 @@ from __future__ import annotations
 import numpy as np
 from scipy import stats
 
-from src.core import Form
+from src.core import Form, StepError
+from src.core.forms.metadata import project_metadata
 from src.task.context import Context
 from src.task.step.base import Step
-from ._matrix_common import matrix
+from ._matrix_common import transform_columns
 
 
 class RankTransformStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'rank_transform.RankTransformStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -48,27 +49,29 @@ class RankTransformStep(Step):
 
     def run(self, ctx: Context, inputs) -> None:
         form = inputs[0]
-        x, samples, features = matrix(form, ctx.step_params.get("sample_dim", "sample"), ctx.step_params.get("feature_dim", "feature"))
+        x, samples, features = transform_columns(form, ctx.step_params.get("sample_dim", "sample"), ctx.step_params.get("feature_dim", "feature"))
         method = ctx.step_params.get("method", "average")
-        normal_score = bool(ctx.step_params.get("normal_score", False))
+        normal_score = ctx.step_params.get("normal_score", False)
+        if method not in ("average", "min", "max", "dense", "ordinal") or type(normal_score) is not bool:
+            raise StepError("expected a supported tie method and a boolean normal_score")
         out = np.full_like(x, np.nan)
         for j in range(x.shape[1]):
             col = x[:, j]
             finite = np.isfinite(col)
             n = int(finite.sum())
-            if n == 0:
-                continue
             ranks = stats.rankdata(col[finite], method=method)
             if normal_score:
                 ranks = stats.norm.ppf((ranks - 0.5) / n)
             out[finite, j] = ranks
         axis = form.dims.index(ctx.step_params.get("sample_dim", "sample"))
         data = np.moveaxis(out, 0, axis)
+        info, axis_info = project_metadata(form, derived=True)
+        info.update(missing_code=np.nan, transform="rank", method=method, normal_score=normal_score)
         ctx[ctx.step_params.get("output", self.name)] = Form(
             data=np.asarray(data, dtype=np.float32),
             dims=list(form.dims),
             labels={name: dict(values) for name, values in form.labels.items()},
-            info={"missing_code": np.nan, "transform": "rank", "method": method, "normal_score": normal_score},
+            info=info, axis_info=axis_info,
         )
         self._export = {"n_samples": int(x.shape[0]), "n_features": int(x.shape[1]), "method": method, "normal_score": normal_score}
         print(f"[{self.name}] {self._export}")

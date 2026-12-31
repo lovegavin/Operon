@@ -1,6 +1,7 @@
 import {isValidElement, type ReactNode} from 'react';
 import {beforeEach, expect, it, vi} from 'vitest';
 import {AddOperators} from './AddOperators';
+import {isWorkflowBundle} from './workflowFiles';
 import {api} from './api';
 import type {Graph} from './types';
 
@@ -29,12 +30,17 @@ function triggerCollection(files: unknown[]) {
 const graph:Graph={schema_version:2,name:'Imported',base_dir:'.',nodes:[],edges:[],memory:{enabled:true}};
 beforeEach(()=>{hooks.values=[];hooks.cursor=0;vi.clearAllMocks();vi.mocked(api.workflows).mockResolvedValue([]);vi.mocked(api.routeCollections).mockResolvedValue({collections:[],count:0});
   vi.mocked(api.saveWorkflow).mockResolvedValue({id:'saved',version:1,graph,updated_at:''});vi.mocked(api.registerRoutes).mockResolvedValue([]);});
-it.each(['route.operon.zip', 'route.operon', 'route.OPERON'])('imports %s, saves its graph and registers it without opening or running a canvas',async name=>{
+it.each(['route.operon.zip', 'route.OPERON.ZIP', 'route.operon', 'route.OPERON'])('imports %s, saves its graph and registers it without opening or running a canvas',async name=>{
   vi.mocked(api.importWorkflow).mockResolvedValue(graph);
   const file=new File([new Uint8Array([80,75,3,4])],name);triggerFiles([file]);
   await vi.waitFor(()=>expect(onPending).toHaveBeenLastCalledWith(false));
   expect(api.importWorkflow).toHaveBeenCalledWith(file);expect(vi.mocked(api.saveWorkflow).mock.calls[0][0]).toMatchObject(graph);
   expect(api.registerRoutes).toHaveBeenCalledWith(['saved']);expect(onChanged).toHaveBeenCalledOnce();
+});
+it('keeps the original workflow suffix independent of the application name',()=>{
+  expect(isWorkflowBundle('route.operonsi')).toBe(false);
+  expect(isWorkflowBundle('route.OPERONSI')).toBe(false);
+  expect(isWorkflowBundle('route.zip')).toBe(true);
 });
 it('accepts only single route bundles in the route file picker',()=>{
   const field=elements(render()).find(n=>n.type==='input'&&n.props.type==='file')!;
@@ -69,9 +75,9 @@ it('rejects a collection mixed with individual route files',async()=>{
   expect(api.importRouteArchive).not.toHaveBeenCalled();
 });
 
-it('imports a route library collection through the collection endpoint',async()=>{
+it.each(['operonsi-routes-main-v0.1.0.zip', 'operon-routes-main-v0.1.0.zip'])('imports %s through the collection endpoint',async name=>{
   vi.mocked(api.importRouteCollection).mockResolvedValue({count:2,names:['Alpha','Beta'],failed:[]});
-  const file=new File([new Uint8Array([80,75,3,4])],'operon-routes-main-v0.1.0.zip');
+  const file=new File([new Uint8Array([80,75,3,4])],name);
   triggerCollection([file]);
   await vi.waitFor(()=>expect(onPending).toHaveBeenLastCalledWith(false));
   expect(api.importRouteCollection).toHaveBeenCalledWith(file);
@@ -80,9 +86,9 @@ it('imports a route library collection through the collection endpoint',async()=
   expect(onChanged).toHaveBeenCalledOnce();
 });
 it('keeps a pin-mismatch detail verbatim when the collection is rejected',async()=>{
-  const detail='Route "Alpha" pins operon.scale at code_sha 11111111, installed code_sha 22222222.';
+  const detail='Route "Alpha" pins operonsi.scale at code_sha 11111111, installed code_sha 22222222.';
   vi.mocked(api.importRouteCollection).mockRejectedValue(new Error(detail));
-  triggerCollection([new File([new Uint8Array([80,75,3,4])],'operon-routes-main-v0.1.0.zip')]);
+  triggerCollection([new File([new Uint8Array([80,75,3,4])],'operonsi-routes-main-v0.1.0.zip')]);
   await vi.waitFor(()=>expect(onPending).toHaveBeenLastCalledWith(false));
   expect(onError).toHaveBeenLastCalledWith(detail);
   expect(onMessage).not.toHaveBeenCalledWith(expect.stringContaining('已导入'));

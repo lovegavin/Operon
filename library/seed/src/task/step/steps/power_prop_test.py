@@ -11,7 +11,7 @@ from ._power77_common import floating, form, integer
 
 
 class PowerPropTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Compute achieved power for a two-sided two-proportion test."""
     parameters_file = 'power_prop_test.PowerPropTestStep.parameters.json'
     definition = {

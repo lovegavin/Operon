@@ -10,8 +10,8 @@ import sys
 
 import pytest
 
-from operon.capsules import validation
-from operon.libraries import install_library
+from operonsi.capsules import validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from test_classification_evidence import ATOL, library, proc_reference
 from test_classification_graph import graph, verify_run
@@ -100,7 +100,7 @@ def test_public_scores_through_csv(dataset, workspace, tmp_path, record_property
             deviation = validation._difference(report["result"], row)
             assert deviation <= ATOL
             direct[name] = dict(reference=report, observed=row, tolerance=ATOL, deviation=deviation)
-    folder = Path(os.getenv("OPERON_SCORES_PUBLIC", tmp_path / "out")) / dataset
+    folder = Path(os.getenv("OPERONSI_SCORES_PUBLIC", tmp_path / "out")) / dataset
     proof = dict(save(workspace, folder, record, g, doc["document"].encode(), inputs=inputs),
                  system=sys.platform, acceptance=False, extra_public_task_credit=0, source=provenance,
                  n=len(y), positive=sum(y), dataset=dataset, wheel=_hash(wheel), proc=direct, tails=tails)

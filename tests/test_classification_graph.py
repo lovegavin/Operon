@@ -10,9 +10,9 @@ import sys
 
 import pytest
 
-from operon import analysis
-from operon.capsules import exchange, frozen, interpreter, validation
-from operon.libraries import install_library, list_libraries, uninstall_library
+from operonsi import analysis
+from operonsi.capsules import exchange, frozen, interpreter, validation
+from operonsi.libraries import install_library, list_libraries, uninstall_library
 from runtime_assets import install
 from scripts import build_classification_library as library
 from scripts.build_operator_runtime import SHA256, runtime_declaration
@@ -147,7 +147,7 @@ def test_scores_frozen_integration(workspace, tmp_path, record_property):
     assert workspace.result(cap, row["run_id"]) == row and original == path.read_bytes()
     assert workspace.result(cap, blocked["run_id"], include_failed=True)["record"] == blocked
     assert not list(workspace.base.parent.glob(".rt-*"))
-    folder = Path(os.getenv("OPERON_SCORES_OUT", tmp_path / "out"))
+    folder = Path(os.getenv("OPERONSI_SCORES_OUT", tmp_path / "out"))
     proof = dict(save(workspace, folder, row, g, doc["document"].encode(), inputs=raw()),
                  system=sys.platform, acceptance=False, checks=checks, wheel=_hash(wheel), replay=replay["run_id"])
     for name, value in (("blocked", blocked), ("failed", failed), ("uninstalled", replay), ("proof", proof)):
@@ -155,9 +155,9 @@ def test_scores_frozen_integration(workspace, tmp_path, record_property):
     record_property("scores_graph", validation.canonical(proof).decode())
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_SCORES_PEER"), reason="Requires a fresh run from the opposite OS")
+@pytest.mark.skipif(not os.getenv("OPERONSI_SCORES_PEER"), reason="Requires a fresh run from the opposite OS")
 def test_independent_scores_replay(tmp_path, record_property):
-    peer = Path(os.environ["OPERON_SCORES_PEER"])
+    peer = Path(os.environ["OPERONSI_SCORES_PEER"])
     before = {p.name: _hash(p) for p in peer.iterdir()}
     sender = json.loads((peer / "proof.json").read_bytes())
     assert {sender["system"], sys.platform} == {"linux", "win32"}
@@ -180,7 +180,7 @@ def test_independent_scores_replay(tmp_path, record_property):
     assert report["match"] and report["result_match"] and not report["port_differences"]
     assert report["reused_steps"] == report["reference_reused_steps"] == 0 and not report["remote"]
     assert replay == dict(original, run_id=replay["run_id"]) and replay["run_id"] != original["run_id"]
-    folder = Path(os.environ["OPERON_SCORES_REPLAY"])
+    folder = Path(os.environ["OPERONSI_SCORES_REPLAY"])
     proof = dict(save(ws, folder, replay, g, filename.read_bytes(), inputs=raw()), system=sys.platform,
                  checks=checks, comparison=report, original_sha256=before, acceptance=False)
     assert proof["plan_sha256"] == verified["plan_sha256"] and not list_libraries(ws.data)

@@ -4,9 +4,9 @@ import json
 
 import pytest
 
-from operon import command_tasks
-from operon.accounts import DEPLOY_ASSETS
-from operon.receipts import ReceiptStore
+from operonsi import command_tasks
+from operonsi.accounts import DEPLOY_ASSETS
+from operonsi.receipts import ReceiptStore
 from test_stage_table_file import DIGEST, RAW
 from test_studio_analysis_live import live_studio, studio_chrome
 from test_studio_stage_file_live import CHECK_VIEW
@@ -353,7 +353,7 @@ WORKER = DEPLOY + r"""
                          indirect=True, ids=["queued", "linked", "sealed", "failed"])
 def test_recover_deployment_from_other_process_without_retry(published, live_studio, tmp_path, record_property):
     import httpx
-    from operon.assets.inspection import saved_match
+    from operonsi.assets.inspection import saved_match
     from test_deployment_recovery import stopped_worker
 
     observations, resume, accounts, url = live_studio

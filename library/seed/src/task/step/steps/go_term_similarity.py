@@ -28,7 +28,7 @@ def _column(form, field_dim: str, name: str) -> list:
 
 
 class GoTermSimilarityStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "go_term_similarity.parameters.json"
     definition = {
         'protocol_revision': '1.0',

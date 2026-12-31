@@ -108,7 +108,7 @@ def interaction_arrays(data: dict, side_a: np.ndarray, side_b: np.ndarray) -> tu
 
 
 class StructureInterfaceResidueEnergyStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_interface_residue_energy.StructureInterfaceResidueEnergyStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

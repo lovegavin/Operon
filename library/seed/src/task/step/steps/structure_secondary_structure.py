@@ -148,7 +148,7 @@ def segment_rows(states: list[str], residues: list[str]) -> list[dict]:
 class StructureSecondaryStructureStep(Step):
     """Approximate three-state secondary structure from phi/psi angles."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
 
     parameters_file = "structure_secondary_structure.StructureSecondaryStructureStep.parameters.json"
 

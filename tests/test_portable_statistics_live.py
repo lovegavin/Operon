@@ -10,9 +10,9 @@ import sys
 import httpx
 import pytest
 
-from operon import analysis
-from operon.capsules import exchange
-from operon.libraries.package import wheel_filename
+from operonsi import analysis
+from operonsi.capsules import exchange
+from operonsi.libraries.package import wheel_filename
 from runtime_assets import supply_portable
 from scripts import build_official_library as seed, build_statistics_library as stats
 from test_analysis_exchange_flow import analysis_cli, replay_cli
@@ -30,7 +30,7 @@ from test_supplied_library_live import _execute
 
 
 def _statistics_version():
-    folder = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"]).parent
+    folder = Path(os.environ["OPERONSI_TEST_INITIATOR_ARCHIVE"]).parent
     version, = [v for v in stats.MEMBERS if (folder / wheel_filename(stats.LIBRARY["name"], v)).is_file()]
     return version
 
@@ -55,8 +55,8 @@ def _study(name):
 
 
 def _install(app, tmp_path):
-    container = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"])
-    assert _hash(container.parent / "SHA256SUMS.txt") == os.environ["OPERON_TEST_SUMS_SHA256"]
+    container = Path(os.environ["OPERONSI_TEST_INITIATOR_ARCHIVE"])
+    assert _hash(container.parent / "SHA256SUMS.txt") == os.environ["OPERONSI_TEST_SUMS_SHA256"]
     pins = _release_sums(container.parent)
     assert pins[container.name] == app.proof["archive_sha256"]
     wheels = {}
@@ -145,38 +145,38 @@ def _run(app, web, admin, tmp_path, chrome, out, g, text):
 
 
 @native_client
-@pytest.mark.skipif(not os.getenv("OPERON_STATISTICS_OUT"), reason="Requires the packaged statistical library")
+@pytest.mark.skipif(not os.getenv("OPERONSI_STATISTICS_OUT"), reason="Requires the packaged statistical library")
 def test_packaged_adjustments_on_all_interfaces(tmp_path, record_property, studio_chrome):
-    out = Path(os.environ["OPERON_STATISTICS_OUT"])
+    out = Path(os.environ["OPERONSI_STATISTICS_OUT"])
     _exercise("adjustments", out, tmp_path, record_property, studio_chrome)
 
 
 @native_client
 @pytest.mark.parametrize("name", sorted(REFERENCES))
-@pytest.mark.skipif(not os.getenv("OPERON_EXACT_OUT"), reason="Requires the packaged exact tests")
+@pytest.mark.skipif(not os.getenv("OPERONSI_EXACT_OUT"), reason="Requires the packaged exact tests")
 def test_packaged_exact_on_all_interfaces(name, tmp_path, record_property, studio_chrome):
-    _exercise(name, Path(os.environ["OPERON_EXACT_OUT"]) / name, tmp_path, record_property, studio_chrome)
+    _exercise(name, Path(os.environ["OPERONSI_EXACT_OUT"]) / name, tmp_path, record_property, studio_chrome)
 
 
 @native_client
 @pytest.mark.parametrize("name", sorted(inference.METHODS))
-@pytest.mark.skipif(not os.getenv("OPERON_INFERENCE_OUT"), reason="Requires the packaged inference library")
+@pytest.mark.skipif(not os.getenv("OPERONSI_INFERENCE_OUT"), reason="Requires the packaged inference library")
 def test_packaged_inference_on_all_interfaces(name, tmp_path, record_property, studio_chrome):
-    _exercise(name, Path(os.environ["OPERON_INFERENCE_OUT"]) / name, tmp_path, record_property, studio_chrome)
+    _exercise(name, Path(os.environ["OPERONSI_INFERENCE_OUT"]) / name, tmp_path, record_property, studio_chrome)
 
 
 @native_client
 @pytest.mark.parametrize("name", sorted(inference.normality.METHODS))
-@pytest.mark.skipif(not os.getenv("OPERON_NORMALITY_OUT"), reason="Requires the packaged normality tests")
+@pytest.mark.skipif(not os.getenv("OPERONSI_NORMALITY_OUT"), reason="Requires the packaged normality tests")
 def test_packaged_normality_on_all_interfaces(name, tmp_path, record_property, studio_chrome):
-    _exercise(name, Path(os.environ["OPERON_NORMALITY_OUT"]) / name, tmp_path, record_property, studio_chrome)
+    _exercise(name, Path(os.environ["OPERONSI_NORMALITY_OUT"]) / name, tmp_path, record_property, studio_chrome)
 
 
 @native_client
 @pytest.mark.parametrize("name", sorted(contingency.METHODS))
-@pytest.mark.skipif(not os.getenv("OPERON_CONTINGENCY_OUT"), reason="Requires packaged independent count tests")
+@pytest.mark.skipif(not os.getenv("OPERONSI_CONTINGENCY_OUT"), reason="Requires packaged independent count tests")
 def test_packaged_contingency_on_all_interfaces(name, tmp_path, record_property, studio_chrome):
-    _exercise(name, Path(os.environ["OPERON_CONTINGENCY_OUT"]) / name, tmp_path, record_property, studio_chrome)
+    _exercise(name, Path(os.environ["OPERONSI_CONTINGENCY_OUT"]) / name, tmp_path, record_property, studio_chrome)
 
 
 def _exercise(task, out, tmp_path, record_property, studio_chrome):
@@ -193,7 +193,7 @@ def _exercise(task, out, tmp_path, record_property, studio_chrome):
             _login(admin, "owner", app.owner)
             _login(alice, "alice", app.analyst)
             build = admin.get("/api/status").raise_for_status().json()["product"]["build"]
-            assert build == int(os.environ["OPERON_TEST_CANVAS_BUILD"])
+            assert build == int(os.environ["OPERONSI_TEST_CANVAS_BUILD"])
             records = _run(app, alice, admin, tmp_path, studio_chrome, out, g, text)
     finally:
         app.call("logout")
@@ -219,55 +219,55 @@ def _exercise(task, out, tmp_path, record_property, studio_chrome):
     record_property("installed_" + task, json.dumps(proof, allow_nan=False))
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_STATISTICS_PEER"), reason="Requires the peer Studio export")
+@pytest.mark.skipif(not os.getenv("OPERONSI_STATISTICS_PEER"), reason="Requires the peer Studio export")
 def test_recompute_statistical_capsule_in_empty_installation(tmp_path, record_property):
-    root = Path(os.environ["OPERON_STATISTICS_PEER"])
-    out = Path(os.environ["OPERON_STATISTICS_REPLAY"])
-    _recompute("adjustments", root, os.environ["OPERON_STATISTICS_PEER_SHA256"], out, tmp_path, record_property)
+    root = Path(os.environ["OPERONSI_STATISTICS_PEER"])
+    out = Path(os.environ["OPERONSI_STATISTICS_REPLAY"])
+    _recompute("adjustments", root, os.environ["OPERONSI_STATISTICS_PEER_SHA256"], out, tmp_path, record_property)
 
 
 @pytest.mark.parametrize("name", sorted(REFERENCES))
-@pytest.mark.skipif(not os.getenv("OPERON_EXACT_PEER"), reason="Requires the peer Studio exact test exports")
+@pytest.mark.skipif(not os.getenv("OPERONSI_EXACT_PEER"), reason="Requires the peer Studio exact test exports")
 def test_recompute_exact_in_empty_installation(name, tmp_path, record_property):
-    root = Path(os.environ["OPERON_EXACT_PEER"]) / name
-    pins = json.loads(os.environ["OPERON_EXACT_PEER_SHA256"])
+    root = Path(os.environ["OPERONSI_EXACT_PEER"]) / name
+    pins = json.loads(os.environ["OPERONSI_EXACT_PEER_SHA256"])
     assert set(pins) == set(REFERENCES)
-    _recompute(name, root, pins[name], Path(os.environ["OPERON_EXACT_REPLAY"]) / name, tmp_path, record_property)
+    _recompute(name, root, pins[name], Path(os.environ["OPERONSI_EXACT_REPLAY"]) / name, tmp_path, record_property)
 
 
 @pytest.mark.parametrize("name", sorted(inference.METHODS))
-@pytest.mark.skipif(not os.getenv("OPERON_INFERENCE_PEER"), reason="Requires the other system's Studio exports")
+@pytest.mark.skipif(not os.getenv("OPERONSI_INFERENCE_PEER"), reason="Requires the other system's Studio exports")
 def test_recompute_inference_in_empty_installation(name, tmp_path, record_property):
-    root = Path(os.environ["OPERON_INFERENCE_PEER"]) / name
-    pins = json.loads(os.environ["OPERON_INFERENCE_PEER_SHA256"])
+    root = Path(os.environ["OPERONSI_INFERENCE_PEER"]) / name
+    pins = json.loads(os.environ["OPERONSI_INFERENCE_PEER_SHA256"])
     assert set(pins) == set(inference.METHODS)
-    _recompute(name, root, pins[name], Path(os.environ["OPERON_INFERENCE_REPLAY"]) / name, tmp_path, record_property)
+    _recompute(name, root, pins[name], Path(os.environ["OPERONSI_INFERENCE_REPLAY"]) / name, tmp_path, record_property)
 
 
 @pytest.mark.parametrize("name", sorted(inference.normality.METHODS))
-@pytest.mark.skipif(not os.getenv("OPERON_NORMALITY_PEER"), reason="Requires the peer Studio normality exports")
+@pytest.mark.skipif(not os.getenv("OPERONSI_NORMALITY_PEER"), reason="Requires the peer Studio normality exports")
 def test_recompute_normality_in_empty_installation(name, tmp_path, record_property):
-    root = Path(os.environ["OPERON_NORMALITY_PEER"]) / name
-    pins = json.loads(os.environ["OPERON_NORMALITY_PEER_SHA256"])
+    root = Path(os.environ["OPERONSI_NORMALITY_PEER"]) / name
+    pins = json.loads(os.environ["OPERONSI_NORMALITY_PEER_SHA256"])
     assert set(pins) == set(inference.normality.METHODS)
-    _recompute(name, root, pins[name], Path(os.environ["OPERON_NORMALITY_REPLAY"]) / name, tmp_path, record_property)
+    _recompute(name, root, pins[name], Path(os.environ["OPERONSI_NORMALITY_REPLAY"]) / name, tmp_path, record_property)
 
 
 @pytest.mark.parametrize("name", sorted(contingency.METHODS))
-@pytest.mark.skipif(not os.getenv("OPERON_CONTINGENCY_PEER"), reason="Requires the other system's Studio exports")
+@pytest.mark.skipif(not os.getenv("OPERONSI_CONTINGENCY_PEER"), reason="Requires the other system's Studio exports")
 def test_recompute_contingency_in_empty_installation(name, tmp_path, record_property):
-    root = Path(os.environ["OPERON_CONTINGENCY_PEER"]) / name
-    pins = json.loads(os.environ["OPERON_CONTINGENCY_PEER_SHA256"])
+    root = Path(os.environ["OPERONSI_CONTINGENCY_PEER"]) / name
+    pins = json.loads(os.environ["OPERONSI_CONTINGENCY_PEER_SHA256"])
     assert set(pins) == set(contingency.METHODS)
-    _recompute(name, root, pins[name], Path(os.environ["OPERON_CONTINGENCY_REPLAY"]) / name, tmp_path, record_property)
+    _recompute(name, root, pins[name], Path(os.environ["OPERONSI_CONTINGENCY_REPLAY"]) / name, tmp_path, record_property)
 
 
 def _recompute(task, root, digest, out, tmp_path, record_property):
     assert _hash(root / "proof.json") == digest
     proof = json.loads((root / "proof.json").read_bytes())
     assert {proof["package"]["platform"], sys.platform} == {"linux", "win32"}
-    assert proof["package"]["archive_sha256"] == os.environ["OPERON_STATISTICS_PEER_ARCHIVE_SHA256"]
-    assert proof["build"] == int(os.environ["OPERON_TEST_CANVAS_BUILD"])
+    assert proof["package"]["archive_sha256"] == os.environ["OPERONSI_STATISTICS_PEER_ARCHIVE_SHA256"]
+    assert proof["build"] == int(os.environ["OPERONSI_TEST_CANVAS_BUILD"])
     src = root / "studio"
     meta = proof["results"]["studio"]
     before = {f.name: _hash(f) for f in src.iterdir()}

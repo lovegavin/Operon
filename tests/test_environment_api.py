@@ -8,7 +8,7 @@ from src.web.api import create_app
 from src.web.service import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
-ENVIRONMENT_MANIFEST = ROOT / 'library/seed/operon/environments.json'
+ENVIRONMENT_MANIFEST = ROOT / 'library/seed/operonsi/environments.json'
 
 
 def studio(tmp_path):

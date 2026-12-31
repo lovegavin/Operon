@@ -6,9 +6,9 @@ import time
 
 import pytest
 
-from operon.engine.environment import EnvironmentBusy
-from operon.engine.facade import owner_identity
-from operon.pool_service import (PoolClient, PoolControlServer, PoolError, PoolService,
+from operonsi.engine.environment import EnvironmentBusy
+from operonsi.engine.facade import owner_identity
+from operonsi.pool_service import (PoolClient, PoolControlServer, PoolError, PoolService,
                                  WorkspaceSpec)
 from src.web.models import Graph
 
@@ -49,7 +49,7 @@ def graph_for(root, *, budget=8, process_limit=16):
 
 
 def test_pool_uses_configured_planning_limit_without_changing_lifecycle_capacity(monkeypatch):
-    monkeypatch.setenv('OPERON_CONTROL_PLANNING_HANDLERS', '3')
+    monkeypatch.setenv('OPERONSI_CONTROL_PLANNING_HANDLERS', '3')
     server = PoolControlServer(None, token='configuration-test')
     try:
         assert server.loop.limits.max_planning_handlers == 3
@@ -60,9 +60,9 @@ def test_pool_uses_configured_planning_limit_without_changing_lifecycle_capacity
 
 
 def test_no_workspace_job_or_gateway_for_obsolete_submissions(pool, monkeypatch, tmp_path):
-    from operon.documents import CommandError
-    from operon.managed_pool import ManagedControlServer, ManagedPoolClient
-    from operon.pool_service import PoolAuthError, PoolClientError
+    from operonsi.documents import CommandError
+    from operonsi.managed_pool import ManagedControlServer, ManagedPoolClient
+    from operonsi.pool_service import PoolAuthError, PoolClientError
 
     service, server, workspace, _ = pool
     space = service.resolve(workspace)
@@ -77,8 +77,8 @@ def test_no_workspace_job_or_gateway_for_obsolete_submissions(pool, monkeypatch,
 
     monkeypatch.setattr(managed, '_bind', unexpected)
     monkeypatch.setattr(space.plugins, 'snapshot', unexpected)
-    monkeypatch.setattr('operon.gateway.ensure_gateway', unexpected)
-    monkeypatch.setattr('operon.gateway.touch', unexpected)
+    monkeypatch.setattr('operonsi.gateway.ensure_gateway', unexpected)
+    monkeypatch.setattr('operonsi.gateway.touch', unexpected)
     try:
         for fn, args in ((space.launch, (graph,)), (service.launch, (workspace, graph)),
                          (service.submit_run, (space, {}))):
@@ -110,8 +110,8 @@ def test_no_workspace_job_or_gateway_for_obsolete_submissions(pool, monkeypatch,
 
 
 def test_authenticated_control_quota_cannot_be_reset_by_claiming_another_principal(pool):
-    from operon.engine.admission_limits import PrincipalLimiter
-    from operon.pool_service import PoolClientError
+    from operonsi.engine.admission_limits import PrincipalLimiter
+    from operonsi.pool_service import PoolClientError
     service, server, wsa, wsb = pool
     server.principal_limiter = PrincipalLimiter(rate=.01, burst=1)
     client = PoolClient(server.address, 'test-token')
@@ -129,7 +129,7 @@ def test_authenticated_control_quota_cannot_be_reset_by_claiming_another_princip
 
 def test_separate_lifecycle_listener_survives_saturated_bulk_handlers(pool):
     import socket
-    from operon.pool_service import PoolClientError
+    from operonsi.pool_service import PoolClientError
     service, server, wsa, _ = pool
     client = PoolClient(server.address, 'test-token', timeout=4)
     client.open_session(wsa, principal='alice')
@@ -179,7 +179,7 @@ def test_lifecycle_client_does_not_fall_back_to_bulk_endpoint(pool, monkeypatch)
 
 
 def test_reset_response_is_unknown_and_not_retried():
-    from operon.pool_service import PoolClientError
+    from operonsi.pool_service import PoolClientError
 
     class ResetPeer:
         calls = 0
@@ -242,7 +242,7 @@ def _historical_job(service, workspace, principal, key):
 
 
 def test_parallel_reconnect_and_cancel_keep_the_two_histories_separate(pool):
-    from operon.pool_service import PoolClientError
+    from operonsi.pool_service import PoolClientError
     service, server, wsa, wsb = pool
     store = service.engine.store
     _historical_job(service, wsa, 'alice', 'a')
@@ -289,7 +289,7 @@ def test_environment_repair_is_shared_across_workspaces(pool):
 
 
 def test_client_reopens_lost_subscription_without_relaunch(pool):
-    from operon.pool_service import PoolClientError
+    from operonsi.pool_service import PoolClientError
     service, server, wsa, _ = pool
     _historical_job(service, wsa, 'alice', 'reopened')
     client = PoolClient(server.address, 'test-token')
@@ -400,8 +400,8 @@ def test_reregistration_with_library_normalizes_manifest_only(tmp_path):
 
 @pytest.mark.parametrize('start', [True, False])
 def test_pool_neither_reclaims_nor_replays_queued_history(tmp_path, start, monkeypatch):
-    from operon.engine.coordinator import Coordinator
-    from operon.engine.state import StateStore
+    from operonsi.engine.coordinator import Coordinator
+    from operonsi.engine.state import StateStore
     from src.web.operator_catalog import catalog_from_descriptors
 
     root = make_workspace(tmp_path / 'workspace')
@@ -460,7 +460,7 @@ def test_pool_neither_reclaims_nor_replays_queued_history(tmp_path, start, monke
 
 
 def test_identical_names_in_two_workspaces_never_share_journal_or_cancellation(pool):
-    from operon.pool_service import PoolAuthError
+    from operonsi.pool_service import PoolAuthError
 
     service, _, wsa, wsb = pool
     _historical_job(service, wsa, 'alice', 'same')
@@ -481,7 +481,7 @@ def test_identical_names_in_two_workspaces_never_share_journal_or_cancellation(p
 
 
 def test_same_principal_cannot_cancel_or_view_a_different_workspace_run(pool, tmp_path):
-    from operon.pool_service import PoolAuthError
+    from operonsi.pool_service import PoolAuthError
 
     service, _, wsa, _ = pool
     _historical_job(service, wsa, 'alice', 'matching')
@@ -499,7 +499,7 @@ def test_same_principal_cannot_cancel_or_view_a_different_workspace_run(pool, tm
 
 
 def test_journal_pages_and_snapshots_are_scoped_even_for_the_same_user(pool, tmp_path):
-    from operon.engine.contracts import UnauthorizedError
+    from operonsi.engine.contracts import UnauthorizedError
 
     service, server, root, _ = pool
     first = service.resolve(root)
@@ -539,7 +539,7 @@ def test_journal_pages_and_snapshots_are_scoped_even_for_the_same_user(pool, tmp
 
 
 def test_compact_plan_cancellation_checks_owner_and_acknowledges_retries(pool, tmp_path):
-    from operon.pool_service import PoolClientError
+    from operonsi.pool_service import PoolClientError
 
     service, server, root, second = pool
     first = service.resolve(root)
@@ -598,7 +598,7 @@ def test_pool_does_not_mix_two_generations_of_an_archived_job(pool, monkeypatch)
 def test_transport_reclaims_only_verified_exited_owners_without_a_coordinator(pool):
     import subprocess
     import sys
-    from operon.engine.transport import transport_admission
+    from operonsi.engine.transport import transport_admission
 
     service, _, root, _ = pool
     engine = service.engine
@@ -609,7 +609,7 @@ def test_transport_reclaims_only_verified_exited_owners_without_a_coordinator(po
     live = dict(owner_identity(), boot_id='rounded-differently')
     incomplete = dict(owner_identity(), created=None)
     dead = json.loads(subprocess.check_output([sys.executable, '-B', '-c',
-        'import json; from operon.engine.facade import owner_identity; print(json.dumps(owner_identity()))'],
+        'import json; from operonsi.engine.facade import owner_identity; print(json.dumps(owner_identity()))'],
         cwd=ROOT, text=True, timeout=30))
     foreign = dict(dead, host='another-host')
     owners = {'gone': dead, 'live': live, 'incomplete': incomplete, 'foreign': foreign}

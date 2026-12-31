@@ -8,7 +8,7 @@ it, so keep the wiring covered here without building a catalog.
 
 from types import SimpleNamespace
 
-import operon.planning.graph_contracts as graph_contracts
+import operonsi.planning.graph_contracts as graph_contracts
 
 from src.web import service as web_service
 

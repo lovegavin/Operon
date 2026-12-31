@@ -5,7 +5,7 @@ from ._ml_common import _RegressionBase
 
 
 class ElasticNetRegressorStep(_RegressionBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'elastic_net_regressor.ElasticNetRegressorStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

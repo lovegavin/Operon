@@ -26,7 +26,7 @@ def _encode(sequence):
 class GenomePromoterExtractStep(Step):
     """Upstream sequence window for every feature, reverse-complemented on -."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "genome_promoter_extract.parameters.json"
     definition = {
         'protocol_revision': '1.0',

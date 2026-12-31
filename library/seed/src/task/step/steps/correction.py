@@ -23,7 +23,7 @@ class CorrectionStep(Step):
                  "statistic")
         output : context key for the result
     """
-    provider = 'operon-genetics'
+    provider = 'operonsi-genetics'
     parameters_file = 'correction.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -97,6 +97,8 @@ class CorrectionStep(Step):
         pvals = np.take(form.data, p_pos, axis=stat_axis).astype(float)
 
         finite = np.isfinite(pvals)
+        if np.isinf(pvals).any() or np.any((pvals[finite] < 0) | (pvals[finite] > 1)):
+            raise StepError("correction: p-values must be in [0, 1] or missing")
         n_tests = int(finite.sum())
 
         if n_tests == 0:

@@ -3,8 +3,8 @@ from types import SimpleNamespace
 from pathlib import Path
 import os
 
-from operon.bytecode import executable_path, io_path
-from operon.execution.unit_executor import RunPlanExecutor
+from operonsi.bytecode import executable_path, io_path
+from operonsi.execution.unit_executor import RunPlanExecutor
 
 
 def test_attempt_layout_is_run_scoped_and_adopts_an_existing_preparation(tmp_path):

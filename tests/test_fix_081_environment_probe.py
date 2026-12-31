@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from operon import environment_install as install  # noqa: E402
+from operonsi import environment_install as install  # noqa: E402
 
 
 def _conda_prefix(root: Path) -> Path:

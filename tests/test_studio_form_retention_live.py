@@ -7,8 +7,8 @@ import os
 import pytest
 from historical_capsule import historical_plan
 
-from operon.analysis import _encode
-from operon.capsules import interpreter
+from operonsi.analysis import _encode
+from operonsi.capsules import exchange, interpreter
 from test_studio_analysis_live import live_studio, studio_chrome
 from test_studio_canvas_validation_live import DRIVER
 from test_studio_delegate_live import receiver
@@ -19,18 +19,18 @@ FORM_GRAPH = DRIVER + r"""
   const choose = key => q('#canvas-sources [data-source="' + key + '"]').click();
   const counts = (inputs, outputs) => check(
     control('.form-counts')?.innerText.match(/\d+/g)?.join() === [inputs,outputs].join(), 'visible Form counts');
-  edit(raw(), '001,1\n1,\n００１,5\n');
   choose('reader');
-  op('operon-seed.read_table').click();
+  op('operonsi-seed.read_table').click();
+  enterText('text', '001,1\n1,\n００１,5\n');
   counts(0,1);
   check(!output('form'), 'a Form cannot be named as a file');
-  edit(port('text'), 'input.csv1', 'change');
+  edit(port('text'), 'input.source1', 'change');
   edit(param('format'), 'csv_no_header');
   edit(param('column_names'), 'id,x');
   edit(param('columns'), 'x');
   edit(param('info_columns'), 'id');
   choose('compute');
-  op('operon-seed.impute').click();
+  op('operonsi-seed.impute').click();
   counts(1,1);
   check(!output('form') && !output('summary') && !node('n2').querySelector('[data-port="summary"]'),
     'only Forms have connectors');
@@ -38,7 +38,7 @@ FORM_GRAPH = DRIVER + r"""
   edit(param('method'), 'mean');
   edit(param('dim'), 'feature');
   choose('writer');
-  op('operon-seed.to_csv').click();
+  op('operonsi-seed.to_csv').click();
   counts(1,0);
   check(!node('n3').querySelector('[data-port="csv"]') && output('csv')?.placeholder === 'n3.csv' &&
     Array.from(port('form').options, o => o.value).filter(Boolean).sort().join() === 'n1.form,n2.form',
@@ -233,7 +233,7 @@ def test_incomplete_checkpoint_cannot_silently_start_an_audit(
     proceed.set()
     seen = events.get(timeout=60)
     assert 'audit' in seen, seen
-    expected = ['operon-seed.' + name for name in ('read_table', 'impute', 'to_csv')]
+    expected = ['operonsi-seed.' + name for name in ('read_table', 'impute', 'to_csv')]
     assert calls == expected * 2
     normal, audit = seen['submissions']
     assert 'retain_forms' not in normal and audit['retain_forms'] and 'resume_from' not in audit
@@ -253,7 +253,7 @@ def test_incomplete_checkpoint_cannot_silently_start_an_audit(
 
 
 LOG_ONLY = r"""
-  if (large) edit(raw(), original + Array.from({length:1200}, (_,i) => '门店' + i + ',1\n').join(''));
+  const rows = large ? original + Array.from({length:1200}, (_,i) => '门店' + i + ',1\n').join('') : original;
   function openLog(element) {
     const details = element.closest('details'), summary = details.querySelector('summary');
     check(enabled(summary) && details.open === !large && (element.textContent.length > 65536) === large,
@@ -262,7 +262,7 @@ LOG_ONLY = r"""
     check(details.open && element.getClientRects().length, 'show complete log on demand');
   }
   op('table.group').click();
-  edit(port('csv'), 'input.csv1', 'change');
+  enterText('csv', rows);
   edit(param('group'), '门店');
   edit(param('value'), '金额');
   check(!output('groups') && !output('form') && !node('n1').querySelector('[data-port="groups"]') &&
@@ -482,8 +482,8 @@ def test_chart_and_report_download_preserves_original_alias_order(tables, live_s
 
 
 def _multiple_aliases(request):
-    from operon.accounts import Accounts
-    from operon.analysis import Workspace, _group_graph
+    from operonsi.accounts import Accounts
+    from operonsi.analysis import Workspace, _group_graph
 
     root = request.getfixturevalue('tmp_path')
     actor, = Accounts(root / 'data', root / 'secrets').list(only='alice')
@@ -620,7 +620,7 @@ DURABLE_PREFIX = FORM_GRAPH + r"""
   c('resume').click();
   await wait('explicit resume', ready);
   const plan = c('resume-plan').textContent;
-  check(plan.includes(checkpoint.run) && (checkpoint.frozen === 3 || plan.includes('n2 · operon-seed.impute')),
+  check(plan.includes(checkpoint.run) && (checkpoint.frozen === 3 || plan.includes('n2 · operonsi-seed.impute')),
     'resume after last durable step');
   retain().click();
   if (checkpoint.frozen === 3) {
@@ -645,8 +645,8 @@ DURABLE_PREFIX = FORM_GRAPH + r"""
 ])
 def test_canvas_reuses_only_the_last_durable_checkpoint(
         official_library, live_studio, tmp_path, monkeypatch, record_property, code, logged, frozen):
-    from operon import analysis
-    from operon.analysis_queue import LocalQueue
+    from operonsi import analysis
+    from operonsi.analysis_queue import LocalQueue
 
     events, proceed, _, _ = live_studio
     assert events.get(timeout=45) == {'lease': 'ready'}
@@ -704,7 +704,7 @@ def test_canvas_reuses_only_the_last_durable_checkpoint(
     assert record['resume_from'] == first.stem and first.read_bytes() == raw
     assert seen['reused'] == [step['id'] for step in failed['steps'][:frozen]]
     _verify_display(seen['result'], record)
-    expected = ['operon-seed.' + name for name in ('read_table', 'impute', 'to_csv')]
+    expected = ['operonsi-seed.' + name for name in ('read_table', 'impute', 'to_csv')]
     assert calls == expected[:logged] + expected[frozen:]
     assert record['steps'][1]['outputs']['summary']['n_imputed'] == 1
     if frozen == 1:
@@ -720,17 +720,17 @@ def _compatible_seed(request):
     from uuid import uuid4
     from zipfile import ZipFile
 
-    from operon.accounts import Accounts
-    from operon.analysis import Workspace, _digest
-    from operon.capsules import frozen
-    from operon.libraries.manifest import operator_declaration
+    from operonsi.accounts import Accounts
+    from operonsi.analysis import Workspace, _digest
+    from operonsi.capsules import frozen
+    from operonsi.libraries.manifest import operator_declaration
     from test_official_form_formats import _node
     from test_portable_reader_inventory import WHEELS
 
     root = request.getfixturevalue('tmp_path')
     actor, = Accounts(root / 'data', root / 'secrets').list(only='alice')
     workspace = Workspace(root / 'data', actor)
-    path = Path(os.environ['OPERON_SEED_241'])
+    path = Path(os.environ['OPERONSI_SEED_241'])
     assert sha256(path.read_bytes()).hexdigest() == WHEELS['2.4.1']
     graph = dict(graph_id='csv_241', inputs={'raw': {'type':'text', 'file':'table.csv'}},
                  nodes=[_node('read_table', 'input.raw', format='csv_no_header', column_names='id,x',
@@ -738,7 +738,7 @@ def _compatible_seed(request):
                         dict(_node('to_csv', 'read_table.form'), id='copy')],
                  outputs={'file':'to_csv.csv'})
     operators = {}
-    prefix = 'operon_library/operon-seed/'
+    prefix = 'operonsi_library/operonsi-seed/'
     with ZipFile(path) as archive:
         manifest = json.loads(archive.read(prefix + 'library.json'))
         for node in graph['nodes']:
@@ -750,7 +750,7 @@ def _compatible_seed(request):
             operators[key] = (operator_declaration(row, manifest['library']), source)
     plan = historical_plan(graph, {'raw':'001,2\n1,3\n'}, operators)
     capsule = plan['capsule_id']
-    workspace.import_capsule(_encode(plan).decode(), capsule)
+    workspace.import_capsule(exchange.pack(_encode(plan)), capsule)
     preview = workspace.preview(capsule, expanded=True)
     assert preview['accepts_legacy_records'] is True and preview.get('run_supported', True)
     # Reconstruct a pre-digest run in the isolated workspace from the two original 2.4.1 operators.
@@ -840,7 +840,7 @@ def _compatible_seed(request):
 """
 
 
-@pytest.mark.skipif(not os.getenv('OPERON_SEED_241'), reason='Requires the original 2.4.1 wheel')
+@pytest.mark.skipif(not os.getenv('OPERONSI_SEED_241'), reason='Requires the original 2.4.1 wheel')
 @pytest.mark.parametrize('live_studio', [_compatible_seed], indirect=True, ids=['seed-241'])
 def test_studio_reopens_compatible_legacy_record_and_reruns_with_digests(
         live_studio, tmp_path, record_property):
@@ -943,7 +943,7 @@ def test_canvas_and_analysis_check_audit_receipts_before_claiming_local_jobs(
 
 
 def _remote_audit_receipt(request):
-    from operon.root_remote import RemoteAdapter
+    from operonsi.root_remote import RemoteAdapter
 
     root = request.getfixturevalue('tmp_path')
     peer = request.getfixturevalue('receiver')
@@ -1005,7 +1005,7 @@ def _kill_second_step(root, accounts, workspace, capsule):
     import sys
     import time
 
-    from operon.analysis_queue import work_once
+    from operonsi.analysis_queue import work_once
     from test_analysis_checkpoints import _KILL
 
     args = [sys.executable, '-B', '-c', _KILL, str(root), capsule, 'named', '']
@@ -1025,8 +1025,8 @@ def _kill_second_step(root, accounts, workspace, capsule):
 
 
 def _interrupted_process(request):
-    from operon.accounts import Accounts
-    from operon.analysis import AnalysisError, Workspace
+    from operonsi.accounts import Accounts
+    from operonsi.analysis import AnalysisError, Workspace
     from test_analysis_placement import Scheduler
     from test_analysis_queue import build
 

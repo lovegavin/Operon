@@ -57,6 +57,7 @@ import numpy as np
 from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
+from ._observed_values import missing_mask
 from src.task.step.steps._microbiome import estimate, metadata
 
 
@@ -65,7 +66,7 @@ _METHODS = ("sum", "mean", "median", "min", "max", "count")
 
 class AggregateStep(Step):
     """Aggregate positions along one axis by group."""
-    provider = 'operon-microbiome'
+    provider = 'operonsi-microbiome'
     parameters_file = 'aggregate.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -117,6 +118,8 @@ class AggregateStep(Step):
 
     def run(self, ctx: Context, inputs) -> None:
         data_form, groups_form = inputs
+        data_form.validate()
+        groups_form.validate()
         dim = ctx.step_params.get("dim")
         group_col = ctx.step_params.get("group_col")
         method = ctx.step_params.get("method", "sum")
@@ -173,7 +176,8 @@ class AggregateStep(Step):
         data_row_labels = data_form.labels[dim]
         groups_row_labels = groups_form.labels[dim]
         common = [
-            l for l in data_row_labels if l in groups_row_labels
+            label for label in sorted(data_row_labels, key=data_row_labels.get)
+            if label in groups_row_labels
         ]
         if not common:
             raise StepError(
@@ -186,7 +190,7 @@ class AggregateStep(Step):
         # Extract the group code for each shared row.
         col_pos = groups_form.labels[group_dim][group_col]
         group_codes_raw = groups_form.data[group_idx, col_pos]
-        group_codes_raw = np.where(group_codes_raw == groups_form.info.get("missing_code", np.nan), np.nan, group_codes_raw)
+        group_missing = missing_mask(group_codes_raw, groups_form.info)
 
         # Recover the human-readable group label.
         encoders = groups_form.info.get("encoders", {})
@@ -194,83 +198,47 @@ class AggregateStep(Step):
         if group_dim in encoders and group_col in encoders[group_dim]:
             encoder = encoders[group_dim][group_col]
 
-        group_names = [
-            _decode(c, encoder) for c in group_codes_raw
-        ]
-        valid = np.array([g is not None for g in group_names])
-        if not valid.any():
-            raise StepError(
-                "aggregate: no rows with a valid group value"
-            )
+        # Preserve integer keys, including codes larger than the exact float64 range.
+        members = {}
+        for pos, code, absent in zip(data_idx, group_codes_raw, group_missing, strict=True):
+            if not absent:
+                members.setdefault(_decode(code, encoder), []).append(pos)
+        if not members:
+            raise StepError("aggregate: no rows with a valid group value")
 
-        # Group order: first appearance in the input order.
-        seen: dict[str, int] = {}
-        ordered_groups: list[str] = []
-        for g, v in zip(group_names, valid):
-            if not v:
-                continue
-            if g not in seen:
-                seen[g] = len(ordered_groups)
-                ordered_groups.append(g)
-
-        n_groups = len(ordered_groups)
-        n_other = data_form.data.shape[1]
-        # The grouping column itself is not a measurement: drop it from
-        # the output when the field dimension is shared with the groups.
-        keep_cols = list(range(n_other))
-        if promoted_group_dim is not None:
-            data_group_pos = data_form.labels.get(other_dim, {}).get(group_col, col_pos)
-            keep_cols = [i for i in range(n_other) if i != data_group_pos]
+        ordered_groups = list(members)
+        n_groups = len(members)
+        excluded = data_form.labels[other_dim].get(group_col) if promoted_group_dim else None
+        keep_cols = [i for i in range(data_form.data.shape[1]) if i != excluded]
+        if not keep_cols:
+            raise StepError("aggregate: no measurement columns remain after grouping")
         out_data = np.full((n_groups, len(keep_cols)), np.nan, dtype=np.float64)
-
-        missing_code = data_form.info.get("missing_code", np.nan)
-        if isinstance(missing_code, float) and np.isnan(missing_code):
-            missing = np.isnan(data_form.data)
-        else:
-            missing = data_form.data == missing_code
-
-        # Aggregate row by row.
-        for gi, g in enumerate(ordered_groups):
-            rows = [
-                di for di, gn, v in
-                zip(data_idx, group_names, valid)
-                if v and gn == g
-            ]
-            if not rows:
+        missing = missing_mask(data_form.data, data_form.info)
+        reducers = {"sum": np.nansum, "mean": np.nanmean, "median": np.nanmedian,
+                    "min": np.nanmin, "max": np.nanmax}
+        for gi, rows in enumerate(members.values()):
+            ix = np.ix_(rows, keep_cols)
+            mask = missing[ix]
+            if method == "count":
+                out_data[gi] = (~mask).sum(axis=0)
                 continue
-            block = data_form.data[rows, :].astype(np.float64)
-            block_missing = missing[rows, :]
-            masked = np.where(block_missing, np.nan, block)
-
-            with np.errstate(invalid="ignore", divide="ignore"):
-                if method == "sum":
-                    reduced = np.nansum(masked, axis=0)
-                elif method == "mean":
-                    reduced = np.nanmean(masked, axis=0)
-                elif method == "median":
-                    reduced = np.nanmedian(masked, axis=0)
-                elif method == "min":
-                    reduced = np.nanmin(masked, axis=0)
-                elif method == "max":
-                    reduced = np.nanmax(masked, axis=0)
-                elif method == "count":
-                    reduced = (~block_missing).sum(axis=0)
-                out_data[gi] = reduced[keep_cols]
+            values = np.where(mask, np.nan, data_form.data[ix].astype(np.float64))
+            valid = ~mask.all(axis=0) if method != "sum" else np.ones(len(keep_cols), dtype=bool)
+            if valid.any():
+                out_data[gi, valid] = reducers[method](values[:, valid], axis=0)
+        if np.any(np.abs(out_data) > np.finfo(np.float32).max):
+            raise StepError("aggregate: result exceeds finite float32 range")
 
         out_group_dim = promoted_group_dim or group_dim
-        data_col_labels = dict(data_form.labels.get(other_dim, {}))
-        if promoted_group_dim is not None:
-            data_col_labels = {
-                label: keep_cols.index(index)
-                for label, index in data_col_labels.items()
-                if index in keep_cols
-            }
+        positions = {pos: i for i, pos in enumerate(keep_cols)}
+        data_col_labels = {label: positions[pos] for label, pos in data_form.labels[other_dim].items()
+                           if pos in positions}
         out_labels = {
             out_group_dim: {g: i for i, g in enumerate(ordered_groups)},
             other_dim: data_col_labels,
         }
 
-        out_info, out_axes = metadata(data_form, [other_dim], "aggregate")
+        out_info, out_axes = metadata(data_form, [other_dim], "aggregate", {other_dim: keep_cols})
         ctx[out_name] = Form(
             data=out_data.astype(np.float32),
             dims=[out_group_dim, other_dim],
@@ -279,13 +247,7 @@ class AggregateStep(Step):
             axis_info=out_axes,
         )
 
-        group_sizes = {}
-        for g, v, gn in zip(ordered_groups, [True] * n_groups,
-                            ordered_groups):
-            group_sizes[g] = 0
-        for g, v in zip(group_names, valid):
-            if v:
-                group_sizes[g] += 1
+        group_sizes = {group: len(rows) for group, rows in members.items()}
 
         self._export_data = {
             "dim": dim,
@@ -320,15 +282,12 @@ class AggregateStep(Step):
 
 
 def _decode(code, encoder):
+    key = int(code)
     if encoder is None:
-        try:
-            f = float(code)
-        except (TypeError, ValueError):
-            return str(code)
-        if not np.isfinite(f):
-            return None
-        return str(int(f)) if float(f).is_integer() else str(f)
+        return str(key) if key == code else str(float(code))
+    if key != code:
+        raise StepError("aggregate: non-integer encoded group code")
     try:
-        return str(encoder.inverse[int(code)])
-    except (KeyError, ValueError, TypeError):
-        return None
+        return str(encoder.inverse[key])
+    except (AttributeError, KeyError, IndexError, TypeError) as exc:
+        raise StepError(f"aggregate: unknown group code {key}") from exc

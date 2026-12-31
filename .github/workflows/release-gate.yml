@@ -45,7 +45,7 @@ jobs:
           python scripts/release_gate.py `
             --version "${{ steps.resolve.outputs.version }}" `
             --tag "${{ steps.resolve.outputs.tag }}" `
-            --workdir "$env:RUNNER_TEMP/operon-gate" `
+            --workdir "$env:RUNNER_TEMP/operonsi-gate" `
             --port 49757 `
             --json "release-gate-${{ steps.resolve.outputs.tag }}.json"
       - uses: actions/upload-artifact@v4
@@ -54,4 +54,4 @@ jobs:
           name: release-gate-evidence
           path: |
             release-gate-*.json
-            ${{ runner.temp }}/operon-gate/server.log
+            ${{ runner.temp }}/operonsi-gate/server.log

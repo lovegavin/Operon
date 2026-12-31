@@ -24,7 +24,7 @@ def _statistic(ranks: np.ndarray, codes: np.ndarray) -> float:
 
 
 class AnosimStep(Step):
-    provider = 'operon-microbiome'
+    provider = 'operonsi-microbiome'
     parameters_file = 'anosim.AnosimStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

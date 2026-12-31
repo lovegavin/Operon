@@ -78,7 +78,7 @@ def altloc_rows(form, atom_dim: str, field_dim: str) -> tuple[list[dict], dict]:
 class StructureAltlocInventoryStep(Step):
     """Inventory alternate conformers and their occupancies."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_altloc_inventory.parameters.json"
 
     definition = {

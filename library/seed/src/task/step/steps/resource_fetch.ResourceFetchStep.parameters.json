@@ -17,7 +17,7 @@
       "type": "string",
       "default": "",
       "title": "资源根目录（可选）",
-      "description": "留空时使用 OPERON_* 环境变量或 resources.json 的默认目录。",
+      "description": "留空时使用 OPERONSI_* 环境变量或 resources.json 的默认目录。",
       "x-ui-group": "basic",
       "x-ui-order": 20
     },

@@ -15,12 +15,12 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
-from operon.libraries.package import build_library_wheel  # noqa: E402
+from operonsi.libraries.package import build_library_wheel  # noqa: E402
 
-ROOT = Path(r"C:\OperonTrial\plat57src\install")
+ROOT = Path(r"C:\OperonSITrial\plat57src\install")
 EVIDENCE = REPO / "docs/audit/1.0.0/e2e-evidence/run-real"
-SRC = Path(r"C:\OperonTrial\run-src")
-OPERON = ROOT / "bin" / "operon.cmd"
+SRC = Path(r"C:\OperonSITrial\run-src")
+OPERONSI = ROOT / "bin" / "operonsi.cmd"
 
 LIB = "demo-run"
 OP_ALIGN = "align"
@@ -48,7 +48,7 @@ print(json.dumps({"schema": "slot-interpreter/1", "status": "ok", "outputs": out
 
 
 def run(args, stdin_text: str | None = None) -> dict:
-    cmd = ["cmd", "/c", str(OPERON), "--root", str(ROOT), "--json", *args]
+    cmd = ["cmd", "/c", str(OPERONSI), "--root", str(ROOT), "--json", *args]
     SRC.mkdir(parents=True, exist_ok=True)
     proc = subprocess.run(cmd, input=stdin_text, text=True, capture_output=True, timeout=300, cwd=str(SRC))
     payload: dict = {}

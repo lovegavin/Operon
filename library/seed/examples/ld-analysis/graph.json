@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Linkage disequilibrium analysis on 1000 Genomes chr22",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/ld_analysis",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/ld_analysis",
     "nodes": [
       {
         "id": "genotypes",
@@ -31,7 +31,7 @@
         "id": "genotype_filter_1",
         "kind": "operator",
         "operator": "genotype_filter",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "genotype_filter",
         "position": {
@@ -52,7 +52,7 @@
         "id": "ld_matrix_2",
         "kind": "operator",
         "operator": "ld_matrix",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "ld_matrix",
         "position": {
@@ -73,7 +73,7 @@
         "id": "export_results_3",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -98,7 +98,7 @@
         "id": "ld_decay_4",
         "kind": "operator",
         "operator": "ld_decay",
-        "library": "operon-genetics",
+        "library": "operonsi-genetics",
         "library_version": "1.0.0",
         "title": "LD decay",
         "position": {
@@ -120,7 +120,7 @@
         "id": "export_results_5",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -145,7 +145,7 @@
         "id": "ld_prune_6",
         "kind": "operator",
         "operator": "ld_prune",
-        "library": "operon-genetics",
+        "library": "operonsi-genetics",
         "library_version": "1.0.0",
         "title": "LD pruning",
         "position": {
@@ -165,7 +165,7 @@
         "id": "export_results_7",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

@@ -45,13 +45,13 @@ from src.task.step.base import Step
 
 
 _AGGS = ("sum", "first", "max", "min", "count")
-# Hard cap on dense output cells (~800 MB at float32).
+# Hard cap on dense output cells (~1.6 GB at float64).
 _MAX_CELLS = 200_000_000_0
 
 
 class PivotStep(Step):
     """Pivot a long 2D table into a wide matrix by two categorical columns."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'pivot.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -137,6 +137,7 @@ class PivotStep(Step):
             values = form.data[
                 :, field_labels[values_label]
             ].astype(np.float64)
+            values[values == form.info.get("missing_code", np.nan)] = np.nan
         else:
             values = np.ones(form.data.shape[0], dtype=np.float64)
 
@@ -151,6 +152,8 @@ class PivotStep(Step):
             columns_codes, encoders_for_field.get(columns_label)
         )
 
+        if len(set(index_strings)) * len(set(columns_strings)) > _MAX_CELLS:
+            raise StepError(f"pivot: output exceeds the {_MAX_CELLS:,} cell cap")
         frame = pd.DataFrame({
             "index": index_strings,
             "column": columns_strings,
@@ -187,7 +190,7 @@ class PivotStep(Step):
                 f"subset before pivoting."
             )
 
-        out_data = wide.to_numpy(dtype=np.float32)
+        out_data = wide.to_numpy(dtype=np.float64)
 
         index_labels = {
             str(label): i for i, label in enumerate(wide.index)
@@ -208,7 +211,7 @@ class PivotStep(Step):
         out_form.validate()
         ctx[out_name] = out_form
 
-        nonzero = int(np.count_nonzero(out_data))
+        nonzero = int(np.count_nonzero(np.isfinite(out_data) & (out_data != 0)))
 
         self._export_data = {
             "index_label": index_label,
@@ -244,12 +247,20 @@ class PivotStep(Step):
         return self._export_data
 
 
+def _code(value):
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if not np.isfinite(value) or not float(value).is_integer():
+        raise StepError("pivot: index and column codes must be finite integers")
+    return int(value)
+
+
 def _decode(codes, encoder) -> list[str]:
     if encoder is None:
-        return [str(int(round(float(c)))) for c in codes]
+        return [str(_code(c)) for c in codes]
     inverse = getattr(encoder, "inverse", {})
     out = []
     for c in codes:
-        key = int(round(float(c)))
+        key = _code(c)
         out.append(str(inverse.get(key, key)))
     return out

@@ -19,17 +19,17 @@ import pytest
 
 from test_run_plan_portable_e2e import target_store as target_store
 
-from operon.bytecode import io_path
-from operon.contracts.base import sha256_hex
-from operon.contracts.run_plan import EnvironmentRequirement
-from operon.engine.artifacts import ArtifactCommitter
-from operon.environment_store import EnvironmentStore
-from operon.environment_store.verification import confined, inventory
-from operon.export.environments import collect_packed_inputs
-from operon.export.service import ExportService
-from operon.planning.authoring_v2 import export_mapping, normalize
-from operon.execution.unit_executor import unit_dependencies
-from operon.engine.fs import atomic_json
+from operonsi.bytecode import io_path
+from operonsi.contracts.base import sha256_hex
+from operonsi.contracts.run_plan import EnvironmentRequirement
+from operonsi.engine.artifacts import ArtifactCommitter
+from operonsi.environment_store import EnvironmentStore
+from operonsi.environment_store.verification import confined, inventory
+from operonsi.export.environments import collect_packed_inputs
+from operonsi.export.service import ExportService
+from operonsi.planning.authoring_v2 import export_mapping, normalize
+from operonsi.execution.unit_executor import unit_dependencies
+from operonsi.engine.fs import atomic_json
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,7 +42,7 @@ def _json(path):
 
 
 def _extra_environment(kind, default_executable):
-    prefix = 'OPERON_ACCEPTANCE_' + kind + '_ENV_'
+    prefix = 'OPERONSI_ACCEPTANCE_' + kind + '_ENV_'
     root, generation = os.environ.get(prefix + 'STORE'), os.environ.get(prefix + 'GENERATION')
     if not root or not generation:
         pytest.skip('Actual ' + kind + ' generation not supplied; no multilanguage acceptance claimed')
@@ -106,7 +106,7 @@ def _document():
                 'input': {key: {'type': 'path', 'format': item['format']} for key, item in snapshot['inputs'].items()},
                 'output': {key: {'type': 'path', 'format': item['format']} for key, item in snapshot['outputs'].items()}}
 
-    return {'format': 'operon.workflow', 'schema_version': 2, 'params_file': 'parameters.json',
+    return {'format': 'operonsi.workflow', 'schema_version': 2, 'params_file': 'parameters.json',
         'inputs_file': 'inputs.json', 'environments_file': 'environments.json',
         'processes': {
             'Prepare': process(prepare, 'python_script', 'python', '192MiB'),
@@ -152,7 +152,7 @@ def _assert_released_and_published(bundle, result, bindings):
         assert committer.verify_existing(receipt)['valid']
     records = [_json(path) for path in io_path(work).rglob('invocation.json')]
     records = {value['spec']['kind']: value for value in records
-               if value.get('format') == 'operon.foreign-invocation' and value.get('run_id') == result['run_id']}
+               if value.get('format') == 'operonsi.foreign-invocation' and value.get('run_id') == result['run_id']}
     assert {'python_script', 'r_script', 'command'} <= set(records)
     for kind, environment in (('r_script', 'r'), ('command', 'native')):
         executable = records[kind]['argv'][0].replace('\\', '/').lower()
@@ -174,7 +174,7 @@ def _assert_released_and_published(bundle, result, bindings):
 
 def test_actual_windows_python_r_native_c_moved_bundle_branch_join(multilanguage_store, tmp_path):
     store, bindings, declarations = multilanguage_store
-    configured_work = os.environ.get('OPERON_ACCEPTANCE_FOREIGN_WORK_ROOT')
+    configured_work = os.environ.get('OPERONSI_ACCEPTANCE_FOREIGN_WORK_ROOT')
     if not configured_work:
         pytest.skip('Actual Windows R acceptance requires an explicitly short physical work root')
     work = Path(configured_work).absolute() / uuid.uuid4().hex[:8]

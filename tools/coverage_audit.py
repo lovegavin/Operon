@@ -15,8 +15,8 @@ import json
 import re
 from pathlib import Path
 
-DEFAULT_WORKSPACE = Path(r"D:/Operon Studio/Operon/workspace")
-DEFAULT_REGISTRY = Path(r"D:/Operon Studio/Operon/current/library/registry.json")
+DEFAULT_WORKSPACE = Path(r"D:/OperonSI Studio/OperonSI/workspace")
+DEFAULT_REGISTRY = Path(r"D:/OperonSI Studio/OperonSI/current/library/registry.json")
 TASK_RE = re.compile(r"^T(\d+[a-z0-9]*)[-_]")  # T111c / T57b2-style recheck dirs count too
 
 

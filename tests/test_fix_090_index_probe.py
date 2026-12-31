@@ -11,7 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from operon import environment_install as install  # noqa: E402
+from operonsi import environment_install as install  # noqa: E402
 
 OFFICIAL = install.PIP_FALLBACK_INDEX
 TUNA = "https://pypi.tuna.tsinghua.edu.cn/simple"
@@ -24,7 +24,7 @@ MISS = ("ERROR: Could not find a version that satisfies the requirement torch==2
 def _reset(monkeypatch):
     monkeypatch.setattr(install, "_PIP_PROBES", {})
     monkeypatch.setattr(install, "_PIP_INDEX_ORDER", None)
-    monkeypatch.delenv("OPERON_PIP_INDEX", raising=False)
+    monkeypatch.delenv("OPERONSI_PIP_INDEX", raising=False)
 
 
 def _latencies(monkeypatch, values):
@@ -80,9 +80,9 @@ def test_catalogue_keeps_unreachable_entries_with_a_failed_probe(monkeypatch):
 
 def test_product_override_skips_probing(monkeypatch):
     def boom(*args, **kwargs):  # pragma: no cover - must not be reached
-        raise AssertionError("OPERON_PIP_INDEX must not be probed")
+        raise AssertionError("OPERONSI_PIP_INDEX must not be probed")
 
-    monkeypatch.setenv("OPERON_PIP_INDEX", "https://mirror.internal/simple")
+    monkeypatch.setenv("OPERONSI_PIP_INDEX", "https://mirror.internal/simple")
     monkeypatch.setattr(install, "_probe_index", boom)
 
     attempts = install._pip_index_attempts()

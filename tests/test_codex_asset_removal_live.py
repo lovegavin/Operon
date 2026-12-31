@@ -16,7 +16,7 @@ from test_codex_portable_peer_live import Initiator, _login
 _HALT = """
 import os, sys, time
 from pathlib import Path
-from operon import entry
+from operonsi import entry
 signal, target, phase, *args = sys.argv[1:]
 original = os.unlink
 
@@ -45,7 +45,7 @@ def _interrupt(app, target, phase):
                "--json", "asset", "remove", "--sha256", DIGEST]
     approval = app.call("elevated", "issue", "--purpose", "asset.remove",
                         "--password-stdin", stdin=app.owner + "\n")
-    with subprocess.Popen(command, env={**app.env, "OPERON_TICKET": approval["token"]}, cwd=app.cwd,
+    with subprocess.Popen(command, env={**app.env, "OPERONSI_TICKET": approval["token"]}, cwd=app.cwd,
                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as child:
         try:
             deadline = time.monotonic() + 30
@@ -105,7 +105,7 @@ def test_restart_reports_real_bytes_before_and_after_approved_removal(tmp_path, 
             key = issued["key_id"]
             try:
                 web.post("/api/mcp-service", json={"key_id": key}).raise_for_status()
-                config = issued["mcp_config"]["mcpServers"]["operon"]
+                config = issued["mcp_config"]["mcpServers"]["operonsi"]
                 with _codex(config, tmp_path / ("历史-" + account), family="receipt") as (tools, call):
                     assert set(tools) == {"receipt__show", "receipt__wait"}
                     for plan_id, doc in interrupted.items():
@@ -138,7 +138,7 @@ def test_restart_reports_real_bytes_before_and_after_approved_removal(tmp_path, 
             try:
                 selected = web.post("/api/mcp-service", json={"key_id": key}).raise_for_status().json()
                 assert selected["capability"]["effective_key_id"] == key
-                config = token["mcp_config"]["mcpServers"]["operon"]
+                config = token["mcp_config"]["mcpServers"]["operonsi"]
                 with _codex(config, tmp_path / phase, family="asset") as (tools, call):
                     assert set(tools) == {"asset__list", "asset__status"}
                     visible = _detail(call("list"), app.root)["store"]

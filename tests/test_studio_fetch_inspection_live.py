@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from operon.assets.plan import finalize_plan
-from operon.libraries import fetch_library_assets, install_library, verify_library_assets
+from operonsi.assets.plan import finalize_plan
+from operonsi.libraries import fetch_library_assets, install_library, verify_library_assets
 from library_fixtures import legacy_wheel
 from test_asset_install_cli import local_mirror
 from test_libraries_v0 import _make_source, _manifest

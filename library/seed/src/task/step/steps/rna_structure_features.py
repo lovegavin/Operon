@@ -28,7 +28,7 @@ _STATISTICS = (
 
 
 class RnaStructureFeaturesStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "rna_structure_features.parameters.json"
     definition = {
         'protocol_revision': '1.0',

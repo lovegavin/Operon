@@ -40,13 +40,13 @@ def make_bundle(
     operator_count: int = 7,
     reader_count: int = 3,
     environments: int = 2,
-    packages: tuple = (("operon-core", "2.6.15"),),
+    packages: tuple = (("operonsi-core", "2.6.15"),),
 ) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"operon-library-{name}-v{version}{platform}.operon-library.zip"
+    path = directory / f"operonsi-library-{name}-v{version}{platform}.operon-library.zip"
     library = {
-        "format": "operon-library-bundle/1",
-        "bundle_format": "operon-library-bundle/1",
+        "format": "operonsi-library-bundle/1",
+        "bundle_format": "operonsi-library-bundle/1",
         "library_version": version,
         "library_name": name,
         "operator_protocol": {"version": 3},
@@ -72,7 +72,7 @@ def annotation_repository(tmp_path: Path, *, drop: tuple = (), **overrides: obje
     """Write library/annotations.json plus the Markdown it points at."""
     library = tmp_path / "library"
     library.mkdir(parents=True, exist_ok=True)
-    (library / "README.md").write_text("# Operon builtin library\n\nOperators for Operon Studio.\n", encoding="utf-8")
+    (library / "README.md").write_text("# OperonSI builtin library\n\nOperators for OperonSI Studio.\n", encoding="utf-8")
     document = json.loads(DEFAULT_ANNOTATIONS.read_text(encoding="utf-8"))
     document.update(overrides)
     for field in drop:
@@ -115,8 +115,8 @@ def test_builds_counts_digests_platforms_and_description(tmp_path: Path) -> None
     assert completed.returncode == 0, completed.stderr
     assert "wrote" in completed.stdout
     index = load(output)
-    assert index["format"] == "operon-library-index/1"
-    assert index["repository"] == "lovegavin/Operon"
+    assert index["format"] == "operonsi-library-index/1"
+    assert index["repository"] == "lovegavin/OperonSI"
     assert index["generated_at"] == "2026-12-04T02:00:00Z"
     assert len(index["libraries"]) == 1
     entry = index["libraries"][0]
@@ -126,19 +126,19 @@ def test_builds_counts_digests_platforms_and_description(tmp_path: Path) -> None
     assert entry["operator_count"] == 9
     assert entry["reader_count"] == 4
     assert entry["environment_count"] == 3
-    assert entry["packages"] == [{"name": "operon-core", "version": "2.6.15"}]
+    assert entry["packages"] == [{"name": "operonsi-core", "version": "2.6.15"}]
     assert entry["annotations"]["name"] == "main"
     assert entry["annotations"]["license"] == "Apache-2.0"
     assert "description" not in entry["annotations"]
     assert entry["description_path"] == "library/README.md"
-    assert "Operon builtin library" in entry["description_markdown"]
+    assert "OperonSI builtin library" in entry["description_markdown"]
     assert [asset["platform"] for asset in entry["assets"]] == ["linux", "windows"]
     expected_sha = hashlib.sha256(windows.read_bytes()).hexdigest()
     published = {asset["name"]: asset for asset in entry["assets"]}
     assert published[windows.name]["sha256"] == expected_sha
     assert published[windows.name]["size_bytes"] == windows.stat().st_size
     assert published[windows.name]["url"] == (
-        "https://github.com/lovegavin/Operon/releases/download/library-v2.6.15/" + windows.name
+        "https://github.com/lovegavin/OperonSI/releases/download/library-v2.6.15/" + windows.name
     )
     assert published[linux.name]["sha256"] == hashlib.sha256(linux.read_bytes()).hexdigest()
 

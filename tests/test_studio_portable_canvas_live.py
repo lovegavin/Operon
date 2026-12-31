@@ -11,7 +11,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from operon.capsules.exchange import unpack
+from operonsi.capsules.exchange import unpack
 from runtime_assets import install, supply_portable
 from scripts.build_operator_runtime import runtime_declaration
 from test_codex_portable_peer_live import Initiator, _browser
@@ -43,7 +43,7 @@ def _studio_files(build, wheel=None, digest=None):
         raise ValueError("Expected a pinned Studio wheel")
     with ZipFile(BytesIO(data)) as archive:
         paths = [folder + "/" + name for name in names]
-        stamp = "operon/__build__.py"
+        stamp = "operonsi/__build__.py"
         if any(archive.namelist().count(name) != 1 for name in [stamp, *paths]):
             raise ValueError("Missing or duplicate Studio member")
         if archive.read(stamp) != f"BUILD = {build}\n".encode():
@@ -54,7 +54,7 @@ def _studio_files(build, wheel=None, digest=None):
 def test_archived_studio_requires_its_own_build_and_wheel_digest(tmp_path):
     wheel = tmp_path / "studio.whl"
     with ZipFile(wheel, "x") as archive:
-        archive.writestr("operon/__build__.py", b"BUILD = 7\n")
+        archive.writestr("operonsi/__build__.py", b"BUILD = 7\n")
         for name in ("app.js", "style.css", "index.html"):
             archive.writestr("src/web/v0/studio/" + name, name.encode())
     digest = _sha(wheel.read_bytes())
@@ -114,16 +114,16 @@ def _check_comparison(ui, record):
 def test_source_canvas_iris_and_restart(studio_chrome, tmp_path, record_property, monkeypatch):
     from src.web.v0.status import product
 
-    for key in ("OPERON_TEST_INITIATOR_ARCHIVE", "OPERON_TEST_INITIATOR_SHA256", "OPERON_TEST_CANVAS_FRAMES"):
+    for key in ("OPERONSI_TEST_INITIATOR_ARCHIVE", "OPERONSI_TEST_INITIATOR_SHA256", "OPERONSI_TEST_CANVAS_FRAMES"):
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("OPERON_TEST_CANVAS_BUILD", str(product()["build"]))
+    monkeypatch.setenv("OPERONSI_TEST_CANVAS_BUILD", str(product()["build"]))
     app = Initiator(tmp_path, record_property)
     assert app.proof["mode"] == "source"
     app.proof["runtime_sha256"] = install(app.root / "data")["sha256"]
     _exercise_iris(app, studio_chrome, tmp_path, record_property)
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_INITIATOR_ARCHIVE"), reason="Provide a portable archive and digest")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_INITIATOR_ARCHIVE"), reason="Provide a portable archive and digest")
 def test_portable_canvas_iris_and_restart(studio_chrome, tmp_path, record_property):
     app = iris_installation(tmp_path, record_property)
     _tables(app, "install")
@@ -153,7 +153,7 @@ def _exercise_iris(app, studio_chrome, tmp_path, record_property):
     replacement.write_bytes(header + b"".join(rows[::2]))
     _, reference = _reference(raw.decode("ascii"), spec)
     expected = _expected(reference["petal_length"])
-    shots = Path(os.getenv("OPERON_TEST_CANVAS_FRAMES", tmp_path / "frames"))
+    shots = Path(os.getenv("OPERONSI_TEST_CANVAS_FRAMES", tmp_path / "frames"))
     shots.mkdir(parents=True)
     pids = []
     builds = []
@@ -162,12 +162,12 @@ def _exercise_iris(app, studio_chrome, tmp_path, record_property):
         with app.serve(on_start=lambda proc: pids.append(proc.pid)) as web:
             build = web.get("/api/status").raise_for_status().json()["product"]["build"]
             builds.append(build)
-            if os.getenv("OPERON_TEST_CANVAS_BUILD"):
-                assert build == int(os.environ["OPERON_TEST_CANVAS_BUILD"])
+            if os.getenv("OPERONSI_TEST_CANVAS_BUILD"):
+                assert build == int(os.environ["OPERONSI_TEST_CANVAS_BUILD"])
             wheel = digest = None
             if app.proof["mode"] == "portable":
-                wheel = os.getenv("OPERON_TEST_STUDIO_WHEEL")
-                digest = os.getenv("OPERON_TEST_STUDIO_WHEEL_SHA256")
+                wheel = os.getenv("OPERONSI_TEST_STUDIO_WHEEL")
+                digest = os.getenv("OPERONSI_TEST_STUDIO_WHEEL_SHA256")
             static = _studio_files(build, wheel, digest)
             for name, data in static.items():
                 route = "/" if name == "index.html" else "/" + name

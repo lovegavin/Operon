@@ -13,7 +13,7 @@ from ._ext_common import labels_in_order, reorder, require_dims
 
 
 class DurbinWatsonStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'durbin_watson.DurbinWatsonStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -77,8 +77,13 @@ class DurbinWatsonStep(Step):
         if len(y) < len(regressors) + 2:
             raise StepError("durbin_watson: not enough complete observations")
         design = sm.add_constant(X, has_constant="add")
-        residual = sm.OLS(y, design).fit().resid
-        dw = float(durbin_watson(residual))
+        fit = sm.OLS(y, design).fit()
+        residual = fit.resid
+        scale = max(np.max(np.abs(y)), np.max(np.abs(fit.fittedvalues)))
+        magnitude = np.max(np.abs(residual))
+        if magnitude <= np.finfo(float).eps * max(design.shape) * scale:
+            raise StepError("durbin_watson: undefined for zero residual sum of squares")
+        dw = float(durbin_watson(residual / magnitude))
         form_out = scalar_form([dw, len(y)], ["dw", "n"], "durbin_watson")
         ctx[ctx.step_params.get("output", self.name)] = form_out
         self._export = {"dw": dw, "n": int(len(y)), "response": response, "regressors": regressors}

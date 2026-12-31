@@ -1,13 +1,13 @@
 import os
 from pathlib import Path
 
-from operon import environments
+from operonsi import environments
 
 
 def test_native_path_strips_drive_prefix(monkeypatch):
     monkeypatch.setattr(environments.os, "name", "nt")
-    value = environments._native_path(r"\\?\D:\Operon Studio\lib\python.exe")
-    assert str(value) == r"D:\Operon Studio\lib\python.exe"
+    value = environments._native_path(r"\\?\D:\OperonSI Studio\lib\python.exe")
+    assert str(value) == r"D:\OperonSI Studio\lib\python.exe"
 
 
 def test_native_path_restores_unc(monkeypatch):

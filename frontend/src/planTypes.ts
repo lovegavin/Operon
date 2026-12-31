@@ -1,5 +1,5 @@
 export type RunPlan = {
-  format: 'operon.run-plan'; schema_version: 1; plan_id: string; workflow_revision: string;
+  format: 'operonsi.run-plan'; schema_version: 1; plan_id: string; workflow_revision: string;
   parameters_digest: string; compiler_version: string;
   units: {unit_id: string; node_ids: string[]; invocation: {environment_ref: string | null; kind: string};
     input_bindings: Record<string, string>; placement: {executor: string; target: {os: string; arch: string}};

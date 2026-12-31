@@ -12,7 +12,7 @@ from ._stats20_common import scalar_form
 
 
 class ApproxEntropyStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Approximate entropy for a univariate series.
 
     ``ApEn(m, r) = phi(m) - phi(m+1)`` where ``phi(m)`` is the mean log
@@ -63,8 +63,12 @@ class ApproxEntropyStep(Step):
             ctx.step_params["value_label"],
             "approx_entropy",
         )
-        m = int(ctx.step_params.get("embedding_dim", 2))
+        m = ctx.step_params.get("embedding_dim", 2)
+        if type(m) is not int or not 1 <= m <= 5:
+            raise StepError("approx_entropy: embedding_dim must be an integer from 1 to 5")
         radius = ctx.step_params.get("radius")
+        if radius is not None and type(radius) not in (float, int):
+            raise StepError("approx_entropy: invalid radius")
         r = float(radius) if radius is not None else default_radius(values)
         if not np.isfinite(r) or r <= 0:
             raise StepError("approx_entropy: radius must be positive")

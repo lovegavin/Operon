@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "gtf_annotation",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/gtf_annotation",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/gtf_annotation",
     "nodes": [
       {
         "id": "annot",
@@ -34,7 +34,7 @@
         "id": "gff_feature_stats_1",
         "kind": "operator",
         "operator": "gff_feature_stats",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "gff_feature_stats",
         "position": {
@@ -53,7 +53,7 @@
         "id": "describe_2",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {
@@ -68,7 +68,7 @@
         "id": "gene_structure_3",
         "kind": "operator",
         "operator": "gene_structure",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "gene_structure",
         "position": {
@@ -87,7 +87,7 @@
         "id": "describe_4",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {
@@ -102,7 +102,7 @@
         "id": "annotation_gaps_5",
         "kind": "operator",
         "operator": "annotation_gaps",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "annotation_gaps",
         "position": {
@@ -122,7 +122,7 @@
         "id": "describe_6",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {
@@ -137,7 +137,7 @@
         "id": "histogram_7",
         "kind": "operator",
         "operator": "histogram",
-        "library": "operon-plots",
+        "library": "operonsi-plots",
         "library_version": "1.0.0",
         "title": "直方图",
         "position": {
@@ -163,7 +163,7 @@
         "id": "histogram_8",
         "kind": "operator",
         "operator": "histogram",
-        "library": "operon-plots",
+        "library": "operonsi-plots",
         "library_version": "1.0.0",
         "title": "直方图",
         "position": {

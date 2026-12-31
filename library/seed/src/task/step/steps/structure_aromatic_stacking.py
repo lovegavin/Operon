@@ -69,7 +69,7 @@ def stacking_pairs(
 
 
 class StructureAromaticStackingStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = (
         "structure_aromatic_stacking.StructureAromaticStackingStep.parameters.json"
     )

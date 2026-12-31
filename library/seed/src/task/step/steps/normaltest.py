@@ -9,14 +9,14 @@ from __future__ import annotations
 import numpy as np
 from scipy import stats
 
-from src.core import Form, StepError
+from src.core import Form
 from src.task.context import Context
 from src.task.step.base import Step
-from ._matrix_common import matrix
+from ._matrix_common import observations
 
 
 class NormaltestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'normaltest.NormaltestStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -54,13 +54,11 @@ class NormaltestStep(Step):
     def run(self, ctx: Context, inputs) -> None:
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         sample_dim = ctx.step_params.get("sample_dim", "sample")
-        X, _samples, features = matrix(inputs[0], sample_dim, feature_dim)
-        if X.shape[0] < 8:
-            raise StepError("normaltest needs at least eight samples")
+        X, _samples, features = observations(inputs[0], sample_dim, feature_dim, 8)
         rows = []
         for i in range(X.shape[1]):
             try:
-                statistic, pvalue = stats.normaltest(X[:, i])
+                statistic, pvalue = stats.normaltest(X[np.isfinite(X[:, i]), i])
             except ValueError:
                 statistic, pvalue = float("nan"), float("nan")
             rows.append([float(statistic), float(pvalue)])
@@ -74,6 +72,8 @@ class NormaltestStep(Step):
             info={"missing_code": np.nan},
         )
         self._export = {"n_features": len(features), "n_samples": int(X.shape[0]), "method": "normaltest"}
+        if np.isnan(X).any():
+            self._export["n_used"] = np.isfinite(X).sum(axis=0).tolist()
         print(f"[normaltest] {len(features)} features, {X.shape[0]} samples")
 
     def export(self, ctx: Context) -> dict:

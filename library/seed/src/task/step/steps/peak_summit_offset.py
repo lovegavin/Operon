@@ -21,7 +21,7 @@ _NAMES = [
 
 
 class PeakSummitOffsetStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "peak_summit_offset.PeakSummitOffsetStep.parameters.json"
 
     definition = {

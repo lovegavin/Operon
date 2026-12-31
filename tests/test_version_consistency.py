@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import operon
-from operon import version
+import operonsi
+from operonsi import version
 
 
 def _text(path):
@@ -24,9 +24,9 @@ def _text(path):
 
 
 def test_one_product_version_everywhere():
-    assert version.PRODUCT == "1.0.2"
+    assert version.PRODUCT == "1.1.1"
     assert version.APP_VERSION == version.PRODUCT
-    assert operon.__version__ == version.PRODUCT
+    assert operonsi.__version__ == version.PRODUCT
 
     pyproject = re.search(r'^version = "([^"]+)"', _text(ROOT / "pyproject.toml"), re.M).group(1)
     assert pyproject == version.PRODUCT
@@ -36,42 +36,41 @@ def test_one_product_version_everywhere():
     assert status.PRODUCT_VERSION == version.PRODUCT
 
     index = _text(ROOT / "src" / "web" / "v0" / "studio" / "index.html")
-    assert f"<title>Operon {version.PRODUCT}</title>" in index
+    assert f"<title>OperonSI {version.PRODUCT}</title>" in index
     assert f'<span class="muted"> {version.PRODUCT}</span>' in index
     app = _text(ROOT / "src" / "web" / "v0" / "studio" / "app.js")
-    assert f"· Operon {version.PRODUCT}" in app
+    assert f"· OperonSI {version.PRODUCT}" in app
     assert f'brandVersion.textContent = "{version.PRODUCT}"' in app
     assert f'status.product?.version || "{version.PRODUCT}"' in app
     program = _text(ROOT / "desktop" / "v0" / "Program.cs")
     assert f'internal const string Version = "{version.PRODUCT}";' in program
-    desktop = _text(ROOT / "desktop" / "v0" / "OperonStudio.Desktop.csproj")
+    desktop = _text(ROOT / "desktop" / "v0" / "OperonSIStudio.Desktop.csproj")
     assert f"<Version>{version.PRODUCT}</Version>" in desktop
 
 
-def test_release_scripts_track_the_standalone_table_distribution(tmp_path):
+def test_studio_release_is_independent_of_the_table_fixture_version(tmp_path):
     project = Path("library/tables/pyproject.toml")
     table = tomllib.loads(_text(ROOT / project))["project"]
-    assert table["name"] == "operon-table-library"
-    wheel = f"operon_table_library-{table['version']}-py3-none-any.whl"
+    assert table["name"] == "operonsi-table-library"
+    from scripts.build_windows_setup import TABLE_WHEEL
+
+    assert TABLE_WHEEL == f"operonsi_table_library-{table['version']}-py3-none-any.whl"
     scripts = ("scripts/build_windows_setup.py", "scripts/build_release.sh")
-    for name in scripts:
-        text = _text(ROOT / name)
-        assert wheel in text
-        assert "operon_library-operon-seed" not in text
-        assert "build_slot_package" not in text
-    (tmp_path / project).parent.mkdir(parents=True)
-    (tmp_path / project).write_text(
-        '[project]\nname = "operon-table-library"\nversion = "2.5.3"\n', encoding="utf-8"
-    )
     (tmp_path / "scripts").mkdir()
     guard = _guard_module()
     for name in scripts:
+        text = _text(ROOT / name)
+        if name.endswith(".sh"):
+            assert "operonsi_table_library" not in text and "build_table_wheel" not in text
+        assert "operonsi_library-operonsi-seed" not in text
+        assert "build_slot_package" not in text
         shutil.copyfile(ROOT / name, tmp_path / name)
     _, problems = guard.check(tmp_path)
-    assert all(any(name in issue and "operon_table_library-2.5.3" in issue for issue in problems) for name in scripts)
-    for name in scripts:
-        (tmp_path / name).write_text(_text(tmp_path / name).replace(wheel, wheel.replace(table["version"], "2.5.3")),
-                                     encoding="utf-8")
+    assert not any("library/tables" in issue or any(name in issue for name in scripts) for issue in problems)
+    (tmp_path / project).parent.mkdir(parents=True)
+    (tmp_path / project).write_text(
+        '[project]\nname = "operonsi-table-library"\nversion = "2.5.3"\n', encoding="utf-8"
+    )
     _, problems = guard.check(tmp_path)
     assert not any("library/tables" in issue or any(name in issue for name in scripts) for issue in problems)
 
@@ -105,15 +104,15 @@ def test_version_guard_keeps_installer_and_desktop_checks_independent_of_protoco
 def test_guard_detects_active_surface_drift(tmp_path):
     shutil.copytree(ROOT / "src", tmp_path / "src")
     index = tmp_path / "src" / "web" / "v0" / "studio" / "index.html"
-    text = index.read_text(encoding="utf-8").replace("<title>Operon 1.0.2</title>", "<title>Operon 1.0.3</title>")
-    assert "1.0.3" in text
+    text = index.read_text(encoding="utf-8").replace("<title>OperonSI 1.1.1</title>", "<title>OperonSI 1.1.2</title>")
+    assert "1.1.2" in text
     index.write_text(text, encoding="utf-8")
     result = subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "check_version_consistency.py"), "--root", str(tmp_path)],
         cwd=ROOT, capture_output=True, text=True, check=False,
     )
     assert result.returncode != 0
-    assert "Studio <title> is '1.0.3', expected '1.0.2'" in result.stderr
+    assert "Studio <title> is '1.1.2', expected '1.1.1'" in result.stderr
 
 
 def _guard_module():
@@ -134,17 +133,17 @@ def test_stale_product_literal_is_detected(tmp_path):
 def test_guard_accepts_a_current_manifest_and_rejects_a_stale_one(tmp_path):
     guard = _guard_module()
     current = tmp_path / "release.json"
-    current.write_text(json.dumps({"product": "operon", "version": version.PRODUCT}), encoding="utf-8")
+    current.write_text(json.dumps({"product": "operonsi", "version": version.PRODUCT}), encoding="utf-8")
     stale = tmp_path / "stale.json"
-    stale.write_text(json.dumps({"product": "operon", "version": "0.0.0"}), encoding="utf-8")
+    stale.write_text(json.dumps({"product": "operonsi", "version": "0.0.0"}), encoding="utf-8")
     assert guard.check_manifest(current) == []
-    assert "expected '1.0.2'" in guard.check_manifest(stale)[0]
+    assert "expected '1.1.1'" in guard.check_manifest(stale)[0]
 
 
 def test_product_identity_contains_no_protocol_versions():
     assert version.identity() == {
-        "product": operon.__version__,
-        "version": operon.__version__,
+        "product": operonsi.__version__,
+        "version": operonsi.__version__,
         "build": version.build_int(),
         "data_schema": "data/1",
     }
@@ -160,21 +159,21 @@ def test_version_module_does_not_advertise_interpreter_compatibility():
 def test_strict_roots_come_from_pyproject(tmp_path):
     guard = _guard_module()
     configured = guard._strict_roots(ROOT)
-    assert "operon_sdk" in configured and "operon" in configured
+    assert "operonsi_sdk" in configured and "operonsi" in configured
     assert {"scripts", "library/tables"} <= set(configured)
     assert not {"slots/python", "library/seed"}.intersection(configured)
     text = _text(ROOT / "pyproject.toml")
-    assert "[tool.operon-version-guard]" in text
-    assert 'roots = ["operon", "operon_sdk", "src"' in text
+    assert "[tool.operonsi-version-guard]" in text
+    assert 'roots = ["operonsi", "operonsi_sdk", "src"' in text
     (tmp_path / "pyproject.toml").write_text(
-        '[tool.operon-version-guard]\nroots = ["custom"]\n', encoding="utf-8")
+        '[tool.operonsi-version-guard]\nroots = ["custom"]\n', encoding="utf-8")
     (tmp_path / "custom").mkdir()
     (tmp_path / "custom" / "probe.py").write_text('OLD = "0.0.0"\n', encoding="utf-8")
     assert guard._strict_roots(tmp_path) == ("custom",)
     assert guard.stale_surfaces(tmp_path) == ["custom/probe.py:1"]
     # A root that names a path outside the repository is rejected, not silently followed.
     (tmp_path / "pyproject.toml").write_text(
-        '[tool.operon-version-guard]\nroots = ["../outside"]\n', encoding="utf-8")
+        '[tool.operonsi-version-guard]\nroots = ["../outside"]\n', encoding="utf-8")
     import pytest
     with pytest.raises(SystemExit):
         guard._strict_roots(tmp_path)
@@ -188,14 +187,14 @@ def test_strict_exemptions_are_explicit_and_narrow(tmp_path):
     assert "scripts/demo_trial.ps1" not in configured
     assert "scripts/run_ui_e2e.py" not in configured
     (tmp_path / "pyproject.toml").write_text(
-        '[tool.operon-version-guard]\nroots = ["custom"]\nexempt = ["custom/old.ps1"]\n', encoding="utf-8")
+        '[tool.operonsi-version-guard]\nroots = ["custom"]\nexempt = ["custom/old.ps1"]\n', encoding="utf-8")
     (tmp_path / "custom").mkdir()
     (tmp_path / "custom" / "old.ps1").write_text('OLD = "0.0.0"\n', encoding="utf-8")
     (tmp_path / "custom" / "active.ps1").write_text('OLD = "0.0.0"\n', encoding="utf-8")
     assert guard._strict_exemptions(tmp_path) == ("custom/old.ps1",)
     assert guard.stale_surfaces(tmp_path) == ["custom/active.ps1:1"]
     (tmp_path / "pyproject.toml").write_text(
-        '[tool.operon-version-guard]\nroots = ["custom"]\nexempt = ["../outside.ps1"]\n', encoding="utf-8")
+        '[tool.operonsi-version-guard]\nroots = ["custom"]\nexempt = ["../outside.ps1"]\n', encoding="utf-8")
     import pytest
     with pytest.raises(SystemExit):
         guard._strict_exemptions(tmp_path)

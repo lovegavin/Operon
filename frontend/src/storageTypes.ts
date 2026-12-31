@@ -6,7 +6,7 @@ export type StorageRef = {
 };
 
 export type StorageInputRef = StorageRef & {
-  format: 'operon.storage-input'; schema_version: 1; version: string;
+  format: 'operonsi.storage-input'; schema_version: 1; version: string;
 };
 
 export type StorageEntry = {

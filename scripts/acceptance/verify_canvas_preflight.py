@@ -21,14 +21,14 @@ def main():
     root = args.workspace.resolve()
     root.mkdir(parents=True, exist_ok=False)
     sys.path.insert(0, str(source))
-    os.environ['OPERON_REGISTRY_MAINTENANCE'] = '1'
+    os.environ['OPERONSI_REGISTRY_MAINTENANCE'] = '1'
     from fastapi.testclient import TestClient
-    import operon
-    from operon.headless import create_headless_app
-    from operon.workflow_spec import load_workflow
+    import operonsi
+    from operonsi.headless import create_headless_app
+    from operonsi.workflow_spec import load_workflow
     from src.web.service import Settings
-    import operon.environment_store.canvas as environment
-    assert Path(operon.__file__).resolve().is_relative_to(source)
+    import operonsi.environment_store.canvas as environment
+    assert Path(operonsi.__file__).resolve().is_relative_to(source)
     original = environment.prepare_python
     def stop(*unused, **options):
         raise InterruptedError('acceptance reached environment capture boundary')
@@ -37,7 +37,7 @@ def main():
         server = create_headless_app(Settings(root, root / '.studio', root / 'no-ui',
                                               testing=True, code_root=source))
         with TestClient(server, base_url='http://127.0.0.1') as client:
-            token = client.post('/api/agent/connect', headers={'X-Operon-Bridge': server.state.bridge.secret},
+            token = client.post('/api/agent/connect', headers={'X-OperonSI-Bridge': server.state.bridge.secret},
                 json={'name': 'preflight-acceptance', 'scopes': ['context', 'run']}).json()['token']
             client.headers['Authorization'] = 'Bearer ' + token
             graph = load_workflow(args.workflow)
@@ -54,7 +54,7 @@ def main():
             assert result['status'] == 'cancelled', result
             assert result['error'] == 'acceptance reached environment capture boundary', result
             report = {'status': 'passed', 'scope': 'installed HTTP/preflight only',
-                      'application': operon.__file__, 'scientific_execution': False, 'receipt': result}
+                      'application': operonsi.__file__, 'scientific_execution': False, 'receipt': result}
             (root / 'report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
             print(json.dumps(report))
     finally:

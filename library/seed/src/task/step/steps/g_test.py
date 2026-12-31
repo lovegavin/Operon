@@ -12,7 +12,7 @@ from ._stats20_common import scalar_form, table
 
 
 class GTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'g_test.GTestStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

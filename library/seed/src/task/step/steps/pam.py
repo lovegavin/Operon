@@ -47,7 +47,7 @@ def _swap(distances: np.ndarray, medoids: np.ndarray, max_iter: int) -> tuple[np
 
 
 class PamStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'pam.PamStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

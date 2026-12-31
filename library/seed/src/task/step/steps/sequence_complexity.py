@@ -81,7 +81,7 @@ def complexity_row(sequence: str, *, window: int = 20, threshold: float = 2.0) -
 
 
 class SequenceComplexityStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "sequence_complexity.SequenceComplexityStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

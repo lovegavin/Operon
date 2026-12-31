@@ -12,7 +12,7 @@ from ._cluster_agreement import paired_labels
 
 
 class VariationOfInformationStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'variation_of_information.VariationOfInformationStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

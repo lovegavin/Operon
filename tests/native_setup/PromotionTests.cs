@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
-using Operon.Setup;
+using OperonSI.Setup;
 
 internal static class PromotionTests
 {
@@ -12,7 +12,7 @@ internal static class PromotionTests
     {
         var path = Path.Combine(root, ".install-" + suffix);
         Directory.CreateDirectory(path);
-        InstallFiles.AtomicJson(Path.Combine(path, ".operon-install.json"), new { owner = InstallFiles.Owner });
+        InstallFiles.AtomicJson(Path.Combine(path, ".operonsi-install.json"), new { owner = InstallFiles.Owner });
         File.WriteAllText(Path.Combine(path, "preserve.txt"), "verified payload");
         return path;
     }

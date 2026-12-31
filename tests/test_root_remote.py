@@ -6,7 +6,7 @@ The suite builds two independent data roots inside ``tmp_path``:
 * **B** - the server root that hosts plans and accepts submissions from an
   authenticated account.
 
-The loopback transport is a real subprocess running ``operon __remote-exec``,
+The loopback transport is a real subprocess running ``operonsi __remote-exec``,
 so the tests exercise the same JSON-over-stdio protocol as the SSH channel.
 """
 
@@ -21,10 +21,10 @@ import sys
 import pytest
 
 from legacy_graph_fixture import seed_graph
-from operon import root_cli
-from operon.mailbox import Mailbox
-from operon.root_loop import RootLoop
-from operon.root_remote import RemoteAdapter, RemoteError, public_profile
+from operonsi import root_cli
+from operonsi.mailbox import Mailbox
+from operonsi.root_loop import RootLoop
+from operonsi.root_remote import RemoteAdapter, RemoteError, public_profile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -84,7 +84,7 @@ def login(root, password, user="admin"):
 def loopback_exec(server_root):
     """A local command that serves one ``__remote-exec`` call for ``server_root``."""
 
-    return shlex.join([sys.executable, "-B", "-m", "operon.root_cli", "--root", str(server_root),
+    return shlex.join([sys.executable, "-B", "-m", "operonsi.root_cli", "--root", str(server_root),
                        "__remote-exec"])
 
 
@@ -337,7 +337,7 @@ def __remote_exec__(server, request):
     environment = dict(os.environ)
     environment["PYTHONPATH"] = REPO
     completed = subprocess.run(
-        [sys.executable, "-m", "operon.root_cli", "--root", str(server), "__remote-exec"],
+        [sys.executable, "-m", "operonsi.root_cli", "--root", str(server), "__remote-exec"],
         input=json.dumps(request).encode("utf-8"),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -479,20 +479,20 @@ def test_remote_mailbox_put_requires_local_login(tmp_path):
 
 
 def test_ssh_transport_uses_the_remote_roots_own_launcher():
-    from operon.root_remote import _ssh_remote_command
+    from operonsi.root_remote import _ssh_remote_command
 
-    command = _ssh_remote_command({"remote_root": "/public/home/lihj/Operon"})
+    command = _ssh_remote_command({"remote_root": "/public/home/lihj/OperonSI"})
     parts = shlex.split(command)
     assert parts[:2] == ["bash", "-lc"]
     assert parts[2] == (
-        "exec /public/home/lihj/Operon/bin/operon "
-        "--root /public/home/lihj/Operon __remote-exec"
+        "exec /public/home/lihj/OperonSI/bin/operonsi "
+        "--root /public/home/lihj/OperonSI __remote-exec"
     )
 
-    spaced = _ssh_remote_command({"remote_root": "/opt/Operon Root/"})
+    spaced = _ssh_remote_command({"remote_root": "/opt/OperonSI Root/"})
     assert shlex.split(spaced)[2] == (
-        "exec '/opt/Operon Root/bin/operon' "
-        "--root '/opt/Operon Root' __remote-exec"
+        "exec '/opt/OperonSI Root/bin/operonsi' "
+        "--root '/opt/OperonSI Root' __remote-exec"
     )
 
 
@@ -500,7 +500,7 @@ def test_ssh_transport_uses_the_remote_roots_own_launcher():
 
 
 def test_remote_saved_signins_are_isolated_by_local_actor(tmp_path):
-    from operon.accounts import Accounts
+    from operonsi.accounts import Accounts
 
     client = make_client(tmp_path)
     server = tmp_path / "b"
@@ -588,7 +588,7 @@ def test_agent_can_sign_in_and_use_remote_without_admin_privileges(tmp_path):
     from the owner's and that admin-only profile operations stay forbidden.
     """
 
-    from operon.accounts import Accounts
+    from operonsi.accounts import Accounts
 
     client = make_client(tmp_path)
     server = tmp_path / "b"
@@ -687,7 +687,7 @@ def test_agent_can_sign_in_and_use_remote_without_admin_privileges(tmp_path):
 
     # Successful sign-ins and switches still seal normal receipts attributed
     # to the agent; refused calls stay failed receipts and authorization audits.
-    from operon.receipts import ReceiptStore
+    from operonsi.receipts import ReceiptStore
 
     receipt_docs = ReceiptStore(client / "data").list()
     logins = [
@@ -755,8 +755,8 @@ def _target_resolver(name, version, operator):
 def test_root_targets_and_remote_asset_plans_use_the_web_actor(tmp_path):
     from fastapi.testclient import TestClient
 
-    from operon.accounts import Accounts
-    from operon.capsules import build as capsule_build
+    from operonsi.accounts import Accounts
+    from operonsi.capsules import build as capsule_build
     from src.web.v0 import create_app
 
     client = tmp_path / "a"
@@ -810,7 +810,7 @@ def test_root_targets_and_remote_asset_plans_use_the_web_actor(tmp_path):
         assert owner_row["logged_in"] is True
         assert "rses1_" not in owner_response.text and "session_token" not in owner_response.text
         assert "connected" not in owner_row and "exec" not in owner_row
-        from operon import mcp_server
+        from operonsi import mcp_server
         key = local_accounts.issue_mcp_key("admin")["key"]
         discovered = mcp_server.dispatch_tool(client, key, "root.targets", {})
         assert next(row for row in discovered["targets"] if not row["local"]) == owner_row
@@ -878,7 +878,7 @@ def test_root_targets_and_remote_asset_plans_use_the_web_actor(tmp_path):
 
 
 def test_remote_capsule_management_is_forbidden_without_side_effects(tmp_path):
-    from operon.capsules import build as capsule_build
+    from operonsi.capsules import build as capsule_build
 
     client, server, server_password = make_pair(tmp_path)
     seed_graph(server / "data", _targets_graph(), created_by="admin")
@@ -914,7 +914,7 @@ def test_remote_capsule_management_is_forbidden_without_side_effects(tmp_path):
 
 
 def test_remote_cli_remove_capsule_is_removed_and_keeps_server_capsule(tmp_path):
-    from operon.capsules import build as capsule_build
+    from operonsi.capsules import build as capsule_build
 
     client, server, server_password = make_pair(tmp_path)
     seed_graph(server / "data", _targets_graph(), created_by="admin")
@@ -952,7 +952,7 @@ def test_remote_cli_remove_capsule_is_removed_and_keeps_server_capsule(tmp_path)
 
 
 def test_remote_catalog_excludes_retired_work():
-    from operon.command_catalog import load_commands
+    from operonsi.command_catalog import load_commands
 
     commands = load_commands()
     remote = {command.id for command in commands if command.id.startswith("remote.")}
@@ -1037,7 +1037,7 @@ def test_ssh_saved_sign_in_never_starts_a_job_or_transfers_work(tmp_path, monkey
                    session_expires_at="2099-01-01T00:00:00Z")
     monkeypatch.setattr(adapter, "get", lambda name: profile)
     monkeypatch.setattr(adapter, "_command", lambda *_: pytest.fail("attempted SSH contact"))
-    monkeypatch.setenv("OPERON_COMMAND_TASK_ID", "local-only")
+    monkeypatch.setenv("OPERONSI_COMMAND_TASK_ID", "local-only")
     row = public_profile(profile, can_connect=False)
     assert row["logged_in"] and row["identity_verified"] and row["state"] == "saved"
     assert not row["selectable"] and row["next_action"] == "remote.check"
@@ -1088,7 +1088,7 @@ def test_changed_peer_gets_no_credentials_or_capsule(tmp_path, monkeypatch):
 
 def test_https_registration_requires_a_valid_origin_and_no_credentials(tmp_path):
     adapter = adapter_for(tmp_path)
-    for endpoint in (None, "", "127.0.0.1:8443", "http://localhost", "https://lab:0", "https://lab:99999",
+    for endpoint in (None, "", "127.0.0.1:0", "127.1", "example:65536", "http://localhost", "https://lab:0", "https://lab:99999",
                      "https://lab/dir", "https://lab//", "https://lab/?", "https://lab/#x", "https://lab\n",
                      "https://0x7f000001", "https://127.1", "https://lab:080", "https://user:private@lab",
                      "https://lab\\other", "https://lab%2eexample", "https://0.0.0.0", "https://[::]"):
@@ -1156,7 +1156,7 @@ def test_access_check_sends_only_sign_in_and_rejects_invalid_replies(tmp_path, m
                    session_expires_at="2099-01-01T00:00:00Z")
     monkeypatch.setattr(adapter, "get", lambda name: profile)
     monkeypatch.setattr(adapter, "_session_for", lambda profile: "private")
-    monkeypatch.setenv("OPERON_COMMAND_TASK_ID", "local-only")
+    monkeypatch.setenv("OPERONSI_COMMAND_TASK_ID", "local-only")
     requests = []
 
     def peer(command, **kwargs):
@@ -1221,7 +1221,7 @@ def https_service(tmp_path, monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr("operon.root_remote.http.client.HTTPSConnection", Connection)
+    monkeypatch.setattr("operonsi.root_remote.http.client.HTTPSConnection", Connection)
     peer.info = {"root_id": peer.pin, "version": "1.0.0"}
     peer.access = {"root_id": peer.pin, "account": "worker", "compute_granted": False,
                    "analysis_submission": False}

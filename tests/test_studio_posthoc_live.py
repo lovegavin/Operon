@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from operon.capsules import frozen, interpreter, validation
-from operon.libraries import install_library
+from operonsi.capsules import frozen, interpreter, validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_posthoc_library as library
 from scripts.build_operator_runtime import runtime_declaration
@@ -35,7 +35,7 @@ def canvas(name):
 def test_posthoc_csv(posthoc_root, live_studio, name, tmp_path, record_property):
     seen = live_studio[0].get(timeout=75)
     assert "csv" in seen, seen
-    assert sorted(seen["catalog"]) == [["operon-posthoc", "1.0.0", "posthoc." + k]
+    assert sorted(seen["catalog"]) == [["operonsi-posthoc", "1.0.0", "posthoc." + k]
                                        for k in sorted(library.METHODS)]
     for lang, text in zip(("zh", "en"), HINTS[name][1:], strict=True):
         hint = seen["hints"][lang]
@@ -51,7 +51,7 @@ def test_posthoc_csv(posthoc_root, live_studio, name, tmp_path, record_property)
     graph, raw, ops = frozen.verify(plan, check_operators=interpreter.check_trusted)
     interpreter.verify_record(record, graph, ops)
     assert len(ops) == 3 and all(runtime_declaration().items() <= meta.items() for meta, _ in ops.values())
-    assert raw == {"csv1": csv_text(table()).replace("\r\n", "\n")}
+    assert raw == {"source1": csv_text(table()).replace("\r\n", "\n")}
     reader, method, writer = record["steps"]
     assert method["operator"]["operator_id"] == "posthoc." + name
     assert graph["nodes"][1]["params"] == settings(name)

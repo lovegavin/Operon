@@ -9,9 +9,9 @@ import sys
 import numpy as np
 import pytest
 
-from operon import analysis
+from operonsi import analysis
 from runtime_assets import install
-from operon.libraries import install_library, uninstall_library
+from operonsi.libraries import install_library, uninstall_library
 from scripts.build_official_library import LIBRARY, build, inspect_wheel
 
 

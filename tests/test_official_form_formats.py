@@ -11,8 +11,9 @@ from zipfile import ZipFile
 
 import pytest
 
-from operon import analysis
-from operon.libraries import LibraryError, install_library, uninstall_library
+from operonsi import analysis
+from operonsi.capsules import exchange
+from operonsi.libraries import LibraryError, install_library, uninstall_library
 from scripts.build_official_library import LIBRARY, build, inspect_wheel
 
 
@@ -40,7 +41,7 @@ def _inputs():
 
 
 def _node(name, source, **params):
-    ref = {"library_id": LIBRARY["name"], "library_version": LIBRARY["version"], "operator_id": "operon-seed." + name}
+    ref = {"library_id": LIBRARY["name"], "library_version": LIBRARY["version"], "operator_id": "operonsi-seed." + name}
     port = "text" if name == "read_table" else "form"
     return dict(id=name, operator=ref, inputs={port: source}, params=params)
 
@@ -65,6 +66,8 @@ def official(tmp_path_factory):
 def workspace(tmp_path, official):
     wheel, pins = official
     ws = analysis.Workspace(tmp_path / "data", {"username": "alice", "created_at": "test"})
+    from runtime_assets import install
+    install(ws.data)
     installed = install_library(ws.data, wheel)
     assert installed["digest"] == pins["sha256"]
     return ws
@@ -167,8 +170,10 @@ def test_identical_form_and_results_across_formats(workspace, official, record_p
     _, pins = official
     cases = {}
     baseline = None
+    previous = None
     for layout, kind, text in _inputs():
-        saved = workspace.save(json.dumps(_graph(kind)))
+        saved = workspace.save(json.dumps(_graph(kind)), base_revision=previous)
+        previous = saved["revision"]
         capsule = workspace.build(saved["revision"], json.dumps({"table": text}))["capsule_id"]
         record = workspace.run(capsule, retain_forms=True)
         assert record["status"] == "succeeded" and record["revision"] == saved["revision"]
@@ -219,7 +224,7 @@ def test_invalid_input_stops_at_reader(workspace, kind, text, record_property):
 
 def test_abalone_all_rows_and_layouts(workspace, record_property):
     # Nash et al., UCI Abalone (10.24432/C55C7W).
-    if path := os.getenv("OPERON_ABALONE_ARCHIVE"):
+    if path := os.getenv("OPERONSI_ABALONE_ARCHIVE"):
         with ZipFile(path) as archive:
             raw = archive.read("abalone.data")
     else:
@@ -234,6 +239,7 @@ def test_abalone_all_rows_and_layouts(workspace, record_property):
     groups = [row[0] for row in rows]
     assert [groups.count(key) for key in ("F", "I", "M")] == [1307, 1342, 1528]
     cases = {}
+    revision = None
     for label, source, options in [
         ("numeric", "".join(",".join(row[1:]) + "\n" for row in rows), {"format": "csv_no_header"}),
         ("original", text, {"format": "csv_no_header", "column_names": names}),
@@ -247,7 +253,7 @@ def test_abalone_all_rows_and_layouts(workspace, record_property):
                      nodes=[_node("read_table", "input.table", **options),
                             _node("to_csv", "read_table.form")],
                      outputs={"export": "to_csv.csv"})
-        revision = workspace.save(json.dumps(graph))["revision"]
+        revision = workspace.save(json.dumps(graph), base_revision=revision)["revision"]
         capsule = workspace.build(revision, json.dumps({"table": source}))["capsule_id"]
         run = workspace.run(capsule, retain_forms=True)
         assert run["status"] == "succeeded" and not run.get("reused_steps")
@@ -266,8 +272,8 @@ def test_abalone_all_rows_and_layouts(workspace, record_property):
 
 
 @pytest.mark.parametrize("variable,version,digest", [
-    ("OPERON_PREVIOUS_SEED", "2.0.3", "b761f3ecbfca2d977f09dcd6f586c5fbd60d5a3105d530eeb5864a409abbfbbf"),
-    ("OPERON_SEED_210", "2.1.0", "923873eee08787d4c4094212512aeaf4793c87092c2a2858fbd56ca519380978"),
+    ("OPERONSI_PREVIOUS_SEED", "2.0.3", "b761f3ecbfca2d977f09dcd6f586c5fbd60d5a3105d530eeb5864a409abbfbbf"),
+    ("OPERONSI_SEED_210", "2.1.0", "923873eee08787d4c4094212512aeaf4793c87092c2a2858fbd56ca519380978"),
 ])
 def test_old_mixed_library_is_rejected_without_rebinding_reader(workspace, record_property, variable, version, digest):
     if not os.getenv(variable):
@@ -275,9 +281,12 @@ def test_old_mixed_library_is_rejected_without_rebinding_reader(workspace, recor
     wheel = Path(os.environ[variable])
     assert sha256(wheel.read_bytes()).hexdigest() == digest
     before = analysis.discover(data=workspace.data)
-    with pytest.raises(LibraryError, match="Expected Form outputs") as rejected:
+    with ZipFile(wheel) as old:
+        assert "operon_library/operon-seed/library.json" in old.namelist()
+        assert not any(name.startswith("operonsi_library/") for name in old.namelist())
+    with pytest.raises(LibraryError, match="exactly one operonsi_library/") as rejected:
         install_library(workspace.data, wheel)
-    assert rejected.value.code == "library_manifest_invalid" and rejected.value.field == "operators[0]"
+    assert rejected.value.code == "library_wheel_invalid" and rejected.value.field == "wheel"
     assert before == analysis.discover(data=workspace.data)
     node = _node("read_table", "input.table", format="csv" if version == "2.0.3" else "csv_header",
                  info_columns="batch")
@@ -293,9 +302,11 @@ def test_old_mixed_library_is_rejected_without_rebinding_reader(workspace, recor
 
 
 def test_reader_example_and_writer_export_keep_the_exact_release(workspace, record_property):
+    from runtime_assets import install
+    install(workspace.data)
     version = LIBRARY["version"]
     name = LIBRARY["name"]
-    binding = dict(library_id=name, library_version=version, operator_id="operon-seed.read_table")
+    binding = dict(library_id=name, library_version=version, operator_id="operonsi-seed.read_table")
     listing = analysis.discover(data=workspace.data, **binding)
     assert analysis.discover(data=workspace.data, query=f"{name}@{version} 无表头 csv_no_header") == listing
     op, = listing["operators"]
@@ -314,7 +325,13 @@ def test_reader_example_and_writer_export_keep_the_exact_release(workspace, reco
     spec["nodes"].append(_node("to_csv", "reader.form"))
     spec["outputs"]["table"] = "to_csv.csv"
     inputs = json.dumps(example["inputs"])
-    revision = workspace.save(json.dumps(spec))["revision"]
+    spec["inputs"]["source"]["file"] = "private-measurements.csv"
+    portable = dict(spec, inputs={"source": {"type": "text"}})
+    saved = workspace.save(json.dumps(spec))
+    revision = saved["revision"]
+    assert saved["graph"] == portable
+    assert json.loads(workspace.export_graph(json.dumps(spec))["document"]) == portable
+    assert workspace.save(json.dumps(portable)) == saved
     cap = workspace.build(revision, inputs)["capsule_id"]
     plan = workspace.export_capsule(cap)
     first = workspace.run(cap, retain_forms=True)
@@ -324,7 +341,7 @@ def test_reader_example_and_writer_export_keep_the_exact_release(workspace, reco
     assert [step["operator"] for step in first["steps"]] == [n["operator"] for n in spec["nodes"]]
     assert workspace.build(revision, inputs)["capsule_id"] == cap
     uninstall_library(workspace.data, name, version)
-    assert workspace.show(revision)["graph"] == spec
+    assert workspace.show(revision)["graph"] == portable
     with pytest.raises(analysis.AnalysisError, match="unavailable operator") as caught:
         workspace.build(revision, inputs)
     assert caught.value.code == "build_failed" and version in str(caught.value)
@@ -337,5 +354,6 @@ def test_reader_example_and_writer_export_keep_the_exact_release(workspace, reco
     assert workspace.export_capsule(cap) == plan and workspace.result(cap, first["run_id"]) == first
     record_property("seed_versions", json.dumps(dict(
         acceptance=False, version=version, revision=revision, capsule=cap, runs=[first["run_id"], replay["run_id"]],
-        plan_sha256=plan["files"]["plan.json"]["sha256"], result=first["result_sha256"],
+        plan_sha256=sha256(exchange.unpack(exchange.decode(plan["files"][exchange.NAME]["content"]))).hexdigest(),
+        result=first["result_sha256"],
         csv_sha256=bundle["files"]["result.csv"]["sha256"], rejected=caught.value.code)))

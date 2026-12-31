@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "VCF sample and site quality control",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/vcf_sample_qc",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/vcf_sample_qc",
     "nodes": [
       {
         "id": "genotypes",
@@ -30,7 +30,7 @@
         "id": "vcf_sample_stats_1",
         "kind": "operator",
         "operator": "vcf_sample_stats",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Per-sample VCF genotype statistics",
         "position": {
@@ -48,7 +48,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -73,7 +73,7 @@
         "id": "vcf_site_missingness_3",
         "kind": "operator",
         "operator": "vcf_site_missingness",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Per-site VCF call rate",
         "position": {
@@ -91,7 +91,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -116,7 +116,7 @@
         "id": "vcf_hardy_weinberg_5",
         "kind": "operator",
         "operator": "vcf_hardy_weinberg",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Hardy-Weinberg exact test",
         "position": {
@@ -135,7 +135,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

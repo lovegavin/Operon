@@ -11,7 +11,7 @@ Typical use:
     python publish_release.py verify
     python publish_release.py selftest --size-mb 16
     python publish_release.py publish --tag v4.2.3 --name "..." \
-        --body-file notes.md --assets D:/OperonTemp/release
+        --body-file notes.md --assets D:/OperonSITemp/release
 
 Standard library only so the script runs with the stock Windows Python.
 """
@@ -34,7 +34,7 @@ from pathlib import Path
 
 API_HOST = "api.github.com"
 UPLOAD_HOST = "uploads.github.com"
-DEFAULT_REPO = "lovegavin/Operon"
+DEFAULT_REPO = "lovegavin/OperonSI"
 DEFAULT_TIMEOUT = 120.0
 DEFAULT_UPLOAD_TIMEOUT = 1800.0
 CHUNK = 1 << 20
@@ -82,11 +82,11 @@ class Proxy:
             if not candidate.exists():
                 raise ConfigError(f"proxy config not found: {candidate}")
             return cls._from_file(candidate)
-        environment = os.environ.get("OPERON_GH_PROXY")
+        environment = os.environ.get("OPERONSI_GH_PROXY")
         if environment:
             return cls.from_url(environment)
         home = Path(os.environ.get("USERPROFILE") or Path.home())
-        candidate = home / ".operon" / "github_proxy.json"
+        candidate = home / ".operonsi" / "github_proxy.json"
         if candidate.exists():
             return cls._from_file(candidate)
         raise ConfigError(
@@ -233,7 +233,7 @@ class Client:
             "Authorization": f"Bearer {self.token}",
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "operon-release-proxy/1.0",
+            "User-Agent": "operonsi-release-proxy/1.0",
         }
         if payload is not None:
             body = json.dumps(payload).encode("utf-8")
@@ -415,7 +415,7 @@ class Client:
             connection.blocksize = CHUNK
             headers = {
                 "Accept": "application/octet-stream",
-                "User-Agent": "operon-release-proxy/1.0",
+                "User-Agent": "operonsi-release-proxy/1.0",
             }
             if host == "api.github.com":
                 headers["Authorization"] = f"Bearer {self.token}"
@@ -463,7 +463,7 @@ def read_token(path: str | None) -> str:
     if environment:
         return environment.strip()
     home = Path(os.environ.get("USERPROFILE") or Path.home())
-    candidate = home / ".operon" / "gh_token.txt"
+    candidate = home / ".operonsi" / "gh_token.txt"
     if candidate.exists():
         token = candidate.read_text(encoding="utf-8").strip()
         if token:
@@ -648,8 +648,8 @@ def command_delete_release(client: Client, arguments) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Publish GitHub release assets through the relay proxy")
     parser.add_argument("--repo", default=DEFAULT_REPO)
-    parser.add_argument("--token-file", help="default: %%USERPROFILE%%\\.operon\\gh_token.txt")
-    parser.add_argument("--proxy-file", help="default: %%USERPROFILE%%\\.operon\\github_proxy.json")
+    parser.add_argument("--token-file", help="default: %%USERPROFILE%%\\.operonsi\\gh_token.txt")
+    parser.add_argument("--proxy-file", help="default: %%USERPROFILE%%\\.operonsi\\github_proxy.json")
     parser.add_argument("--direct", action="store_true", help="bypass the proxy (only when GitHub is reachable)")
     sub = parser.add_subparsers(dest="command", required=True)
 

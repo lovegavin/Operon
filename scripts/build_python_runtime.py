@@ -31,7 +31,7 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 MANIFEST_PATH = HERE / "windows_analysis_runtime_manifest.json"
-MANIFEST_FORMAT = "operon-windows-analysis-runtime/1"
+MANIFEST_FORMAT = "operonsi-windows-analysis-runtime/1"
 _IMPORT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 SKIP_LIB = {"site-packages", "test", "idlelib", "tkinter", "lib2to3",
@@ -47,7 +47,7 @@ def copy_tree(source: Path, target: Path) -> None:
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
 
-SNIFFIO_SHIM = """# minimal sniffio-compatible shim bundled with the Operon runtime
+SNIFFIO_SHIM = """# minimal sniffio-compatible shim bundled with the OperonSI runtime
 import asyncio
 import contextvars
 

@@ -23,7 +23,7 @@ from ._ext_common import axis_labels, labels_in_order, make_form, reorder, requi
 
 
 class ProteinRollupStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'protein_rollup.ProteinRollupStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

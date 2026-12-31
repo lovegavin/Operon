@@ -2,11 +2,11 @@ import json
 
 import pytest
 
-from operon.cluster.__main__ import ClusterCLIConfig, _read, main
+from operonsi.cluster.__main__ import ClusterCLIConfig, _read, main
 
 
 def test_cluster_cli_configuration_is_strict_and_has_no_inline_credentials():
-    assert ClusterCLIConfig.model_validate({'principal': 'alice'}).dsn_environment == 'OPERON_CLUSTER_DSN'
+    assert ClusterCLIConfig.model_validate({'principal': 'alice'}).dsn_environment == 'OPERONSI_CLUSTER_DSN'
     with pytest.raises(ValueError):
         ClusterCLIConfig.model_validate({'principal': 'alice', 'password': 'forbidden'})
     with pytest.raises(ValueError):
@@ -15,8 +15,8 @@ def test_cluster_cli_configuration_is_strict_and_has_no_inline_credentials():
 
 def test_cluster_cli_missing_dsn_is_structured_without_leaking_config(tmp_path, monkeypatch, capsys):
     path = tmp_path / 'cluster.json'
-    path.write_text(json.dumps({'principal': 'alice', 'dsn_environment': 'OPERON_TEST_MISSING_DSN'}))
-    monkeypatch.delenv('OPERON_TEST_MISSING_DSN', raising=False)
+    path.write_text(json.dumps({'principal': 'alice', 'dsn_environment': 'OPERONSI_TEST_MISSING_DSN'}))
+    monkeypatch.delenv('OPERONSI_TEST_MISSING_DSN', raising=False)
     assert main(['--config', str(path), 'lookup', 'key']) == 1
     result = json.loads(capsys.readouterr().out)
     assert result['ok'] is False and result['error']['code'] == 'cluster_command_failed'

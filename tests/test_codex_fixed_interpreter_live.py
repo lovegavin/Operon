@@ -30,7 +30,7 @@ def test_codex_retired_slot_calls_leave_no_install_and_analysis_remains_readable
     agent, admin, cli, agent_key = gateway
     clients = tmp_path_factory.mktemp("fixed-client")
     issued = cli("mcp-token", "issue", "--account", "owner", "--scope", "*")
-    owner = issued["mcp_config"]["mcpServers"]["operon"]
+    owner = issued["mcp_config"]["mcpServers"]["operonsi"]
     admin.post("/api/mcp-service", json={"key_id": issued["key_id"]}).raise_for_status()
 
     source = tmp_path / "source"
@@ -109,7 +109,7 @@ def test_codex_retired_slot_calls_leave_no_install_and_analysis_remains_readable
 
     cli("logout")
     cli("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")
-    with httpx.Client(base_url=agent["url"].removesuffix("/mcp"), trust_env=False) as web:
+    with httpx.Client(base_url=admin.base_url, trust_env=False) as web:
         login = web.post("/api/auth/login", json={"account": "alice", "password": "Alice-Test-12345"})
         web.headers["Authorization"] = "Bearer " + login.raise_for_status().json()["token"]
         for verb, expected in (("result", record), ("export", bundle)):

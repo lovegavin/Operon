@@ -23,7 +23,7 @@ _NAMES = [
 
 
 class PeakSignalStatsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "peak_signal_stats.PeakSignalStatsStep.parameters.json"
 
     definition = {

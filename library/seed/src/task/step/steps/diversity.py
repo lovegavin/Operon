@@ -42,7 +42,7 @@ _METRICS = ("shannon", "simpson", "richness", "evenness", "gini")
 
 class DiversityStep(Step):
     """Compute diversity metrics along one axis."""
-    provider = 'operon-microbiome'
+    provider = 'operonsi-microbiome'
     parameters_file = 'diversity.parameters.json'
     definition = {
         'protocol_revision': '1.0',

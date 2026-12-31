@@ -11,7 +11,7 @@ from ._influence66_common import influence_ols
 
 
 class CovratioStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'covratio.CovratioStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

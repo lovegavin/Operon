@@ -9,8 +9,8 @@ from threading import Barrier
 
 import pytest
 
-from operon import analysis
-from operon.accounts import Accounts
+from operonsi import analysis, mcp_server
+from operonsi.accounts import Accounts
 from test_analysis_surfaces import analysts, provisioned
 
 
@@ -52,9 +52,9 @@ def test_conflict_across_entry_points_preserves_the_draft_and_earlier_capsule(an
 def test_competing_cli_processes_only_one_different_edit_wins(tmp_path):
     accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
     accounts.create("owner", "owner", password="Owner-Test-12345")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("OPERON_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("OPERONSI_")}
     env["PYTHONUTF8"] = "1"
-    cli = [sys.executable, "-B", "-m", "operon.entry", "--root", str(tmp_path), "--json"]
+    cli = [sys.executable, "-B", "-m", "operonsi.entry", "--root", str(tmp_path), "--json"]
 
     def run(*args, stdin=""):
         return subprocess.run([*cli, *args], env=env, input=stdin, timeout=40, capture_output=True, encoding="utf-8")
@@ -100,18 +100,19 @@ def test_invalid_batch_does_not_replace_an_index_or_save_any_of_its_nodes(tmp_pa
 
 
 @pytest.mark.usefixtures('provisioned')
-def test_quick_analysis_never_selects_a_template_over_an_edited_revision(analysts):
+def test_retired_shortcut_cannot_select_a_template_over_an_edited_revision(analysts):
     alice, _ = analysts
     manual = alice.http('save', graph=_graph('我的计算图', 'grouped_csv'), create_only=True)
     base = manual['revision']
-    for index, quick in enumerate((alice.cli, alice.mcp, alice.http)):
-        columns = dict(group='team', value=f'total{index}')
-        raw = f'team,total{index}\nA,5\nA,4\n'
-        result = quick('group', csv=raw, **columns)
-        assert result['steps'][0]['outputs']['groups'][0]['sum'] == 9
-        assert result['revision'] != base
-        assert alice.cli('show', revision=result['revision'])['graph']['nodes'][0]['params'] == columns
-        rows = alice.http('list')['graphs']
+    assert 'analysis__group' not in mcp_server.INSTRUCTIONS
+    assert 'analysis.group' not in {spec.command.id for spec in mcp_server.tool_definitions()}
+    for read in (alice.cli, alice.mcp, alice.http):
+        assert read('show', revision=base) == manual
+        assert read('list')['capsules'] == []
+        rows = read('list')['graphs']
         assert [g['revision'] for g in rows if g['current']] == [base]
+    for draft in (alice.cli, alice.http, alice.mcp):
+        draft('draft', graph=_graph('模板', 'grouped_csv'), error='revision_conflict')
+        assert alice.cli('show', revision=base) == manual
     changed = alice.mcp('save', graph=_graph('继续编辑', 'grouped_csv'), base_revision=base)
     assert changed['revision'] != base and alice.cli('show', revision=base) == manual

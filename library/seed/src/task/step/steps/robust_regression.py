@@ -8,11 +8,11 @@ from src.task.context import Context
 from src.task.step.base import Step
 
 from ._regression30_common import coefficient_rows
-from ._stats21_common import design_matrix, numeric_column, table_frame
+from ._stats21_common import complete_design, table_frame
 
 
 class RobustRegressionStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Huber M-estimator matching R MASS::rlm(psi = psi.huber)."""
     parameters_file = 'robust_regression.RobustRegressionStep.parameters.json'
     definition = {
@@ -57,44 +57,39 @@ class RobustRegressionStep(Step):
         response_label = ctx.step_params["response_label"]
         predictors = list(ctx.step_params["predictors"])
         categorical = list(ctx.step_params.get("categorical", []))
-        missing = [name for name in categorical if name not in predictors]
-        if missing:
-            raise StepError(
-                f"{self.name}: categorical names not in predictors: {missing}"
-            )
+        maxiter = ctx.step_params.get("maxiter", 100)
+        if type(maxiter) is not int or maxiter < 1:
+            raise StepError(f"{self.name}: maxiter must be a positive integer")
         frame = table_frame(inputs[0], sample_dim, feature_dim, self.name)
-        if response_label not in frame.columns:
-            raise StepError(f"{self.name}: response {response_label!r} not found")
-        for name in predictors:
-            if name not in frame.columns:
-                raise StepError(f"{self.name}: predictor {name!r} not found")
-
-        valid = np.isfinite(numeric_column(frame, response_label, self.name))
-        for name in predictors:
-            if name in categorical:
-                valid &= frame[name].notna().to_numpy()
-            else:
-                valid &= np.isfinite(numeric_column(frame, name, self.name))
-        frame = frame.loc[valid].reset_index(drop=True)
-        response = numeric_column(frame, response_label, self.name)
+        _, response, design, terms = complete_design(frame, response_label, predictors, categorical, self.name)
         if response.size < 4:
             raise StepError(f"{self.name}: fewer than four complete rows")
 
-        design, terms = design_matrix(frame, predictors, categorical, self.name)
         if response.size <= design.shape[1]:
             raise StepError(f"{self.name}: not enough observations for the model")
-        maxiter = int(ctx.step_params.get("maxiter", 100))
+        if np.linalg.matrix_rank(np.column_stack([design, response])) <= design.shape[1]:
+            raise StepError(f"{self.name}: a perfect fit does not identify the residual scale")
+        # The Huber weights can keep changing after the deviance stabilizes.
+        tolerance = 1e-11
         try:
-            result = RLM(response, design).fit(maxiter=maxiter)
-        except Exception as exc:
+            result = RLM(response, design).fit(maxiter=maxiter, conv="coefs", tol=tolerance)
+        except (ValueError, FloatingPointError, np.linalg.LinAlgError) as exc:
             raise StepError(f"{self.name}: fit failed: {exc}") from exc
 
+        iterations = result.fit_history["params"]
+        if (result.fit_history["iteration"] > maxiter or len(iterations) < 3
+                or np.max(np.abs(iterations[-1] - iterations[-2])) > tolerance):
+            raise StepError(f"{self.name}: coefficients did not converge within maxiter")
+        if not np.isfinite(result.scale) or result.scale <= 0:
+            raise StepError(f"{self.name}: need a positive residual scale")
         params = np.asarray(result.params, dtype=np.float64)
         bse = np.asarray(result.bse, dtype=np.float64)
         pvalues = np.asarray(result.pvalues, dtype=np.float64)
         conf = np.asarray(result.conf_int(), dtype=np.float64)
         rows = coefficient_rows(params, bse, pvalues, conf, terms)
-        block = np.asarray(rows, dtype=np.float32)
+        block = np.asarray(rows, dtype=np.float64)
+        if not np.isfinite(block).all():
+            raise StepError(f"{self.name}: nonfinite coefficient statistics")
         ctx[ctx.step_params.get("output", self.name)] = Form(
             data=block,
             dims=["term", "statistic"],
@@ -110,6 +105,7 @@ class RobustRegressionStep(Step):
                 },
             },
             info={
+                "missing_code": np.nan,
                 "method": "Huber M-estimator",
                 "scale": float(result.scale),
                 "n": int(response.size),

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build reproducible Operon 0.0.0 build-80 release artifacts (candidate or final).
+# Build reproducible OperonSI 0.0.0 build-80 release artifacts (candidate or final).
 #
 # Usage (from the WSL checkout):
 #   bash scripts/build80_release.sh <new-output-dir-inside-repo> [log-dir]
@@ -67,7 +67,7 @@ write_snapshot > "$SNAP.before"
 
 echo "=== package_release (root zip) ==="
 python3 scripts/package_release.py --build 80 --output-dir "$OUT"
-python3 scripts/package_release.py --check "$OUT/operon-0.0.0-80.zip"
+python3 scripts/package_release.py --check "$OUT/operonsi-0.0.0-80.zip"
 
 echo "=== package_studio (Studio zip + studio-80.json) ==="
 python3 scripts/package_studio.py --build 80 --output-dir "$OUT"
@@ -80,7 +80,7 @@ python3 scripts/build_platform_packages.py --build 80 --release-dir "$OUT" \
 echo "=== seed library wheel ==="
 python3 - "$OUT" <<'PY'
 import sys
-from operon.libraries.package import build_library_wheel
+from operonsi.libraries.package import build_library_wheel
 
 print("wheel:", build_library_wheel("library/seed", out=sys.argv[1]))
 PY
@@ -89,7 +89,7 @@ echo "=== python reference slot ==="
 python3 - "$OUT" <<'PY'
 import sys
 from pathlib import Path
-from operon.slots.package import build_slot_package
+from operonsi.slots.package import build_slot_package
 
 out = Path(sys.argv[1])
 print("slot:", build_slot_package("slots/python", out=out, force=True))
@@ -104,24 +104,24 @@ fi
 # arguments are mangled by Windows Python's WSL argv handling. build_windows_setup
 # reads the two sibling packages from the release directory and copies them here.
 python.exe scripts/build_windows_setup.py \
-  --release "$REL_OUT/operon-0.0.0-80.zip" --build 80 --out "$REL_OUT"
+  --release "$REL_OUT/operonsi-0.0.0-80.zip" --build 80 --out "$REL_OUT"
 
 # The setup builder copies the two external packages into packages/ from the
 # release directory.  Keep the canonical build-79-style layout: the packages
 # live only under packages/, not as duplicate top-level files.
 echo "=== canonical package layout ==="
-rm -f -- "$OUT/operon_library-operon-seed-0.0.0-py3-none-any.whl" \
+rm -f -- "$OUT/operonsi_library-operonsi-seed-0.0.0-py3-none-any.whl" \
   "$OUT/python-1.0.0.opslot"
 
 echo "=== SHA256SUMS ==="
 (
   cd "$OUT"
   sha256sum \
-    operon-0.0.0-80-linux-x86_64.tar.gz \
-    operon-0.0.0-80-windows-x64-setup.exe \
-    operon-0.0.0-80-windows-x86_64.zip \
-    operon-0.0.0-80.zip \
-    packages/operon_library-operon-seed-0.0.0-py3-none-any.whl \
+    operonsi-0.0.0-80-linux-x86_64.tar.gz \
+    operonsi-0.0.0-80-windows-x64-setup.exe \
+    operonsi-0.0.0-80-windows-x86_64.zip \
+    operonsi-0.0.0-80.zip \
+    packages/operonsi_library-operonsi-seed-0.0.0-py3-none-any.whl \
     packages/python-1.0.0.opslot \
     studio-0.0.0-80.zip > SHA256SUMS
   sha256sum -c SHA256SUMS

@@ -34,10 +34,10 @@ def installed(tmp_path, archives):
 
 
 def _tables(root, *args, success=True):
-    env = {key: value for key, value in os.environ.items() if not key.startswith("OPERON_")}
+    env = {key: value for key, value in os.environ.items() if not key.startswith("OPERONSI_")}
     other = root.parent / "other"
-    env.update(PYTHONPATH=str(other), PYTHONHOME=str(other), OPERON_ROOT=str(other),
-               OPERON_DATA=str(other), OPERON_STABLE_ROOT=str(other),
+    env.update(PYTHONPATH=str(other), PYTHONHOME=str(other), OPERONSI_ROOT=str(other),
+               OPERONSI_DATA=str(other), OPERONSI_STABLE_ROOT=str(other),
                PATH=str(Path(os.environ["SystemRoot"]) / "System32") if os.name == "nt" else "")
     process = subprocess.run([_launcher(root, "tables"), *args], cwd=root.parent, env=env,
                              timeout=30, encoding="utf-8", errors="replace", capture_output=True)
@@ -47,10 +47,10 @@ def _tables(root, *args, success=True):
 
 
 def _cli(root, *args, stdin=""):
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERON_", "PYTHONPATH", "PYTHONHOME"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERONSI_", "PYTHONPATH", "PYTHONHOME"))}
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     env.update(PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
-    process = subprocess.run([_launcher(root, "operon"), "--json", *args], cwd=root.parent, env=env,
+    process = subprocess.run([_launcher(root, "operonsi"), "--json", *args], cwd=root.parent, env=env,
                              input=stdin, timeout=35, encoding="utf-8", capture_output=True)
     if process.returncode:
         pytest.fail(f"{args[:2]} exited with code {process.returncode}", pytrace=False)
@@ -58,7 +58,7 @@ def _cli(root, *args, stdin=""):
 
 
 def _supply_runtime(root, folder):
-    from operon.operator_runtime_asset import SHA256, SIZE
+    from operonsi.operator_runtime_asset import SHA256, SIZE
     from runtime_assets import runtime_path
 
     request = folder / (root.name + "-runtime.json")
@@ -66,6 +66,16 @@ def _supply_runtime(root, folder):
         json.dump({"file": str(runtime_path())}, stream)
     receipt = _cli(root, "asset", "add", "--file", request)["receipt"]["detail"]
     assert receipt["sha256"] == SHA256 and receipt["size"] == SIZE
+
+
+def _run_table_graph(root, group, value, csv, *, request=None):
+    graph = _cli(root, "analysis", "discover")["example"]["graph"]
+    reader, = (node for node in graph["nodes"] if node["operator"]["operator_id"] == "table.group")
+    reader["params"] = dict(group=group, value=value)
+    saved = _cli(root, "analysis", "save", "--graph-stdin", stdin=json.dumps(graph))
+    built = _cli(root, "analysis", "build", "--revision", saved["revision"], "--csv-stdin", stdin=csv)
+    args = ("--request-id", request) if request else ()
+    return _cli(root, "analysis", "run", "--capsule", built["capsule_id"], *args)
 
 
 def test_local_table_maintenance_and_frozen_replay(installed, wheels, tmp_path):
@@ -91,8 +101,7 @@ def test_local_table_maintenance_and_frozen_replay(installed, wheels, tmp_path):
     assert "already exists" in _tables(root, "install", wheel, success=False)
     assert len(_cli(root, "analysis", "discover")["operators"]) == 4
     _supply_runtime(root, tmp_path)
-    original = _cli(root, "analysis", "group", "--csv-stdin", "--group", "门店", "--value", "收入",
-                    stdin="门店,收入\n甲,3\n甲,7\n")
+    original = _run_table_graph(root, "门店", "收入", "门店,收入\n甲,3\n甲,7\n")
     assert original["result"].keys() == {"chart", "report"}
     assert original["steps"][0]["outputs"] == {"groups": [{"group": "甲", "count": 2, "sum": 10, "mean": 5}]}
     assert original["steps"][0]["port_sha256"].keys() == {"form", "groups"}
@@ -136,8 +145,7 @@ def test_installed_graph_and_capsule_exchange(installed, archives, wheels, tmp_p
         assert _cli(root, "login", "--user", user, "--password-stdin", stdin=password + "\n")["logged_in"]
         _supply_runtime(root, tmp_path)
     _tables(sender, "install", wheels[1])
-    original = _cli(sender, "analysis", "group", "--csv-stdin", "--group", "店号", "--value", "收入",
-                    stdin="店号,收入\n001,3\n1,7\n9007199254740993,11\n")
+    original = _run_table_graph(sender, "店号", "收入", "店号,收入\n001,3\n1,7\n9007199254740993,11\n")
     assert {row["group"] for row in original["steps"][0]["outputs"]["groups"]} == {"001", "1", "9007199254740993"}
     capsule, revision = original["capsule_id"], original["revision"]
     location = ("--capsule", capsule)
@@ -195,25 +203,24 @@ def test_legacy_wheel_is_rejected_and_matching_release_preserves_frozen_group(in
                                                            "*.egg-info", "build", "dist", "__pycache__"))
     shutil.copytree(Path(__file__).parent / "fixtures/table_group_1_0_0", source / "table.group")
     project = source / "pyproject.toml"
-    project.write_bytes(project.read_bytes().replace(b'version = "1.4.1"', b'version = "1.0.0"'))
+    project.write_bytes(project.read_bytes().replace(b'version = "1.4.2"', b'version = "1.0.0"'))
     subprocess.run([sys.executable, "-B", "-m", "build", "--no-isolation", "--wheel"], cwd=source,
                    env={**os.environ, "PIP_NO_INDEX": "1"}, stdout=subprocess.DEVNULL, timeout=90, check=True)
-    previous = source / "dist/operon_table_library-1.0.0-py3-none-any.whl"
-    assert previous.is_file() and current.name == "operon_table_library-1.4.1-py3-none-any.whl"
+    previous = source / "dist/operonsi_table_library-1.0.0-py3-none-any.whl"
+    assert previous.is_file() and current.name == "operonsi_table_library-1.4.2-py3-none-any.whl"
     password = "Replay-Test-4198"
     install_server.create_admin(root, "alice", password)
     assert _cli(root, "login", "--user", "alice", "--password-stdin", stdin=password + "\n")["logged_in"]
     csv = "group,value\nF,9007199254740993\nF,-9007199254740992\n"
 
-    def group(request):
-        return _cli(root, "analysis", "group", "--csv-stdin", "--group", "group", "--value", "value",
-                    "--request-id", request, stdin=csv)
+    def execute(request):
+        return _run_table_graph(root, "group", "value", csv, request=request)
 
     _tables(root, "install", previous, success=False)
     assert not (root / "releases/1/library/tables").exists()
     _tables(root, "install", current)
     _supply_runtime(root, tmp_path)
-    first = group("original")
+    first = execute("original")
     capsule = first["capsule_id"]
     directory, = (data / "analysis").glob(f"*/capsules/{capsule}")
     path = directory / "plan.json"
@@ -221,11 +228,11 @@ def test_legacy_wheel_is_rejected_and_matching_release_preserves_frozen_group(in
     assert "already exists" in _tables(root, "install", current, success=False)
     _tables(root, "repair", previous, success=False)
     _tables(root, "repair", current)
-    fresh = group("repaired")
-    assert group("original") == first
+    fresh = execute("repaired")
+    assert execute("original") == first
     for run in (first, fresh):
         assert [s["operator"] for s in run["steps"]] == [
-            {"library_id": "tables", "library_version": "1.4.1", "operator_id": name}
+            {"library_id": "tables", "library_version": "1.4.2", "operator_id": name}
             for name in ("table.group", "chart.bar", "report.summary")]
         assert run["result"].keys() == {"chart", "report"}
         assert run["steps"][0]["outputs"] == {"groups": [dict(group="F", count=2, sum=1.0, mean=0.5)]}
@@ -287,8 +294,8 @@ def test_damaged_installation_cannot_redirect_maintenance(installed, wheels):
         (current, b"{}"),
         (current, original.replace(b'"build": 1', b'"build": true')),
         (current, original.replace(b"{", b'{"build":0,', 1)),
-        (code / "operon/__build__.py", b"BUILD = 7"),
-        (root / "installation.json", b'{"schema":"installation/1","build":1,"product":"operon"}'),
+        (code / "operonsi/__build__.py", b"BUILD = 7"),
+        (root / "installation.json", b'{"schema":"installation/1","build":1,"product":"operonsi"}'),
     ):
         saved = path.read_bytes()
         path.write_bytes(wrong)
@@ -324,7 +331,7 @@ def test_archive_install_from_a_separate_cwd_provides_an_offline_manager(tmp_pat
     _, wheel, _ = wheels
     folder = tmp_path / "安装 包"
     folder.mkdir()
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERON_", "PYTHONPATH", "PYTHONHOME"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERONSI_", "PYTHONPATH", "PYTHONHOME"))}
     env.update(TMP=str(tmp_path), TEMP=str(tmp_path), TMPDIR=str(tmp_path), PYTHONUTF8="1")
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     if os.name == "nt":
@@ -337,12 +344,12 @@ def test_archive_install_from_a_separate_cwd_provides_an_offline_manager(tmp_pat
         package = build_platform_packages.build_linux(source, folder, 1)
         with tarfile.open(package) as bundled:
             bundled.extractall(folder, filter="data")
-        installer = folder / "operon-1/install.sh"
+        installer = folder / "operonsi-1/install.sh"
     root = tmp_path / "离线 安装"
     result = subprocess.run([installer, root], stdin=subprocess.DEVNULL, env=env, cwd=tmp_path,
                             capture_output=True, timeout=90)
     assert result.returncode == 0, result.stderr
-    assert not list(tmp_path.glob("operon-install-*"))
+    assert not list(tmp_path.glob("operonsi-install-*"))
     assert install_server.current_build(root) == 1
     assert "tables" in _tables(root, "--help").splitlines()[0]
     _tables(root, "install", wheel)
@@ -350,12 +357,12 @@ def test_archive_install_from_a_separate_cwd_provides_an_offline_manager(tmp_pat
     _tables(root, "remove")
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_PORTABLE_RUNTIME"),
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_PORTABLE_RUNTIME"),
                     reason="Provide a standalone runtime archive with its published SHA256")
 def test_bundled_python_needs_no_external_python_or_site_packages(tmp_path, archives, wheels):
-    archive = Path(os.environ["OPERON_TEST_PORTABLE_RUNTIME"])
+    archive = Path(os.environ["OPERONSI_TEST_PORTABLE_RUNTIME"])
     with archive.open("rb") as stream:
-        assert hashlib.file_digest(stream, "sha256").hexdigest() == os.environ["OPERON_TEST_PORTABLE_SHA256"]
+        assert hashlib.file_digest(stream, "sha256").hexdigest() == os.environ["OPERONSI_TEST_PORTABLE_SHA256"]
     source = tmp_path / "runtime"
     with tarfile.open(archive) as bundled:
         bundled.extractall(source, filter="data")
@@ -373,7 +380,7 @@ def test_bundled_python_needs_no_external_python_or_site_packages(tmp_path, arch
 def test_table_manager_keeps_the_installing_python_across_console_pages(tmp_path, installed, wheels, page):
     root, _ = installed
     wheel = shutil.copyfile(wheels[1], tmp_path / "表库 !数据 & 1.whl")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERON_", "PYTHON"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERONSI_", "PYTHON"))}
     system = Path(os.environ["SystemRoot"]) / "System32"
     env.update(PATH=str(system), PYTHONHOME=str(tmp_path / "no-python"), PYTHONPATH=str(tmp_path))
     launcher = _launcher(root, "tables")

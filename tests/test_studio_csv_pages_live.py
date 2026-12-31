@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from operon.capsules import frozen, interpreter, validation
+from operonsi.capsules import frozen, interpreter, validation
 from scripts.build_operator_runtime import runtime_declaration
 from test_studio_analysis_live import live_studio, studio_chrome
 from test_studio_canvas_capsule_live import runtime
@@ -50,22 +50,19 @@ def _scenario(n, m, language):
     data = dict(n=n, m=m, language=language, text=source, names=",".join(names))
     return DRIVER + "const sample = " + json.dumps(data, ensure_ascii=False) + r""";
   if (sample.language === 'en') {
-    await workspacePage('profile');
+    await workspacePage('preferences');
     edit(q('#lang'), 'en', 'change');
     await workspacePage('canvas');
-    await wait('palette', () => enabled(op('operon-seed.read_table')));
+    await wait('palette', () => enabled(op('operonsi-seed.read_table')));
   }
-  const picker = control('[data-input-file]'), transfer = new win.DataTransfer();
-  transfer.items.add(new win.File([sample.text], 'records.csv', {type:'text/csv'}));
-  picker.files = transfer.files;
-  picker.dispatchEvent(new win.Event('change', {bubbles:true}));
-  await wait('read local file', () => !picker.isConnected && raw().value.startsWith('x1,'));
-  op('operon-seed.read_table').click();
-  edit(port('text'), 'input.csv1', 'change');
+  op('operonsi-seed.read_table').click();
+  check(!control('input[type=file]'), 'no native file picker at the reader port');
+  enterText('text', sample.text, true);
+  check(port('text').value === 'input.source1', 'bound sample data');
   edit(param('format'), 'csv_header');
   edit(param('columns'), sample.names);
   edit(param('info_columns'), 'sid,note');
-  op('operon-seed.to_csv').click();
+  op('operonsi-seed.to_csv').click();
   edit(port('form'), 'n1.form', 'change');
   edit(output('csv'), 'written');
   const saved = await saveGraph();
@@ -257,7 +254,7 @@ def test_csv_result_pages(runtime, official_library, live_studio, n, m, language
     interpreter.verify_record(record, graph, operators)
     assert all(runtime_declaration().items() <= meta.items() for meta, _ in operators.values())
     source, columns, rows = _table(n, m)
-    assert raw == {"csv1": source}
+    assert raw == {"source1": source}
     csv_text = record["result"]["written"]
     assert seen["csv"] == csv_text and record["file_sha256"]["written"] == sha256(csv_text.encode()).hexdigest()
     if n == 101:
@@ -285,7 +282,7 @@ def test_csv_result_pages(runtime, official_library, live_studio, n, m, language
                  run=record["run_id"], capsule=record["capsule_id"], shape=[n, m], checked_cells=n * m,
                  captions=[p["caption"] for p in pages], input_sha256=sha256(source.encode()).hexdigest(),
                  file_sha256=record["file_sha256"]["written"], pages_sha256=sha256(validation.canonical(pages)).hexdigest())
-    if directory := os.getenv("OPERON_CSV_OBSERVATIONS"):
+    if directory := os.getenv("OPERONSI_CSV_OBSERVATIONS"):
         folder = Path(directory) / f"{n}x{m}-{language}"
         folder.mkdir()
         for name, data in {"plan.json": plan, "record.json": path.read_bytes(), "pages.json": validation.canonical(pages),

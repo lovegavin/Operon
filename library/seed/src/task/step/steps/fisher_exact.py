@@ -10,7 +10,7 @@ from src.task.step.base import Step
 
 
 class FisherExactStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'fisher_exact.FisherExactStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -49,9 +49,17 @@ class FisherExactStep(Step):
         table = np.asarray(inputs[0].data, dtype=np.float64)
         if table.shape != (2, 2):
             raise StepError(f"fisher_exact needs a 2x2 table, got {table.shape}")
+        if not np.isfinite(table).all():
+            raise StepError("fisher_exact requires finite counts")
         if (table < 0).any():
             raise StepError("fisher_exact requires non-negative counts")
-        odds, p = stats.fisher_exact(table, alternative=ctx.step_params.get("alternative", "two-sided"))
+        if (table != np.trunc(table)).any() or (table >= 2**53).any():
+            raise StepError("fisher_exact requires exactly representable integer counts below 2**53")
+        if not table.any(axis=1).all() or not table.any(axis=0).all():
+            raise StepError("fisher_exact requires positive row and column totals")
+        if not table[0, 1] or not table[1, 0]:
+            raise StepError("fisher_exact cannot report an infinite odds ratio")
+        odds, p = stats.fisher_exact(table.astype(np.int64), alternative=ctx.step_params.get("alternative", "two-sided"))
         ctx[ctx.step_params.get("output", self.name)] = Form(
             data=np.asarray([[odds, p]], dtype=np.float32),
             dims=["metric", "statistic"],

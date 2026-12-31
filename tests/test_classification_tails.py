@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-from operon.capsules.validation import canonical
+from operonsi.capsules.validation import canonical
 from test_classification_evidence import library, matrix, params, prepare
 
 

@@ -11,7 +11,7 @@ from ._ext_common import labels_in_order, make_form, reorder
 
 
 class RelatednessStep(Step):
-    provider = 'operon-genetics'
+    provider = 'operonsi-genetics'
     parameters_file = 'relatedness.RelatednessStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

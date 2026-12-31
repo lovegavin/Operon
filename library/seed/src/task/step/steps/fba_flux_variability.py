@@ -11,7 +11,7 @@ _FIELDS = ["minimum_flux", "maximum_flux", "span"]
 
 
 class FbaFluxVariabilityStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "fba_flux_variability.parameters.json"
     definition = {
         'protocol_revision': '1.0',

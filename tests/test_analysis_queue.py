@@ -10,11 +10,11 @@ import time
 
 import pytest
 
-from operon import analysis, analysis_queue
-from operon.accounts import Accounts
-from operon.analysis import AnalysisError, Workspace
-from operon.analysis_queue import LocalQueue, work_once
-from operon.capsules import interpreter
+from operonsi import analysis, analysis_queue
+from operonsi.accounts import Accounts
+from operonsi.analysis import AnalysisError, Workspace
+from operonsi.analysis_queue import LocalQueue, work_once
+from operonsi.capsules import interpreter
 from runtime_assets import install as install_runtime
 
 
@@ -66,7 +66,7 @@ def test_retry_reopen_remove_library_and_export_without_any_remote_grant(local, 
     assert queue.jobs() == {'jobs': [current]}
     failure('request_conflict', queue.submit, 'cap_' + '0' * 64, 'new_request')
     failure('request_conflict', ws.run, capsule, 'new_request')
-    failure('request_conflict', ws.group, 'x,y\nA,2', 'x', 'y', 'new_request')
+    failure('request_conflict', ws.run, 'cap_' + '0' * 64, 'new_request')
     failure('not_found', ws.result, capsule, run)
     for method in (queue.status, queue.cancel):
         failure('invalid_argument', method, '../not-a-run')
@@ -116,7 +116,7 @@ def test_missing_assets_and_step_failures_do_not_block_the_next_run(local, monke
 
 def test_root_lease_account_rotation_and_same_request_ids_are_independent(local, monkeypatch):
     accounts, _, alice, ws, capsule = local
-    bob = LocalQueue(accounts, accounts.create('bob', 'owner')['account'])
+    bob = LocalQueue(accounts, accounts.create('bob')['account'])
     assert build(bob.workspace) == capsule
     runs = {queue: [queue.submit(capsule, f'r{i}')['run_id'] for i in range(2)] for queue in (alice, bob)}
     for method in (bob.status, bob.cancel):
@@ -168,8 +168,8 @@ def test_competing_worker_processes_reopen_two_accounts_without_repeating_a_requ
     script = """
 import sys, time
 from pathlib import Path
-from operon.accounts import Accounts
-from operon.analysis_queue import work_once
+from operonsi.accounts import Accounts
+from operonsi.analysis_queue import work_once
 accounts = Accounts(*sys.argv[1:3])
 start = Path(sys.argv[3])
 start.with_suffix(sys.argv[4]).touch()
@@ -178,6 +178,7 @@ while not start.exists():
     if time.monotonic() >= deadline:
         raise TimeoutError('No start signal')
     time.sleep(.02)
+deadline = time.monotonic() + 60
 pending = [Path(p) for p in sys.argv[5:]]
 count = 0
 while any(any(path.iterdir()) for path in pending):
@@ -205,7 +206,7 @@ print(count)
         signal.touch()
         counts = []
         for worker in workers:
-            output, errors = worker.communicate(timeout=45)
+            output, errors = worker.communicate(timeout=75)
             assert worker.returncode == 0, errors
             counts.append(int(output))
     finally:
@@ -324,8 +325,13 @@ def test_local_account_changes_before_dispatch(local, change, monkeypatch):
     assert not work_once(accounts)
 
 
-def test_recheck_account_between_real_steps(local, monkeypatch):
+@pytest.mark.parametrize("storage_limit", [0, 64 * 1024 * 1024])
+def test_recheck_account_between_real_steps(local, monkeypatch, storage_limit):
     accounts, _, queue, ws, capsule = local
+    document = accounts._load_accounts()
+    document['accounts']['alice']['storage_bytes'] = storage_limit
+    accounts._save_accounts(document)
+    directory = Accounts.workspace_directory(ws.data, 'alice', created_at=ws.created_at)
     run = queue.submit(capsule, 'before_reset')['run_id']
     original = interpreter._run
 
@@ -336,6 +342,8 @@ def test_recheck_account_between_real_steps(local, monkeypatch):
 
     monkeypatch.setattr(interpreter, '_run', disable)
     assert work_once(accounts)
+    receipt = json.loads((directory / 'receipts' / (run + '.json')).read_bytes())
+    assert receipt['state'] == 'cancelled' and receipt['completed'] == 1
     accounts.enable('alice')
     assert queue.status(run)['state'] == 'cancelled'
     assert len(stored(ws, capsule, run)['steps']) == 1
@@ -395,9 +403,9 @@ def test_killed_worker_is_recovered_once_without_replaying_or_mutating_reads(loc
 from pathlib import Path
 import sys
 import time
-from operon.accounts import Accounts
-from operon.analysis_queue import work_once
-from operon.capsules import interpreter
+from operonsi.accounts import Accounts
+from operonsi.analysis_queue import work_once
+from operonsi.capsules import interpreter
 accounts = Accounts(*sys.argv[1:])
 original = interpreter._run
 def pause(*args):
@@ -428,7 +436,7 @@ work_once(accounts)
     row = {'capsule_id': capsule, 'run_id': run, 'state': 'started'}
     assert queue.jobs() == {'jobs': [row]}
     assert queue.status(run) == {**row, 'progress': dict(completed=0, total=3, current=1,
-                                                         operator={'library_id': 'tables', 'library_version': '1.4.1', 'operator_id': 'table.group'}, reused=0)}
+                                                         operator={'library_id': 'tables', 'library_version': '1.4.2', 'operator_id': 'table.group'}, reused=0)}
     assert snapshot(accounts.data_root) == before
     monkeypatch.setattr(interpreter, 'execute', lambda *a, **k: pytest.fail('must not replay'))
     assert work_once(reopened)

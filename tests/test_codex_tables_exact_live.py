@@ -10,8 +10,8 @@ from xml.etree import ElementTree
 import httpx
 import pytest
 
-from operon import analysis
-from operon.capsules import frozen, interpreter
+from operonsi import analysis
+from operonsi.capsules import frozen, interpreter
 from scripts import build_official_library as official
 from test_analysis_exchange_flow import analysis_cli, export_cli, replay_cli
 from test_codex_library_graph_live import RELEASE, _application, _change, _rejected, _wheels
@@ -115,10 +115,10 @@ def _check(plan, record):
 def _install(app, tmp_path):
     seed = official.build(tmp_path / "dist")
     if app.proof["mode"] == "portable":
-        folder = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"]).parent
+        folder = Path(os.environ["OPERONSI_TEST_INITIATOR_ARCHIVE"]).parent
         assert (folder / seed.name).read_bytes() == seed.read_bytes()
         seed = folder / seed.name
-        tables = folder / f"operon_table_library-{RELEASE}-py3-none-any.whl"
+        tables = folder / f"operonsi_table_library-{RELEASE}-py3-none-any.whl"
         _tables(app, "install")
     else:
         (name, wheel), = _wheels(tmp_path, analysis._catalog())
@@ -177,7 +177,7 @@ def _mcp_run(call, alice, cap, plan, previous=()):
 
 @native_client
 def test_codex_exact_groups_after_uninstall(tmp_path, record_property):
-    target = Path(os.environ["OPERON_TEST_TABLES_EXACT_OUT"]) if os.getenv("OPERON_TEST_TABLES_EXACT_OUT") else None
+    target = Path(os.environ["OPERONSI_TEST_TABLES_EXACT_OUT"]) if os.getenv("OPERONSI_TEST_TABLES_EXACT_OUT") else None
     if target:
         target.mkdir()
     app = _application(tmp_path, record_property)
@@ -224,11 +224,11 @@ def test_codex_exact_groups_after_uninstall(tmp_path, record_property):
 
 
 @native_client
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_TABLES_EXACT_PEER"), reason="Requires the other OS's three-step grouping run")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_TABLES_EXACT_PEER"), reason="Requires the other OS's three-step grouping run")
 def test_replay_exact_groups_on_other_os(tmp_path, record_property):
-    folder = Path(os.environ["OPERON_TEST_TABLES_EXACT_PEER"])
+    folder = Path(os.environ["OPERONSI_TEST_TABLES_EXACT_PEER"])
     manifest = (folder / "proof.json").read_bytes()
-    assert sha256(manifest).hexdigest() == os.environ["OPERON_TEST_TABLES_EXACT_PEER_SHA256"]
+    assert sha256(manifest).hexdigest() == os.environ["OPERONSI_TEST_TABLES_EXACT_PEER_SHA256"]
     source = json.loads(manifest)
     assert source["package"]["platform"] == ("linux" if os.name == "nt" else "win32")
     assert source["tables"] == RELEASE and source["seed"] == official.LIBRARY["version"]

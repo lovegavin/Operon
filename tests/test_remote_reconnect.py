@@ -21,7 +21,7 @@ def manager(tmp_path):
 def test_a_key_profile_is_reconnected_without_a_secret(tmp_path):
     instance = manager(tmp_path)
     key = instance.save({'name': 'srv', 'host': '10.0.0.1', 'port': 22, 'username': 'u', 'auth': 'key',
-                         'key_path': '/k', 'python': 'python3', 'app_dir': '/opt/operon',
+                         'key_path': '/k', 'python': 'python3', 'app_dir': '/opt/operonsi',
                          'workspace': '/work', 'mode': 'exec', 'menu_choice': ''})['id']
     calls = []
     instance.connect = lambda key, credentials, **kwargs: calls.append((key, credentials))
@@ -35,7 +35,7 @@ def test_a_key_profile_is_reconnected_without_a_secret(tmp_path):
 def test_a_password_profile_is_left_to_the_user(tmp_path):
     instance = manager(tmp_path)
     key = instance.save({'name': 'srv', 'host': '10.0.0.1', 'port': 22, 'username': 'u', 'auth': 'password',
-                         'key_path': '', 'python': 'python3', 'app_dir': '/opt/operon',
+                         'key_path': '', 'python': 'python3', 'app_dir': '/opt/operonsi',
                          'workspace': '/work', 'mode': 'exec', 'menu_choice': ''})['id']
     calls = []
     instance.connect = lambda key, credentials, **kwargs: calls.append(key)

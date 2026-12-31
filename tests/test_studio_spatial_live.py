@@ -10,9 +10,9 @@ import time
 
 import pytest
 
-from operon import analysis
-from operon.capsules import exchange
-from operon.libraries import install_library
+from operonsi import analysis
+from operonsi.capsules import exchange
+from operonsi.libraries import install_library
 from runtime_assets import install, supply_portable
 from scripts import build_official_library as official, build_spatial_library as spatial
 from test_codex_portable_peer_live import Initiator, _browser
@@ -56,22 +56,22 @@ def check_run(path, item, frozen):
     return record, record_file
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_SPATIAL_INPUTS"), reason="Requires the locally verified 151673 tables")
+@pytest.mark.skipif(not os.getenv("OPERONSI_SPATIAL_INPUTS"), reason="Requires the locally verified 151673 tables")
 @pytest.mark.parametrize("entry", ["saved", "blank", "writer"])
 def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
     started = time.monotonic()
-    folder = Path(os.environ["OPERON_SPATIAL_INPUTS"]).resolve()
+    folder = Path(os.environ["OPERONSI_SPATIAL_INPUTS"]).resolve()
     paths = {key: folder / f"{key}.csv" for key in ("counts", "reference")}
     raw = {key: path.read_bytes().decode("utf-8") for key, path in paths.items()}
     assert sha256(analysis._encode(raw)).hexdigest() == INPUT_DIGEST
-    frames = Path(os.getenv("OPERON_TEST_CANVAS_FRAMES", tmp_path / "frames")).resolve()
+    frames = Path(os.getenv("OPERONSI_TEST_CANVAS_FRAMES", tmp_path / "frames")).resolve()
     writer = entry == "writer"
     if entry != "saved":
         frames = frames / entry
     frames.mkdir(parents=True)
     app = Initiator(tmp_path, record_property)
     libs = {}
-    external = os.getenv("OPERON_SPATIAL_WHEELS")
+    external = os.getenv("OPERONSI_SPATIAL_WHEELS")
     for package in (official, spatial):
         built = package.build(tmp_path / "wheels")
         wheel = Path(external) / built.name if external else built
@@ -90,11 +90,11 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
         runtime = install(app.root / "data")["sha256"]
         app.proof["runtime_sha256"] = runtime
     record_property("runtime_sha256", runtime)
-    tables = os.getenv("OPERON_TEST_TABLE_WHEEL") if portable and writer else None
+    tables = os.getenv("OPERONSI_TEST_TABLE_WHEEL") if portable and writer else None
     if tables:
         wheel = Path(tables).resolve()
         libs[wheel.name] = digest(wheel)
-        assert libs[wheel.name] == os.environ["OPERON_TEST_TABLE_SHA256"]
+        assert libs[wheel.name] == os.environ["OPERONSI_TEST_TABLE_SHA256"]
         manager = app.root.parent / ("tables.cmd" if os.name == "nt" else "tables")
         subprocess.run([manager, "install", wheel], cwd=app.cwd, env=app.env, check=True, timeout=30)
     spec = graph(annotated=True, name=TITLE, writer=writer)
@@ -104,7 +104,7 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
         assert app.call("analysis", "list") == {"graphs": [], "capsules": []}
         catalog = app.call("analysis", "discover")
         entries = catalog["operators"]
-        expected_sizes = {"operon-seed": 14, "operon-spatial": 6}
+        expected_sizes = {"operonsi-seed": 14, "operonsi-spatial": 6}
         if tables or not portable:
             expected_sizes["tables"] = 4
         ids = [item["library_id"] for item in entries]
@@ -120,8 +120,8 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
     assets = {}
     with app.serve() as web:
         build = web.get("/api/status").raise_for_status().json()["product"]["build"]
-        if os.getenv("OPERON_TEST_CANVAS_BUILD"):
-            assert build == int(os.environ["OPERON_TEST_CANVAS_BUILD"])
+        if os.getenv("OPERONSI_TEST_CANVAS_BUILD"):
+            assert build == int(os.environ["OPERONSI_TEST_CANVAS_BUILD"])
         for name in ("app.js", "style.css", "index.html"):
             route = "/" if name == "index.html" else "/" + name
             assets[name] = sha256(web.get(route).raise_for_status().content).hexdigest()

@@ -41,7 +41,7 @@ def build(folder, dest):
                 member = archive.getmember(f"kappaGold/data/{name}.rda")
                 assert member.isfile()
                 (source / (name + ".rda")).write_bytes(archive.extractfile(member).read())
-        command = [os.environ.get("OPERON_QVALUE_R", "R"), "--vanilla", "--slave", "-f", str(R_SCRIPT),
+        command = [os.environ.get("OPERONSI_QVALUE_R", "R"), "--vanilla", "--slave", "-f", str(R_SCRIPT),
                    "--args", str(source), str(dest)]
         output = subprocess.run(command, check=True, text=True, stdout=subprocess.PIPE, timeout=90)
     versions, answers = output.stdout.splitlines()

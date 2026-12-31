@@ -108,7 +108,7 @@ def masked_position_log_probs(model, alphabet, torch, sequence: str,
 
 
 class EsmVariantEffectStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Zero-shot amino-acid substitution effects from masked ESM predictions."""
     parameters_file = 'esm_variant_effect.EsmVariantEffectStep.parameters.json'
     definition = {

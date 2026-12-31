@@ -54,7 +54,7 @@ def dinucleotide_profile(sequences: list[str]) -> dict:
 
 
 class SequenceDinucleotideFrequencyStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "sequence_dinucleotide_frequency.SequenceDinucleotideFrequencyStep.parameters.json"
 
     definition = {

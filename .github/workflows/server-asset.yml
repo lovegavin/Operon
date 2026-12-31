@@ -19,6 +19,7 @@ on:
         description: Optional expiring read-only URL for a draft asset
         required: false
   push:
+    branches: ['**']
     paths: ['release-trigger']
 
 jobs:
@@ -28,7 +29,7 @@ jobs:
     env:
       RELEASE_TAG: ${{ inputs.release_tag || 'v3.1.6-rc1' }}
       RELEASE_VERSION: ${{ inputs.release_version || '3.1.6' }}
-      ASSET_NAME: ${{ inputs.asset_name || 'Operon-3.1.6-Server.zip' }}
+      ASSET_NAME: ${{ inputs.asset_name || 'OperonSI-3.1.6-Server.zip' }}
       EXPECTED_SHA256: ${{ inputs.expected_sha256 || '0b42a115058d0d802643f22b391569933cc2c9a93c1752b5479381d4bcffef1f' }}
     steps:
       - uses: actions/checkout@v4
@@ -51,8 +52,8 @@ jobs:
           unzip -q "$ASSET_NAME" -d bundle
       - name: Install the exact Linux server bundle
         run: |
-          cd "$RUNNER_TEMP/server-asset/bundle/Operon-$RELEASE_VERSION-Server"
-          bash install.sh --prefix "$RUNNER_TEMP/operon" --result "$RUNNER_TEMP/server-install.json"
+          cd "$RUNNER_TEMP/server-asset/bundle/OperonSI-$RELEASE_VERSION-Server"
+          bash install.sh --prefix "$RUNNER_TEMP/operonsi" --result "$RUNNER_TEMP/server-install.json"
           python - <<'PY'
           import json, pathlib
           value = json.loads(pathlib.Path('/tmp' if False else __import__('os').environ['RUNNER_TEMP'] + '/server-install.json').read_text())
@@ -65,16 +66,16 @@ jobs:
           python - <<'PY'
           import json, os, pathlib
           v = json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'server-install.json').read_text())
-          pathlib.Path(os.environ['RUNNER_TEMP'] + '/operon-path').write_text(v['install_dir'])
+          pathlib.Path(os.environ['RUNNER_TEMP'] + '/operonsi-path').write_text(v['install_dir'])
           PY
-          PREFIX=$(cat "$RUNNER_TEMP/operon-path")
-          "$PREFIX/bin/operon" --version
+          PREFIX=$(cat "$RUNNER_TEMP/operonsi-path")
+          "$PREFIX/bin/operonsi" --version
           mkdir -p "$PREFIX/workspace"
           cp -R examples/workflows/script_pipeline "$PREFIX/workspace/demo"
-          "$PREFIX/bin/operon" --workspace "$PREFIX/workspace" environment check "$PREFIX/workspace/demo/workflow.yaml" --json
-          "$PREFIX/bin/operon" --workspace "$PREFIX/workspace" run "$PREFIX/workspace/demo/workflow.yaml" --progress --brief
-          "$PREFIX/bin/operon" --workspace "$PREFIX/workspace" jobs list --json
-          "$PREFIX/bin/operon" --workspace "$PREFIX/workspace" service stop || true
+          "$PREFIX/bin/operonsi" --workspace "$PREFIX/workspace" environment check "$PREFIX/workspace/demo/workflow.yaml" --json
+          "$PREFIX/bin/operonsi" --workspace "$PREFIX/workspace" run "$PREFIX/workspace/demo/workflow.yaml" --progress --brief
+          "$PREFIX/bin/operonsi" --workspace "$PREFIX/workspace" jobs list --json
+          "$PREFIX/bin/operonsi" --workspace "$PREFIX/workspace" service stop || true
       - name: Check installed frozen script RunPlan boundary
         run: |
           python - <<'PY'
@@ -83,9 +84,9 @@ jobs:
           fixture = pathlib.Path.cwd()/'examples/workflows/script_pipeline/workflow.yaml'
           code = '''from pathlib import Path
           import sys
-          from operon.workflow_spec import load_workflow
-          from operon.planning import WorkflowCompiler
-          from operon.execution.native_bootstrap import validate_native_descriptors
+          from operonsi.workflow_spec import load_workflow
+          from operonsi.planning import WorkflowCompiler
+          from operonsi.execution.native_bootstrap import validate_native_descriptors
           path=Path(sys.argv[1])
           plan=WorkflowCompiler().compile(load_workflow(path),None,{},root=path.parent,require_files=True)
           unit=plan.units[0]
@@ -96,13 +97,13 @@ jobs:
           '''
           import textwrap
           subprocess.run([result['python'],'-I','-c',textwrap.dedent(code),str(fixture)],check=True)
-          source=subprocess.check_output([result['python'],'-I','-c','import operon;from pathlib import Path;print(Path(operon.__file__).resolve().parent.parent)'],text=True).strip()
+          source=subprocess.check_output([result['python'],'-I','-c','import operonsi;from pathlib import Path;print(Path(operonsi.__file__).resolve().parent.parent)'],text=True).strip()
           subprocess.run([result['python'],'-I','scripts/acceptance/verify_canvas_preflight.py',
               '--code-root',source,'--workflow',str(fixture),
               '--workspace',str(pathlib.Path(os.environ['RUNNER_TEMP'])/'canvas-preflight')],check=True)
           PY
       - name: Record installed artifact identity
         run: |
-          PREFIX=$(cat "$RUNNER_TEMP/operon-path")
-          "$PREFIX/bin/operon" --version
-          find "$PREFIX" -maxdepth 2 -type f -name 'server.json' -o -name 'operon-install.json' | sort
+          PREFIX=$(cat "$RUNNER_TEMP/operonsi-path")
+          "$PREFIX/bin/operonsi" --version
+          find "$PREFIX" -maxdepth 2 -type f -name 'server.json' -o -name 'operonsi-install.json' | sort

@@ -12,7 +12,7 @@ from ._stats20_common import scalar_form
 
 
 class TheilUStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'theil_u.TheilUStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

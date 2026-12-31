@@ -7,8 +7,8 @@ import ssl
 
 import pytest
 
-from operon import mcp_server
-from operon.accounts import Accounts
+from operonsi import mcp_server
+from operonsi.accounts import Accounts
 from test_analysis_create_only import _check_conflict
 from test_analysis_http_mcp import connect, gateway
 from test_analysis_json_stdin import BOM, _pipe
@@ -60,7 +60,7 @@ def test_draft_cli_reads_one_graph_and_no_edit_flags(live_root):
 
 @pytest.mark.parametrize('gateway', [('@draft', True)], indirect=True, ids=['draft'])
 def test_draft_over_https_checks_and_packages_without_running(gateway, tmp_path, record_property):
-    config, owner, cli, _ = gateway
+    config, alice, cli, _ = gateway
     verify = ssl.create_default_context(cafile=str(tmp_path / 'data/tls/ca.pem'))
 
     async def journey():
@@ -92,7 +92,11 @@ def test_draft_over_https_checks_and_packages_without_running(gateway, tmp_path,
             return built, preview
 
     built, preview = asyncio.run(asyncio.wait_for(journey(), timeout=45))
-    assert owner.post('/api/execute', json={'command': 'analysis.list'}).json()['result'] == {
+    assert alice.post('/api/execute', json={'command': 'analysis.list'}).json()['result']['capsules'] == [
+        dict(built, runs=[])]
+    owner = alice.post('/api/auth/login', json={'account': 'owner', 'password': 'Owner-Test-12345'})
+    headers = {'Authorization': 'Bearer ' + owner.raise_for_status().json()['token']}
+    assert alice.post('/api/execute', headers=headers, json={'command': 'analysis.list'}).json()['result'] == {
         'graphs': [], 'capsules': []}
     cli('logout')
     cli('login', '--user', 'alice', '--password-stdin', stdin='Alice-Test-12345\n')

@@ -164,7 +164,7 @@ def run_designer(repo: Path, structure: Path, out_dir: Path, params: dict) -> No
 
 
 class ProteinmpnnPositionEntropyStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = (
         "proteinmpnn_position_entropy.ProteinmpnnPositionEntropyStep.parameters.json"
     )
@@ -254,7 +254,7 @@ class ProteinmpnnPositionEntropyStep(Step):
         raw_timeout = params.get("timeout")
         timeout = 1800 if raw_timeout is None else int(raw_timeout)
         out_name = params["output"]
-        with tempfile.TemporaryDirectory(prefix="operon-mpnn-entropy-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="operonsi-mpnn-entropy-") as tmp:
             out_dir = Path(tmp)
             run_designer(
                 repo,

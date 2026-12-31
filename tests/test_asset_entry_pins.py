@@ -14,9 +14,9 @@ from urllib.parse import urlparse
 
 import pytest
 
-from operon.assets.canonical import canonical_bytes
-from operon.assets.errors import AssetError
-from operon.assets.plan import _resource_entry, validate_plan
+from operonsi.assets.canonical import canonical_bytes
+from operonsi.assets.errors import AssetError
+from operonsi.assets.plan import _resource_entry, validate_plan
 
 ROOT = Path(__file__).resolve().parents[1]
 SEED = ROOT / "library" / "seed"

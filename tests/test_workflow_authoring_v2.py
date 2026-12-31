@@ -11,8 +11,8 @@ import sys
 
 import pytest
 
-from operon.contracts import ContractError
-from operon.planning.authoring_v2 import (
+from operonsi.contracts import ContractError
+from operonsi.planning.authoring_v2 import (
     AuthoringDocument, export_mapping, export_workflow, json_schema, load_workflow,
     normalize, parse, select_profile,
 )
@@ -20,7 +20,7 @@ from operon.planning.authoring_v2 import (
 
 def document():
     return {
-        'format': 'operon.workflow', 'schema_version': 2,
+        'format': 'operonsi.workflow', 'schema_version': 2,
         'params_file': 'parameters.json', 'inputs_file': 'inputs.json',
         'processes': {
             'Transform': {
@@ -140,7 +140,7 @@ def test_replay_never_substitutes_changed_or_new_catalog_defaults(tmp_path, cata
 
 
 def test_original_and_v2_use_one_deterministic_graph_compiler(tmp_path, catalog):
-    from operon.planning import WorkflowCompiler
+    from operonsi.planning import WorkflowCompiler
     before = imported(tmp_path, catalog=catalog)
     restored = roundtrip(before, tmp_path)
     direct = WorkflowCompiler().compile(before.spec, None, catalog, root=tmp_path, freeze_defaults=False)
@@ -332,7 +332,7 @@ def test_legacy_graph_nested_routes_converters_memory_and_ui_survive(tmp_path):
 
 
 def test_v1_import_and_requested_lossless_legacy_export(tmp_path):
-    old = {'format': 'operon.workflow', 'schema_version': 1, 'name': 'Old',
+    old = {'format': 'operonsi.workflow', 'schema_version': 1, 'name': 'Old',
            'sources': {'data': {'path': 'data.fixture', 'reader': 'SyntheticReader'}},
            'steps': {'main': {'operator': 'synthetic_transform', 'inputs': {'in0': 'sources.data'}}},
            'parameters': {'steps': {'main': {'params': {'threshold': 0}}}}}
@@ -384,7 +384,7 @@ def test_schema_matches_strict_wire_models_and_import_is_metadata_only():
     assert set(json_schema()['properties']) == {'format', 'schema_version', 'params_file', 'inputs_file',
                                                'environments_file', 'processes', 'workflow', 'profiles'}
     root = Path(__file__).resolve().parents[1]
-    code = ('import sys; import operon.planning.authoring_v2; '
+    code = ('import sys; import operonsi.planning.authoring_v2; '
             'assert not any(x in sys.modules for x in ("numpy", "pandas", "scipy", "src.web.service"))')
     completed = subprocess.run([sys.executable, '-c', code], cwd=root, capture_output=True, text=True)
     assert completed.returncode == 0, completed.stderr

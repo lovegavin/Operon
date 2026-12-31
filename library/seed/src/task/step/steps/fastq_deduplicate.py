@@ -29,7 +29,7 @@ _LABELS = (
 class FastqDeduplicateStep(Step):
     """Remove duplicate sequences while preserving the original order."""
 
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'fastq_deduplicate.parameters.json'
     definition = {
         'protocol_revision': '1.0',

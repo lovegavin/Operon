@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from operon.engine.facade import management_reserve, pool_from_host
+from operonsi.engine.facade import management_reserve, pool_from_host
 
 MIB = 1024 * 1024
 

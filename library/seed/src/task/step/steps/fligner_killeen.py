@@ -12,7 +12,7 @@ from ._tests50_common import grouped_expression
 
 
 class FlignerKilleenStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Fligner-Killeen median-centered rank test for each feature."""
     parameters_file = 'fligner_killeen.FlignerKilleenStep.parameters.json'
     definition = {

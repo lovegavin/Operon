@@ -9,18 +9,18 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 import pytest
 
-from operon import analysis
-from operon.accounts import Accounts
+from operonsi import analysis
+from operonsi.accounts import Accounts
 from runtime_assets import install
-from operon.analysis_delegation import Inbox, Outbox, _stored
-from operon.analysis_queue import LocalQueue
-from operon.capsules import frozen, interpreter
-from operon.root_remote import RemoteAdapter
+from operonsi.analysis_delegation import Inbox, Outbox, _stored
+from operonsi.analysis_queue import LocalQueue
+from operonsi.capsules import frozen, interpreter
+from operonsi.root_remote import RemoteAdapter
 from src.web.v0 import create_app
 from test_analysis_delegation import check
 from test_analysis_surfaces import analysts
-from test_compute_receive import _allocate, _call, receiver
-from test_compute_transfer_live import _limits, service
+from test_compute_receive import _call, receiver
+from test_compute_transfer_live import service
 from test_frozen import repack
 from test_studio_analysis_live import live_studio, studio_chrome
 
@@ -29,7 +29,6 @@ from test_studio_analysis_live import live_studio, studio_chrome
 def endpoints(tmp_path, receiver):
     root, accounts, _, request, plan = receiver
     target = request['target']
-    _allocate(accounts, target)
     peer = Inbox(accounts, target['root_id'], accounts.issue_remote_session('worker')['session_token'])
     source = Accounts(tmp_path / 'source/data', tmp_path / 'source/secrets')
     queue = LocalQueue(source, source.create('alice')['account'])
@@ -50,7 +49,7 @@ def _iris(source):
     from test_replay_results import ARCHIVED_IRIS, _archived_iris
     from test_table_observations import _input
 
-    folder = Path(os.environ['OPERON_TEST_TABLES_110_IRIS']) / source
+    folder = Path(os.environ['OPERONSI_TEST_TABLES_110_IRIS']) / source
     _, raw, records = _archived_iris(folder, ARCHIVED_IRIS[source], _input('iris'))
     return raw, records[sorted(records)[0]]
 
@@ -98,7 +97,7 @@ def _interruption(peer, body):
                                     retain_forms=row.get('retain_forms', False))
 
 
-_requires_exports = pytest.mark.skipif(not os.getenv('OPERON_TEST_TABLES_110_IRIS'),
+_requires_exports = pytest.mark.skipif(not os.getenv('OPERONSI_TEST_TABLES_110_IRIS'),
                                        reason='Requires both 1.1.0 Iris Studio exports')
 
 
@@ -117,8 +116,6 @@ def test_collect_published_only_after_upgrade(endpoints, source, interrupted, mo
     before = _snapshot(peer.directory)
     job, = queue.jobs(expanded=True)['jobs']
     assert job['state'] == 'unconfirmed' and not job['collected'] and not final.exists()
-    usage = peer.usage()['usage']
-    assert usage['accepted_runs'] == 1 and usage['interrupted_steps' if interrupted else 'recorded_steps'] == 3
     assert peer.status(request) == {**request, 'state': state}
     assert peer.fetch(request) == dict(request=request, envelope=json.loads(body))
     calls = []
@@ -129,7 +126,7 @@ def test_collect_published_only_after_upgrade(endpoints, source, interrupted, mo
             calls.append(method)
             return _call(client, dict(remote_session=peer.session, method=method, request=sent))
 
-    with TestClient(create_app(root, accept_capsules=True), base_url='https://localhost') as client:
+    with TestClient(create_app(root), base_url='https://localhost') as client:
         for _ in range(2):
             reply = out.transfer(Transport(), 'collect', target='lab', expected_root_id=peer.target['root_id'],
                                  expected_account='worker', run=run)
@@ -154,13 +151,13 @@ def test_collect_published_only_after_upgrade(endpoints, source, interrupted, mo
         check('invalid_plan', out.prepare, cap, peer.target, 'another')
         check('invalid_plan', lambda: out.prepare(cap, peer.target, resume_from=run))
         check('invalid_plan', out.workspace.run, cap, 'again', run)
-        assert peer.usage()['usage'] == usage and _snapshot(peer.directory) == before
+        assert _snapshot(peer.directory) == before
         assert _snapshot(final.parent.parent) == collected
-        peer.accounts.set_compute_grant('worker', peer.target['root_id'], granted=False, actor='owner')
+        peer.accounts.revoke_remote_session(peer.session)
         for method in ('status', 'fetch'):
-            _call(client, dict(remote_session=peer.session, method=method, request=request), 'permission_denied')
+            _call(client, dict(remote_session=peer.session, method=method, request=request), 'remote_session_revoked')
     record_property('archived_delegation', json.dumps(dict(
-        source=source, simulated_interruption=interrupted, capsule=cap, run=run, state=state, usage=usage,
+        source=source, simulated_interruption=interrupted, capsule=cap, run=run, state=state,
         plan_sha256=hashlib.sha256(raw).hexdigest(), original_sha256=hashlib.sha256(original).hexdigest(),
         collected_sha256=hashlib.sha256(final.read_bytes()).hexdigest(), methods=calls,
         receiver_unchanged=True, work_attempts=0)))
@@ -228,8 +225,6 @@ def test_historical_reused_prefix_checked_without_checkpoint_admission(endpoints
     child, published = _seed(peer, out, raw, analysis._encode(dict(record=row, sha256=analysis._digest(row))), resume)
     _forbid_work(monkeypatch)
     before = _snapshot(peer.directory)
-    usage = peer.usage()['usage']
-    assert usage['accepted_runs'] == 2 and usage['interrupted_steps'] == 3 and usage['recorded_steps'] == 2
     check('integrity_error', out.collect, child['run_id'], peer.target, peer.fetch(child))
     check('worker_interrupted', out.collect, parent['run_id'], peer.target, peer.fetch(parent))
     assert out.collect(child['run_id'], peer.target, peer.fetch(child)) == row
@@ -238,14 +233,12 @@ def test_historical_reused_prefix_checked_without_checkpoint_admission(endpoints
     assert published.exists()
     source.unlink()
     check('integrity_error', peer.fetch, child)
-    check('integrity_error', peer.usage)
+    check('integrity_error', peer.status, child)
     assert not source.exists()
 
 
 def _live_archive(tmp_path, service, monkeypatch, *, interrupted=False):
     remote, pin, _ = service
-    remote.set_compute_grant('worker', pin, granted=True, actor='chief')
-    _limits(remote, pin, runs=1, steps=3)
     peer = Inbox(remote, pin, remote.issue_remote_session('worker')['session_token'])
     accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
     alice, = accounts.list(only='alice')
@@ -257,8 +250,7 @@ def _live_archive(tmp_path, service, monkeypatch, *, interrupted=False):
     _forbid_work(monkeypatch)
     adapter = RemoteAdapter(tmp_path, tmp_path / 'data', actor='alice')
     access = adapter.login('lab', 'Worker-Test-12345', 'worker')
-    usage = access['quota']['usage']
-    assert not access['analysis_submission'] and usage['interrupted_steps' if interrupted else 'recorded_steps'] == 3
+    assert access['analysis_submission'] and 'quota' not in access
     return peer, out, request, body
 
 

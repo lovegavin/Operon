@@ -115,7 +115,7 @@ def test_server_ignoring_range_restarts_cleanly(tmp_path: Path) -> None:
 
 
 def test_stalled_response_is_aborted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("OPERON_RESOURCE_STALL_SECONDS", "1")
+    monkeypatch.setenv("OPERONSI_RESOURCE_STALL_SECONDS", "1")
     opener, state = _opener()
     state["delay"] = 2.5
     with pytest.raises(ValueError, match="stalled without receiving bytes"):

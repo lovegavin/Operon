@@ -33,7 +33,7 @@ function button(label: string) {return elements(render()).find(e => e.type === '
 
 const idle: UpdateReceipt = {state: 'idle', message: '尚未检查更新。', installed_version: '5.12.25', platform: 'windows', arch: 'x64'};
 const available: UpdateReceipt = {state: 'update_available', message: '发现新版本 5.12.26。', installed_version: '5.12.25',
-  current_version: '5.12.26', platform: 'windows', arch: 'x64', asset: {name: 'Operon_Setup_5.12.26_windows_x64.exe', url: 'u', sha256: 'a'.repeat(64)}};
+  current_version: '5.12.26', platform: 'windows', arch: 'x64', asset: {name: 'OperonSI_Setup_5.12.26_windows_x64.exe', url: 'u', sha256: 'a'.repeat(64)}};
 
 beforeEach(() => {
   hooks.values = []; hooks.effects = []; hooks.cursor = 0; vi.clearAllMocks();

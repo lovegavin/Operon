@@ -5,7 +5,7 @@ from ._ml_common import _RegressionBase
 
 
 class ExtraTreesRegressorStep(_RegressionBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'extra_trees_regressor.ExtraTreesRegressorStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

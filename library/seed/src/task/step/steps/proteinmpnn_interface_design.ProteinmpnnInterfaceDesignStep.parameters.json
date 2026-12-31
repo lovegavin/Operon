@@ -16,7 +16,7 @@
       "x-ui-order": 2
     },
     "structure_path": {
-      "x-operon-path": "workflow",
+      "x-operonsi-path": "workflow",
       "type": "string",
       "default": "",
       "title": "PDB 结构路径",
@@ -44,7 +44,7 @@
       "type": "string",
       "default": "",
       "title": "ProteinMPNN 仓库路径",
-      "description": "Checkout containing protein_mpnn_run.py. Empty falls back to OPERON_PROTEINMPNN_PATH.",
+      "description": "Checkout containing protein_mpnn_run.py. Empty falls back to OPERONSI_PROTEINMPNN_PATH.",
       "x-ui-group": "basic",
       "x-ui-order": 30
     },

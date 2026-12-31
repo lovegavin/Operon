@@ -34,7 +34,7 @@ def test_ensure_directory_recreates_a_dangling_link_target(tmp_path: Path) -> No
 
 @pytest.mark.skipif(os.name != "nt", reason="junctions are Windows-only")
 def test_ensure_directory_recreates_a_dangling_junction_target(tmp_path: Path) -> None:
-    target = tmp_path / "relocated" / "operon-resources"
+    target = tmp_path / "relocated" / "operonsi-resources"
     link = tmp_path / "resources"
     created = subprocess.run(
         ["cmd", "/c", "mklink", "/J", str(link), str(target)],

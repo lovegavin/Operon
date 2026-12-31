@@ -4,13 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from operon.engine.artifacts import ArtifactCommitter
-from operon.engine.contracts import PoolSpec
-from operon.engine.resume import (
+from operonsi.engine.artifacts import ArtifactCommitter
+from operonsi.engine.contracts import PoolSpec
+from operonsi.engine.resume import (
     ResumePlanner, cache_key, eligibility, execution_graph, execution_identity, file_identity,
     implementation_identity,
 )
-from operon.engine.state import StateStore
+from operonsi.engine.state import StateStore
 
 
 def setup(tmp_path):

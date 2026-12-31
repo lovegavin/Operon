@@ -7,7 +7,7 @@ import subprocess
 import sys
 from threading import Barrier
 
-from operon import command_tasks
+from operonsi import command_tasks
 
 
 def _task(tmp_path):
@@ -98,7 +98,7 @@ def test_asset_and_build_progress_are_real_events_not_template_ticks(tmp_path):
 
 def test_missing_task_and_bad_event_are_ignored(tmp_path, monkeypatch):
     assert command_tasks.progress_event(tmp_path, "task1_0000000000000000", {"phase": "run_done"}) is None
-    monkeypatch.delenv("OPERON_COMMAND_TASK_ID", raising=False)
+    monkeypatch.delenv("OPERONSI_COMMAND_TASK_ID", raising=False)
     assert command_tasks.progress_from_environment(tmp_path, {"phase": "run_done"}) is None
     task = _task(tmp_path)
     command_tasks.progress_event(tmp_path, task["task_id"], "not-an-event")
@@ -139,7 +139,7 @@ def test_real_progress_is_always_visible_to_another_process(tmp_path, record_pro
     task_id = task["task_id"]
     command_tasks.update(tmp_path, task_id, state="running", receipt_id="receipt")
     program = """
-from operon import command_tasks as tasks
+from operonsi import command_tasks as tasks
 import json, sys
 root, key = sys.argv[1:]
 assert tasks.read(root, key)["state"] == "running"

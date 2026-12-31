@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from operon.job_paths import install_write_guard
+from operonsi.job_paths import install_write_guard
 
 
 @pytest.fixture
@@ -25,11 +25,11 @@ def guarded(tmp_path, monkeypatch):
     monkeypatch.setenv("TEMP", str(scratch))
     monkeypatch.setenv("TMP", str(scratch))
     monkeypatch.setenv("TMPDIR", str(scratch))
-    monkeypatch.setenv("OPERON_WRITE_GUARD", "strict")
+    monkeypatch.setenv("OPERONSI_WRITE_GUARD", "strict")
     install_write_guard(results, allow=(os.environ.get("TEMP"),))
     yield results, scratch
     # Audit hooks cannot be removed; disable enforcement for later tests.
-    monkeypatch.setenv("OPERON_WRITE_GUARD", "off")
+    monkeypatch.setenv("OPERONSI_WRITE_GUARD", "off")
 
 
 def test_scratch_bridge_write_is_allowed(guarded):

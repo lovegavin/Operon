@@ -1,24 +1,25 @@
 using System.Diagnostics;
 using System.Net.Http;
-using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
-namespace Operon.StudioDesktop;
+namespace OperonSI.StudioDesktop;
 
 internal static class Program
 {
-    internal const string Product = "Operon Studio";
-    internal const string Version = "1.0.2";
+    internal const string Product = "OperonSI Studio";
+    internal const string Version = "1.1.1";
 
     [STAThread]
     private static int Main(string[] args)
     {
         string? installRoot = null;
         var smoke = false;
-        var port = 0;
+        var port = 8765;
+        var configured = Environment.GetEnvironmentVariable("OPERONSI_STUDIO_PORT");
+        if (configured != null && !int.TryParse(configured, out port)) return 2;
         for (var i = 0; i < args.Length; i++)
         {
             if (args[i] == "--install-root" && i + 1 < args.Length) installRoot = args[++i];
@@ -26,7 +27,7 @@ internal static class Program
             else if (args[i] == "--smoke-test") smoke = true;
             else return 2;
         }
-        if (port < 0 || port > 65535) return 2;
+        if (port < 1 || port > 65535) return 2;
         StudioLog? log = null;
         string? logPath = null;
         try
@@ -38,7 +39,7 @@ internal static class Program
             log = studioLog;
             studioLog.Note("launch: root=" + root.FullName + " build=" + layout.Build);
             studioLog.Note("launch: args " + string.Join(' ', args));
-            var chosen = port != 0 ? port : FreePort();
+            var chosen = port;
             studioLog.Note("launch: chosen port " + chosen);
             using var host = StudioHost.Start(layout, chosen, studioLog);
             var url = host.WaitReady(TimeSpan.FromSeconds(180));
@@ -67,14 +68,14 @@ internal static class Program
         {
             try
             {
-                var fallback = Path.Combine(Path.GetTempPath(), "operon-studio-launch-error.txt");
+                var fallback = Path.Combine(Path.GetTempPath(), "operonsi-studio-launch-error.txt");
                 File.WriteAllText(fallback, DateTimeOffset.Now + Environment.NewLine + error);
             }
             catch { }
             log?.Fail("launch failed: " + error);
             if (!smoke)
             {
-                var detail = "无法启动 Operon Studio。\n\n" + error.GetType().Name + ": " + error.Message;
+                var detail = "无法启动 OperonSI Studio。\n\n" + error.GetType().Name + ": " + error.Message;
                 if (logPath != null) detail += "\n\n日志文件:\n" + logPath;
                 detail += "\n\n请把日志文件发给管理员排查。";
                 MessageBox.Show(detail, Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -89,7 +90,7 @@ internal static class Program
         {
             var candidate = new DirectoryInfo(Path.GetFullPath(explicitRoot));
             if (!File.Exists(Path.Combine(candidate.FullName, "current.json")))
-                throw new InvalidOperationException("Not an Operon installation: " + candidate.FullName);
+                throw new InvalidOperationException("Not an OperonSI installation: " + candidate.FullName);
             return candidate;
         }
         var directory = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
@@ -99,18 +100,10 @@ internal static class Program
             directory = directory.Parent;
         }
         throw new InvalidOperationException(
-            "Operon Studio must run from inside an installed Operon directory (current.json not found). " +
+            "OperonSI Studio must run from inside an installed OperonSI directory (current.json not found). " +
             "Use --install-root <path> to point at one.");
     }
 
-    private static int FreePort()
-    {
-        using var listener = new TcpListener(System.Net.IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
-    }
 }
 
 internal sealed record InstallLayout(DirectoryInfo Root, string Build, string Python, string HostEntry, string DataDir)
@@ -119,7 +112,7 @@ internal sealed record InstallLayout(DirectoryInfo Root, string Build, string Py
     {
         var current = Path.Combine(root.FullName, "current.json");
         if (!File.Exists(current))
-            throw new InvalidOperationException("Missing " + current + "; is this an Operon installation?");
+            throw new InvalidOperationException("Missing " + current + "; is this an OperonSI installation?");
         using var document = JsonDocument.Parse(File.ReadAllText(current));
         if (!document.RootElement.TryGetProperty("build", out var build))
             throw new InvalidOperationException("current.json has no build number.");
@@ -177,7 +170,7 @@ internal sealed class StudioHost : IDisposable
         start.ArgumentList.Add("127.0.0.1");
         start.ArgumentList.Add("--port");
         start.ArgumentList.Add(port.ToString());
-        start.Environment["OPERON_ROOT"] = layout.Root.FullName;
+        start.Environment["OPERONSI_ROOT"] = layout.Root.FullName;
         start.Environment["PYTHONUTF8"] = "1";
         start.Environment["PYTHONIOENCODING"] = "utf-8";
         log.Note("host: " + layout.Python + " " + layout.HostEntry + " host serve --host 127.0.0.1 --port " + port);
@@ -187,7 +180,7 @@ internal sealed class StudioHost : IDisposable
         process.ErrorDataReceived += (_, e) => host.OnError(e.Data);
         process.Exited += (_, _) => host.OnExit();
         if (!process.Start())
-            throw new InvalidOperationException("Could not start the Operon host process.");
+            throw new InvalidOperationException("Could not start the OperonSI host process.");
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
         return host;
@@ -196,7 +189,7 @@ internal sealed class StudioHost : IDisposable
     private void OnLine(string? line)
     {
         if (string.IsNullOrWhiteSpace(line)) return;
-        const string prefix = "OPERON_READY ";
+        const string prefix = "OPERONSI_READY ";
         log.Note("host: " + line);
         if (!line.StartsWith(prefix, StringComparison.Ordinal)) return;
         try
@@ -222,7 +215,7 @@ internal sealed class StudioHost : IDisposable
             log.Fail("host exited with code " + ExitCodeSafe());
             Exited?.Invoke();
         }
-        ready.TrySetException(new InvalidOperationException("Operon host exited during startup.\n" + ErrorTail()));
+        ready.TrySetException(new InvalidOperationException("OperonSI host exited during startup.\n" + ErrorTail()));
     }
 
     private int ExitCodeSafe()
@@ -244,9 +237,9 @@ internal sealed class StudioHost : IDisposable
                 throw error.InnerException ?? error;
             }
             if (process.HasExited)
-                throw new InvalidOperationException("Operon host exited during startup (code " + process.ExitCode + ").\n" + ErrorTail());
+                throw new InvalidOperationException("OperonSI host exited during startup (code " + process.ExitCode + ").\n" + ErrorTail());
         }
-        throw new TimeoutException("Operon host did not become ready within " + timeout.TotalSeconds + "s.\n" + ErrorTail());
+        throw new TimeoutException("OperonSI host did not become ready within " + timeout.TotalSeconds + "s.\n" + ErrorTail());
     }
 
     public string CheckHealth(string baseUrl, StudioLog log)
@@ -529,7 +522,7 @@ internal sealed class StudioWindow : Form
             var dataFolder = Path.Combine(layout.DataDir, ".studio-webview");
             Directory.CreateDirectory(dataFolder);
             var browserArguments = "--proxy-bypass-list=127.0.0.1;localhost";
-            var debugPort = Environment.GetEnvironmentVariable("OPERON_STUDIO_DEBUG_PORT");
+            var debugPort = Environment.GetEnvironmentVariable("OPERONSI_STUDIO_DEBUG_PORT");
             if (int.TryParse(debugPort, out var parsedDebugPort) && parsedDebugPort > 0 && parsedDebugPort < 65536)
             {
                 browserArguments += " --remote-debugging-port=" + parsedDebugPort + " --remote-allow-origins=*";
@@ -549,7 +542,7 @@ internal sealed class StudioWindow : Form
                 exiting = true;
                 log.Fail("navigation failed: " + e.WebErrorStatus + " " + url);
                 MessageBox.Show(
-                    "无法打开 Operon Studio 页面（" + e.WebErrorStatus + "）。\n\n地址: " + url +
+                    "无法打开 OperonSI Studio 页面（" + e.WebErrorStatus + "）。\n\n地址: " + url +
                     "\n日志: " + log.Path,
                     Program.Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 Close();

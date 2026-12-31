@@ -19,7 +19,7 @@ _METADATA_COLUMNS = {
 
 
 class HapmapReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """HapMap genotype table, returned as variant x sample dosage."""
     parameters_file = 'hapmap_reader.HapmapReader.parameters.json'
     definition = {

@@ -62,8 +62,8 @@ def load_analysis(result, ctx, params):
         if path.stat().st_size * 32 > budget:
             raise ValueError(f'Analysis table exceeds memory_mb; the complete TSV remains at {path}')
         try:
-            # Packaged libraries move the shared readers into operon_readers.
-            from operon_readers.readers.tsv_reader import TsvReader
+            # Packaged libraries move the shared readers into operonsi_readers.
+            from operonsi_readers.readers.tsv_reader import TsvReader
         except ImportError:  # source tree
             from src.reader.readers.tsv_reader import TsvReader
         import csv

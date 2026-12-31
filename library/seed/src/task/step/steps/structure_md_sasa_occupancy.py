@@ -81,7 +81,7 @@ def sasa_rows(values: np.ndarray, labels: list[str], *, exposed_threshold: float
 
 
 class StructureMdSasaOccupancyStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_md_sasa_occupancy.StructureMdSasaOccupancyStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

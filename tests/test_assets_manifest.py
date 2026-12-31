@@ -9,9 +9,9 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from operon.assets.canonical import canonical_bytes
-from operon.assets.errors import AssetError
-from operon.assets.manifest import (
+from operonsi.assets.canonical import canonical_bytes
+from operonsi.assets.errors import AssetError
+from operonsi.assets.manifest import (
     Keyring,
     load_keyring,
     resolve_requires,

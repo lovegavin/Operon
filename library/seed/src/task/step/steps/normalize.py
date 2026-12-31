@@ -51,7 +51,7 @@ _SIZE_FACTOR_METHODS = ("cpm", "total", "median_of_ratios")
 
 class NormalizeStep(Step):
     """Normalize a Form along one dimension."""
-    provider = 'operon-expression'
+    provider = 'operonsi-expression'
     parameters_file = 'normalize.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -372,7 +372,7 @@ def _zscore(flat, valid):
     with np.errstate(invalid="ignore"):
         mu = np.nanmean(masked, axis=1, keepdims=True)
         sd = np.nanstd(masked, axis=1, keepdims=True)
-    sd = np.where(sd > 1e-12, sd, 1.0)
+    sd = np.where(sd > 0, sd, 1.0)
     with np.errstate(invalid="ignore", divide="ignore"):
         normalized = (flat - mu) / sd
     return np.where(valid, normalized, np.nan)

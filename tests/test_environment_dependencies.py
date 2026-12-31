@@ -10,8 +10,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi.testclient import TestClient  # noqa: E402
-from operon import environment_install  # noqa: E402
-from operon.remote import server as agent  # noqa: E402
+from operonsi import environment_install  # noqa: E402
+from operonsi.remote import server as agent  # noqa: E402
 
 
 def _environment(tmp_path: Path) -> Path:
@@ -72,7 +72,7 @@ def test_remote_snapshot_carries_dependency_counts(tmp_path: Path, monkeypatch) 
         'core': {'name': 'core', 'status': 'ready', 'location': str(location)},
         'esm2': {'name': 'esm2', 'status': 'missing', 'location': ''},
     }
-    from operon import environments as environments_module
+    from operonsi import environments as environments_module
 
     monkeypatch.setattr(agent, '_environment_plan', lambda service: (tmp_path, None, plan))
     monkeypatch.setattr(
@@ -92,7 +92,7 @@ def test_remote_snapshot_carries_dependency_counts(tmp_path: Path, monkeypatch) 
 
 def _dependency_studio(tmp_path, monkeypatch):
     """A desktop app whose manifest declares one installed requirement and one wheel."""
-    from operon import environments as environments_module
+    from operonsi import environments as environments_module
     from src.web.api import create_app
     from src.web.service import Settings
 
@@ -113,7 +113,7 @@ def _dependency_studio(tmp_path, monkeypatch):
     (site / 'alpha-1.0.dist-info').mkdir(exist_ok=True)
     receipt = {'spec_sha256': environment_install.spec_sha256(entry)}
     (location / 'receipt.json').write_text(json.dumps(receipt), encoding='utf-8')
-    monkeypatch.setenv('OPERON_ENVIRONMENTS_ROOT', str(environments_root))
+    monkeypatch.setenv('OPERONSI_ENVIRONMENTS_ROOT', str(environments_root))
     monkeypatch.setattr(environments_module, 'load', lambda root=None: {'toy': entry})
     # The panel caches dependency counts for 20 s; the assertions below must see
     # the metadata the fake pip install writes while the test is still running.

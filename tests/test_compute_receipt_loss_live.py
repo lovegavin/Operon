@@ -15,13 +15,12 @@ import time
 import httpx
 import pytest
 
-from operon.accounts import Accounts
+from operonsi.accounts import Accounts
 from runtime_assets import install
-from operon.capsules import interpreter
-from operon.root_maintenance import tls_rotate
-from operon.root_remote import RemoteAdapter
-from operon.root_state import root_fingerprint
-from test_compute_transfer_live import _collect, _limits, _sha, service
+from operonsi.capsules import interpreter
+from operonsi.root_maintenance import tls_rotate
+from operonsi.root_state import root_fingerprint
+from test_compute_transfer_live import _collect, _sha, unregistered_peer
 
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -86,7 +85,9 @@ def _source(base, env, tls):
     serve = [*base, "host", "serve", "--port", str(port), "--public-url", origin,
              "--tls-cert", str(tls / "server.pem"), "--tls-key", str(tls / "server.key")]
     verify = ssl.create_default_context(cafile=str(tls / "ca.pem"))
-    with subprocess.Popen(serve, cwd=SOURCE, env=env) as process:
+    with subprocess.Popen([*serve, "--password-stdin"], cwd=SOURCE, env=env, stdin=subprocess.PIPE) as process:
+        process.stdin.write(b"owner\nOwner-Test-12345\n")
+        process.stdin.flush()
         try:
             with httpx.Client(base_url=origin, verify=verify, trust_env=False, timeout=30) as client:
                 deadline = time.monotonic() + 20
@@ -122,19 +123,16 @@ def _source(base, env, tls):
 @pytest.mark.parametrize("phase, error", [
     ("before", "remote_unreachable"), ("disconnect", "remote_unreachable"), ("truncate", "remote_protocol_error")])
 def test_recover_first_delegation_receipt_after_source_restart(
-        tmp_path, service, phase, error, monkeypatch, record_property):
-    peer, pin, wire = service
+        tmp_path, unregistered_peer, phase, error, monkeypatch, record_property):
+    peer, pin, wire, origin = unregistered_peer
     install(peer.data_root)
-    origin = RemoteAdapter(tmp_path, tmp_path / "data").get("lab")["verified_address"]
-    peer.set_compute_grant("worker", pin, granted=True, actor="chief")
-    _limits(peer, pin, runs=1, steps=3)
     incoming = peer.data_root / "incoming" / peer.compute_binding("worker", pin)
     local = Accounts(tmp_path / "data", tmp_path / "secrets")
     local.create("owner", "owner", password="Owner-Test-12345")
     local.create("alice", "agent", password="Alice-Test-12345")
     tls_rotate(local.data_root)
-    base = [sys.executable, "-B", "-m", "operon.entry", "--root", str(tmp_path)]
-    env = {k: v for k, v in os.environ.items() if not k.startswith("OPERON_")}
+    base = [sys.executable, "-B", "-m", "operonsi.entry", "--root", str(tmp_path)]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("OPERONSI_")}
 
     def cli(*args, stdin=""):
         proc = subprocess.run([*base, "--json", *args], cwd=SOURCE, env=env, capture_output=True,
@@ -159,6 +157,9 @@ def test_recover_first_delegation_receipt_after_source_restart(
         assert cli("remote", "connect", "worker")["root_id"] == pin
         cli("logout")
         cli("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")
+        assert cli("remote", "list")["profiles"] == []
+        cli("remote", "add", "--name", "worker", "--target", address)
+        assert cli("remote", "connect", "worker")["root_id"] == pin
         signed = cli("remote", "login", "worker", "--username", "worker", "--password-stdin",
                      "--expected-root-id", pin, "--expected-service-address", address + "/", stdin="Worker-Test-12345\n")
         assert signed["analysis_submission"]
@@ -184,10 +185,10 @@ def test_recover_first_delegation_receipt_after_source_restart(
         review = cli("analysis", "review", "--capsule", capsule, "--target", "worker",
                      "--expected-root-id", pin, "--expected-account", "worker")
         run, = review["pending_runs"]
-        assert dropped == [run] and review["analysis_submission"] is (phase == "before")
+        assert dropped == [run] and review["analysis_submission"] is True
         outgoing = plan.parents[2] / "outgoing" / (run + ".json")
         request = outgoing.read_bytes()
-        missing = usage_before_retry = None
+        missing = None
         assert not list((plan.parent / "runs").glob("*.json"))
         with _source(base, env, local.data_root / "tls") as (resume, second_pid):
             assert root_fingerprint(tmp_path) == source
@@ -199,8 +200,7 @@ def test_recover_first_delegation_receipt_after_source_restart(
                 assert [op for op, _ in wire if op in ("submit", "status", "fetch")] == ["status"]
                 assert not started.is_set() and not (incoming / "jobs" / run).exists()
                 checked = resume("review", capsule=capsule, **dest)
-                usage_before_retry = checked["quota"]["usage"]
-                assert checked["pending_runs"] == [run] and not any(usage_before_retry.values())
+                assert checked["pending_runs"] == [run]
                 assert checked["confirmation"] == args["confirmation"]
                 args = dict(dest, capsule=capsule, run=run, confirmation=checked["confirmation"])
                 assert outgoing.read_bytes() == request and not list((plan.parent / "runs").glob("*.json"))
@@ -215,8 +215,6 @@ def test_recover_first_delegation_receipt_after_source_restart(
             assert result["state"] == "succeeded" and result["capsule_id"] == capsule
             final = resume("review", capsule=capsule, **dest)
             assert "pending_runs" not in final
-            assert final["quota"]["usage"] == dict(stored_plan_bytes=len(frozen), accepted_runs=1,
-                running=0, queued=0, reserved_steps=0, recorded_steps=3, interrupted_steps=0)
         record = cli("analysis", "result", "--capsule", capsule, "--run", run)
         assert record["steps"][0]["outputs"]["groups"] == [{"group": "杭州", "count": 2, "sum": 44, "mean": 22}]
 
@@ -238,11 +236,10 @@ def test_recover_first_delegation_receipt_after_source_restart(
     record_property("receipt_loss", json.dumps(dict(
         phase=phase, error=failure["code"], source=source, peer=pin, revision=rev, capsule=capsule,
         first_collect=missing, retry_actions=retry_ops, request_sha256=_sha(request),
-        usage_before_retry=usage_before_retry,
         source_processes=[first_pid, second_pid], pending_cli=review["pending_runs"],
         pending_https=after_restart["pending_runs"], pending_final=final.get("pending_runs", []),
         dropped=dropped, recovered=run, retry=retry["state"], collected=result["state"], actions=actions,
         cache_removed=cache_removed, peer_plan_sha256=_sha((replica / "plan.json").read_bytes()),
         peer_run_sha256=_sha(remote_record.read_bytes()),
-        usage=final["quota"]["usage"], operators=executed, plan_sha256=_sha(frozen),
+        operators=executed, plan_sha256=_sha(frozen),
         run_sha256=_sha(local_record.read_bytes()), result_sha256=record["result_sha256"])))

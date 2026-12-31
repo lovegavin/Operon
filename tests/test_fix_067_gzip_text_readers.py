@@ -12,8 +12,8 @@ from src.reader.readers.blast_tabular_reader import BlastTabularReader
 from src.reader.readers.hapmap_reader import HapmapReader
 from src.reader.readers.map_reader import MapReader
 from src.reader.readers.tped_reader import TpedReader
-from operon.file_formats import compression_extensions
-from operon.reader_selection import candidates
+from operonsi.file_formats import compression_extensions
+from operonsi.reader_selection import candidates
 
 
 def _gz(path: Path, text: str) -> Path:

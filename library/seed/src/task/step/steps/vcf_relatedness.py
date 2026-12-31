@@ -24,7 +24,7 @@ from src.task.step.steps import _vcf_utils as vcf
 
 class VcfRelatednessStep(Step):
     """KING-robust kinship matrix for the selected VCF samples."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'vcf_relatedness.parameters.json'
     definition = {
         'protocol_revision': '1.0',

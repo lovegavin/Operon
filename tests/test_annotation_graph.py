@@ -9,9 +9,9 @@ import os
 import pytest
 
 from csv_workflow import cross_system, frozen_replay, three_interfaces
-from operon import analysis
-from operon.capsules import validation
-from operon.libraries import install_library
+from operonsi import analysis
+from operonsi.capsules import validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_annotation_library as library
 from test_analysis_checkpoints import _fail_at
@@ -101,9 +101,9 @@ def _build(ws, graph, raw):
 
 def test_annotation_frozen_after_uninstall(workspace, tmp_path, record_property):
     graph, raw = graph_and_inputs()
-    terms = ("operon-annotation", "info.missing_code", "样本", "separator", "info.encoders")
+    terms = ("operonsi-annotation", "info.missing_code", "样本", "separator", "info.encoders")
     record_property("annotation_graph", frozen_replay(
-        workspace, tmp_path, library, graph, raw, graph, _check(graph), terms, "OPERON_ANNOTATION_EXPORT"))
+        workspace, tmp_path, library, graph, raw, graph, _check(graph), terms, "OPERONSI_ANNOTATION_EXPORT"))
 
 
 @pytest.mark.usefixtures("provisioned")
@@ -195,7 +195,7 @@ def test_annotation_revision_and_resume(workspace, tmp_path, monkeypatch, record
         called = _fail_at(patch, 3)
         with pytest.raises(analysis.AnalysisError) as exc:
             workspace.run(cap, retain_forms=True)
-        assert exc.value.code == "step_failed" and called[-1] == "operon-seed.to_csv"
+        assert exc.value.code == "step_failed" and called[-1] == "operonsi-seed.to_csv"
     old = exc.value.details["run_id"]
     failed = workspace.result(cap, old, include_failed=True)["record"]
     assert "result" not in failed and failed["steps"][:2] == a["steps"][:2]
@@ -215,8 +215,8 @@ def test_annotation_revision_and_resume(workspace, tmp_path, monkeypatch, record
         resumed=resumed, executed=called, replay=replay)).decode())
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_ANNOTATION_PEER"), reason="Requires a pinned opposite-system export")
+@pytest.mark.skipif(not os.getenv("OPERONSI_ANNOTATION_PEER"), reason="Requires a pinned opposite-system export")
 def test_annotation_peer(tmp_path, record_property):
     graph, raw = graph_and_inputs()
     record_property("annotation_peer", cross_system(
-        tmp_path, "OPERON_ANNOTATION_PEER", library, graph, raw, _check(graph)))
+        tmp_path, "OPERONSI_ANNOTATION_PEER", library, graph, raw, _check(graph)))

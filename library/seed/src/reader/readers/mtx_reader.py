@@ -57,7 +57,7 @@ from src.reader.readers._labels import unique_labels
 
 class MtxReader(Reader):
     """Reader for MatrixMarket .mtx files."""
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'mtx_reader.parameters.json'
     definition = {
         'protocol_revision': '1.0',

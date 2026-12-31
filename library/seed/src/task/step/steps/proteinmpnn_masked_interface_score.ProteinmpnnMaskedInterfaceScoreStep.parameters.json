@@ -22,7 +22,7 @@
       "x-ui-order": 2
     },
     "structure_path": {
-      "x-operon-path": "workflow",
+      "x-operonsi-path": "workflow",
       "type": "string",
       "title": "结构路径",
       "description": "PDB 文件路径（官方 Runner 直接读取）",
@@ -81,7 +81,7 @@
     "proteinmpnn_path": {
       "type": "string",
       "title": "ProteinMPNN 目录",
-      "description": "官方仓库路径；留空则读 OPERON_PROTEINMPNN_PATH",
+      "description": "官方仓库路径；留空则读 OPERONSI_PROTEINMPNN_PATH",
       "default": "",
       "x-ui-group": "模型",
       "x-ui-order": 2

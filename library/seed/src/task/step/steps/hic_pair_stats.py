@@ -19,7 +19,7 @@ def _file_path(artifact, operator):
 
 
 class HicPairStatsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "hic_pair_stats.parameters.json"
     definition = {
         'protocol_revision': '1.0',

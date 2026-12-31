@@ -4,10 +4,10 @@ import json
 
 import pytest
 
-from operon.cluster.executors.slurm import (CommandResult, SlurmExecutor, SlurmRecord,
+from operonsi.cluster.executors.slurm import (CommandResult, SlurmExecutor, SlurmRecord,
     SlurmResources, allocation_script, normalize, parse_records)
-from operon.cluster.executors.allocation_worker import allocation_limits
-from operon.cluster.receipts import Dispatch
+from operonsi.cluster.executors.allocation_worker import allocation_limits
+from operonsi.cluster.receipts import Dispatch
 
 
 def dispatch(handle=None):
@@ -15,7 +15,7 @@ def dispatch(handle=None):
         'memory_bytes': 200000000, 'wall_seconds': 61}, 'script_path': '/shared/attempt.sh',
         'stdout_path': '/shared/stdout.log', 'stderr_path': '/shared/stderr.log',
         'accounting_start': '2026-11-14T00:00:00'}
-    return Dispatch('command', 'attempt', 'run', 'unit', 'slurm1', 'slurm', 'operon-key',
+    return Dispatch('command', 'attempt', 'run', 'unit', 'slurm1', 'slurm', 'operonsi-key',
                     'alice', 'controller', 3, json.dumps(payload), external_handle=handle)
 
 
@@ -44,7 +44,7 @@ def test_sbatch_uses_saved_token_and_disables_requeue():
     assert receipt.external_handle == '42'
     command = transport.calls[-1]
     assert '--parsable' in command and '--no-requeue' in command
-    assert '--comment=operon:operon-key' in command and '--time=2' in command
+    assert '--comment=operonsi:operonsi-key' in command and '--time=2' in command
 
 
 def test_lost_reply_and_empty_accounting_never_resubmit():
@@ -54,14 +54,14 @@ def test_lost_reply_and_empty_accounting_never_resubmit():
     executor.probe('slurm1')
     assert executor.launch(dispatch()).phase == 'submission_unknown'
     assert executor.reconcile(dispatch()).phase == 'accounting_delay'
-    transport.queue = '42|operon:operon-key|RUNNING\n'
+    transport.queue = '42|operonsi:operonsi-key|RUNNING\n'
     assert executor.reconcile(dispatch()).external_handle == '42'
     assert sum(command[0] == 'sbatch' and '--parsable' in command for command in transport.calls) == 1
 
 
 def test_duplicate_token_and_unowned_cancel_remain_unknown():
     transport = Transport()
-    transport.queue = '42|operon:operon-key|RUNNING\n43|operon:operon-key|RUNNING\n'
+    transport.queue = '42|operonsi:operonsi-key|RUNNING\n43|operonsi:operonsi-key|RUNNING\n'
     executor = SlurmExecutor(transport)
     assert executor.reconcile(dispatch()).phase == 'duplicate_token'
     assert executor.cancel(dispatch()).phase == 'cancel_requires_owned_job_id'
@@ -71,7 +71,7 @@ def test_duplicate_token_and_unowned_cancel_remain_unknown():
 
 def test_scheduler_complete_does_not_certify_artifacts():
     transport = Transport()
-    transport.accounting = '42|operon:operon-key|COMPLETED|0:0|\n42.batch||COMPLETED|0:0|\n'
+    transport.accounting = '42|operonsi:operonsi-key|COMPLETED|0:0|\n42.batch||COMPLETED|0:0|\n'
     observed = SlurmExecutor(transport).reconcile(dispatch('42'))
     assert observed.state == 'committing' and observed.stop_confirmed
     assert not observed.evidence['artifact_committed']
@@ -83,7 +83,7 @@ def test_argument_validation_and_allocation_entrypoint():
     with pytest.raises(ValueError): SlurmResources('a', 'p', True, 1, 1)
     script = allocation_script(python='/package/python', invocation_path='/shared/invocation.json',
                                memory_bytes=100, cpu_threads=2)
-    assert 'operon.cluster.executors.allocation_worker' in script
+    assert 'operonsi.cluster.executors.allocation_worker' in script
     assert 'managed_pool' not in script and 'pip install' not in script
 
 

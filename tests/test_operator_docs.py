@@ -8,13 +8,13 @@ import zipfile
 import pytest
 
 from extension_fixtures import write_extension
-from operon.dropins import single_file_wheel
-from operon.install_targets import execution_digest, wheel_entries
-from operon.operator_docs import OperatorDocs
-from operon.plugins import PluginManager
-from operon_sdk.declarations import compile_declaration, source_declarations
+from operonsi.dropins import single_file_wheel
+from operonsi.install_targets import execution_digest, wheel_entries
+from operonsi.operator_docs import OperatorDocs
+from operonsi.plugins import PluginManager
+from operonsi_sdk.declarations import compile_declaration, source_declarations
 
-SOURCE = '''from operon_sdk import Step
+SOURCE = '''from operonsi_sdk import Step
 class Answer(Step):
     name = "lab.documented"
     description = "Return a configured answer for reproducible tests."
@@ -31,7 +31,7 @@ def extension(tmp_path, *, unsafe=False):
     write_extension(path, ('raise AssertionError("must not import")\n' if unsafe else '') + SOURCE)
     markdown = path.with_suffix('.md')
     markdown.write_text('# Answer\n\n## Purpose\n\nReturn a configured answer.\n\n## Examples\n\nUse answer=7.\n', encoding='utf-8')
-    from operon.assets.plan import build_operator_plan
+    from operonsi.assets.plan import build_operator_plan
     plan = build_operator_plan('lab.documented', [], created_at='2026-12-10T00:00:00Z')
     path.with_suffix('.asset-plan.json').write_text(json.dumps(plan), encoding='utf-8')
     return path, markdown
@@ -39,7 +39,7 @@ def extension(tmp_path, *, unsafe=False):
 
 @pytest.mark.parametrize('nested_library', [False, True])
 def test_release_history_verifies_the_actual_library_root(tmp_path, nested_library):
-    from operon.registry import maintain
+    from operonsi.registry import maintain
     from scripts.record_bundled_history import record
 
     release = tmp_path / 'verified-release'
@@ -78,7 +78,7 @@ def test_static_docs_search_lazy_sections_and_validation(tmp_path, monkeypatch):
         directory = tmp_path / 'profile'
         def state(self): return state
     docs = OperatorDocs(Manager())
-    monkeypatch.setattr('operon.operator_docs.document_bytes', lambda *args: pytest.fail('search read Markdown'))
+    monkeypatch.setattr('operonsi.operator_docs.document_bytes', lambda *args: pytest.fail('search read Markdown'))
     assert docs.search('configured')['items'][0]['id'] == 'lab.documented'
     assert 'content' not in docs.describe(['lab.documented'])['items'][0]['documentation']
     generated = docs.describe(['lab.documented'], sections=['parameters'])
@@ -105,8 +105,8 @@ def test_static_docs_search_lazy_sections_and_validation(tmp_path, monkeypatch):
 
 
 def test_documentation_loads_from_deep_install_without_importing_operator(tmp_path, monkeypatch):
-    from operon.bytecode import io_path
-    from operon.operator_docs import document_bytes
+    from operonsi.bytecode import io_path
+    from operonsi.operator_docs import document_bytes
     from types import SimpleNamespace
     source, markdown = extension(tmp_path, unsafe=True)
     descriptor = compile_declaration(source_declarations(source, 'answer')[0], tmp_path)
@@ -116,7 +116,7 @@ def test_documentation_loads_from_deep_install_without_importing_operator(tmp_pa
     io_path(deep).mkdir(parents=True)
     io_path(deep / source.name).write_bytes(source.read_bytes())
     io_path(deep / markdown.name).write_bytes(markdown.read_bytes())
-    monkeypatch.setattr('operon.library_location.source_root', lambda: deep)
+    monkeypatch.setattr('operonsi.library_location.source_root', lambda: deep)
     manager = SimpleNamespace(directory=tmp_path / 'new-profile')
     assert document_bytes(manager, {}, descriptor) == markdown.read_bytes()
 
@@ -151,8 +151,8 @@ def test_documented_wheel_checks_integrity_and_only_docs_are_nonexecuting(tmp_pa
 
 def test_markdown_identity_is_newline_independent_and_old_raw_cache_stays_valid(tmp_path):
     import hashlib
-    from operon.operator_docs import cache_document, document_bytes
-    from operon_sdk.documentation import verify_content
+    from operonsi.operator_docs import cache_document, document_bytes
+    from operonsi_sdk.documentation import verify_content
     path, markdown = extension(tmp_path)
     lf = markdown.read_text(encoding='utf-8').encode('utf-8')
     variants = [lf, lf.replace(b'\n', b'\r\n'), lf.replace(b'\n', b'\r')]
@@ -186,9 +186,9 @@ def test_generator_writes_lf_and_does_not_rewrite_authored_pages(tmp_path):
     generated = folder / 'answer.Answer.md'
     expected = generated.read_bytes()
     assert b'\r' not in expected
-    assert b'Runs in the shared Operon interpreter.' in expected
+    assert b'Runs in the shared OperonSI interpreter.' in expected
     assert not build(tmp_path, check=True)['changed']
-    generated.write_bytes(expected.replace(b'Runs in the shared Operon interpreter.', b'Outdated runtime guidance.'))
+    generated.write_bytes(expected.replace(b'Runs in the shared OperonSI interpreter.', b'Outdated runtime guidance.'))
     assert build(tmp_path, check=True)['changed'] == ['src/task/step/steps/answer.Answer.md']
     assert b'Outdated runtime guidance.' in generated.read_bytes()
     build(tmp_path)
@@ -205,7 +205,7 @@ def test_generator_writes_lf_and_does_not_rewrite_authored_pages(tmp_path):
 
 
 def test_static_compiler_reuses_one_source_identity_and_detects_midbuild_edits(tmp_path, monkeypatch):
-    import operon_sdk.declarations as declarations
+    import operonsi_sdk.declarations as declarations
     package = tmp_path / 'example'
     package.mkdir()
     path, _ = extension(package, unsafe=True)
@@ -236,9 +236,9 @@ def test_doc_only_update_reuses_environment_and_fresh_profile_runs_frozen_values
     manager = PluginManager(tmp_path / 'profile', source_root=None, manifest_only=True)
     # Installing an extension must honor metadata-first discovery too, not scan
     # every bundled source repeatedly through the global discovery function.
-    monkeypatch.setattr('operon.packages.bundled_state',
+    monkeypatch.setattr('operonsi.packages.bundled_state',
         lambda **kwargs: pytest.fail('install bypassed manager discovery policy'))
-    from operon import install_targets
+    from operonsi import install_targets
     original_install = install_targets.install
     def observed_install(active, *args, **kwargs):
         calls = []
@@ -268,7 +268,7 @@ def test_doc_only_update_reuses_environment_and_fresh_profile_runs_frozen_values
     parameter.write_text(json.dumps(parameters))
     second_wheel = single_file_wheel(path, tmp_path / 'v2')
     with monkeypatch.context() as guard:
-        guard.setattr('operon.install_targets.install', lambda *args, **kwargs: pytest.fail('doc update reinstalled environment'))
+        guard.setattr('operonsi.install_targets.install', lambda *args, **kwargs: pytest.fail('doc update reinstalled environment'))
         second = manager.install(second_wheel)
     assert second['code_paths'] == old_paths
     assert next(d for d in second['descriptors'] if d['id'] == 'lab.documented')['parameters_schema']['properties']['answer']['default'] == 99
@@ -283,13 +283,13 @@ def test_doc_only_update_reuses_environment_and_fresh_profile_runs_frozen_values
     assert state['generation'] == fresh.state()['generation']
     _, summary = run_worker(fresh, state, tmp_path / 'run', {},
                             [{'name': 'lab.documented', 'inputs': [], 'params': pinned.nodes[0].params}])
-    from operon.bytecode import io_path
+    from operonsi.bytecode import io_path
     output = json.loads(io_path(tmp_path / 'run/output' / summary['steps'][0]['export_path']).read_text())
     assert output == {'answer': 42}
 
 
 def test_sdk_scaffold_ships_markdown_and_testable_example(tmp_path):
-    from operon.developer import scaffold, check_source
+    from operonsi.developer import scaffold, check_source
     project = tmp_path / 'scale_example'
     scaffold(project)
     descriptor = check_source(project)['descriptors'][0]
@@ -310,8 +310,8 @@ def test_cold_profile_search_and_docs_import_no_implementations(tmp_path):
     root = Path(__file__).resolve().parents[1]
     code = '''import json,sys
 from pathlib import Path
-from operon.plugins import PluginManager
-from operon.operator_docs import OperatorDocs
+from operonsi.plugins import PluginManager
+from operonsi.operator_docs import OperatorDocs
 docs=OperatorDocs(PluginManager(Path(sys.argv[1])))
 found=docs.search("pca")
 assert any(item["id"]=="pca" for item in found["items"])
@@ -332,9 +332,9 @@ print(json.dumps({"ok":True,"generation":found["generation"]}))
 
 def test_long_profile_paths_keep_docs_cache_and_source_snapshots_usable(tmp_path):
     import hashlib
-    from operon.bytecode import filesystem_path
-    from operon.dropins import snapshot
-    from operon.operator_docs import cache_document, document_bytes
+    from operonsi.bytecode import filesystem_path
+    from operonsi.dropins import snapshot
+    from operonsi.operator_docs import cache_document, document_bytes
     deep = tmp_path / ('profile-' + 'a' * 70) / ('revision-' + 'b' * 70)
     def io_path(path):
         return Path(filesystem_path(path, resolve=False))
@@ -360,19 +360,19 @@ def test_long_profile_paths_keep_docs_cache_and_source_snapshots_usable(tmp_path
 
     # Library transport must also handle deep destination paths, including its
     # temporary extraction/rebuild tree, without shortening authored filenames.
-    from operon.library_bundle import build_bundle, unpack_bundle
+    from operonsi.library_bundle import build_bundle, unpack_bundle
     seed = tmp_path / 'library-seed'
     operators = seed / 'src/task/step/steps'
     operators.mkdir(parents=True)
     (seed / 'src/reader/readers').mkdir(parents=True)
-    (seed / 'operon').mkdir()
-    (seed / 'operon/builtin_packages.json').write_text('{"packages":[]}', encoding='utf-8')
+    (seed / 'operonsi').mkdir()
+    (seed / 'operonsi/builtin_packages.json').write_text('{"packages":[]}', encoding='utf-8')
     implementation, _ = extension(operators)
     implementation.write_text(implementation.read_text().replace('class Answer(Step):',
         'class Answer(Step):\n    provider = "lab-docs"'), encoding='utf-8')
     # Exercise the host gate and long paths independently with a synthetic plugin.
     incompatible = build_bundle(seed, deep / 'bundles', '1.0.0')['bundle']
-    with pytest.raises(ValueError, match="Library requires Operon"):
+    with pytest.raises(ValueError, match="Library requires OperonSI"):
         unpack_bundle(Path(incompatible), deep / 'rejected')
     bundle = build_bundle(seed, deep / 'compatible', '1.0.0', minimum_application='1.0.0')['bundle']
     extracted = deep / 'extracted'
@@ -392,7 +392,7 @@ def test_long_profile_paths_keep_docs_cache_and_source_snapshots_usable(tmp_path
 
 def test_cache_state_aggregates_skipped_documents(tmp_path, caplog, monkeypatch):
     """A library-wide drift must be one startup warning, not one per operator."""
-    import operon.operator_docs as docs
+    import operonsi.operator_docs as docs
 
     class Manager:
         directory = tmp_path / 'profile'

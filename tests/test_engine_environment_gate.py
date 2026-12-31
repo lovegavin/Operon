@@ -3,17 +3,17 @@ import os
 
 import pytest
 
-from operon.documents import CommandError
-from operon.engine.environment import EnvironmentBusy, EnvironmentGuard, EnvironmentGuardError
-from operon.engine.facade import owner_identity
-from operon.engine.supervisor import identity_for_pid
+from operonsi.documents import CommandError
+from operonsi.engine.environment import EnvironmentBusy, EnvironmentGuard, EnvironmentGuardError
+from operonsi.engine.facade import owner_identity
+from operonsi.engine.supervisor import identity_for_pid
 from src.web.models import Graph
 
 
 def test_selected_interpreter_identity_is_independent_of_manager_prefix(tmp_path, monkeypatch):
     import subprocess
     import sys
-    from operon.engine.environment import environment_identity
+    from operonsi.engine.environment import environment_identity
     original = environment_identity(sys.executable)
     monkeypatch.setattr(sys, 'prefix', str(tmp_path / 'another-manager'))
     assert environment_identity(sys.executable) == original
@@ -80,7 +80,7 @@ def service(tmp_path, monkeypatch):
     monkeypatch.setattr(module, 'HostAdmission',
                         lambda path: HostAdmission(path, available_bytes=2048 * MIB, cpu_threads=2))
     gate = tmp_path / 'environment-gate.json'
-    monkeypatch.setenv('OPERON_ENVIRONMENT_GATE', str(gate))
+    monkeypatch.setenv('OPERONSI_ENVIRONMENT_GATE', str(gate))
     code = tmp_path / 'code'
     code.mkdir()
     settings = Settings(tmp_path, tmp_path / 's', tmp_path / 'ui', testing=True, code_root=code)
@@ -113,7 +113,7 @@ def test_archived_status_does_not_release_a_verified_live_lease(service):
 def test_readiness_repair_is_blocked_while_a_job_holds_the_gate(service):
     result, gate = service
     from types import SimpleNamespace
-    from operon.readiness import ReadinessService
+    from operonsi.readiness import ReadinessService
     token = result.environment_guard.begin(owner=result.owner, kind='test')
     try:
         with pytest.raises(CommandError) as error:
@@ -139,7 +139,7 @@ def test_legacy_work_cannot_take_the_gate_even_after_maintenance(service):
 
 
 def test_different_environment_identities_do_not_block_each_other(tmp_path):
-    from operon.engine.environment import EnvironmentGuard, EnvironmentBusy
+    from operonsi.engine.environment import EnvironmentGuard, EnvironmentBusy
     guard = EnvironmentGuard(tmp_path / 'gate.json')
     first = guard.begin(owner={'pid': os.getpid(), 'created': __import__('psutil').Process().create_time()},
                         kind='repair', environment='env-a')

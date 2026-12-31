@@ -5,14 +5,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.contracts.base import ContractError
-from operon.engine.artifacts import ArtifactCommitter
-from operon.engine.contracts import BusyError, StaleRevisionError
-from operon.engine.executor import ExecutionResult
-from operon.engine.fs import atomic_json
-from operon.engine.retention import RetentionManager
-from operon.execution.codecs import file_reference
-from operon.export.resume import attach_verified_resume
+from operonsi.contracts.base import ContractError
+from operonsi.engine.artifacts import ArtifactCommitter
+from operonsi.engine.contracts import BusyError, StaleRevisionError
+from operonsi.engine.executor import ExecutionResult
+from operonsi.engine.fs import atomic_json
+from operonsi.engine.retention import RetentionManager
+from operonsi.execution.codecs import file_reference
+from operonsi.export.resume import attach_verified_resume
 from test_engine_pool import FakeExecutor, make
 
 

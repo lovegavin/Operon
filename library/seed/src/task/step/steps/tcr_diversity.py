@@ -1,4 +1,4 @@
-"""Operon operator tcr_diversity."""
+"""OperonSI operator tcr_diversity."""
 import numpy as np
 from src.core import Form
 from src.task.step.base import Step

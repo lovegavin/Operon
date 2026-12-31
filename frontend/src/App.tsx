@@ -612,7 +612,7 @@ function Studio() {
       if (!duplicate) {
         try {const text = await navigator.clipboard.readText(); if(isFragmentText(text)) fragment = parseFragment(text);} catch { /* use internal clipboard */ }
       }
-      if (!fragment?.nodes.length) return notify(t("剪贴板中没有 Operon 节点。"));
+      if (!fragment?.nodes.length) return notify(t("剪贴板中没有 OperonSI 节点。"));
       if (page !== activeIdRef.current) return;
       const value = pasteFragment(graphRef.current, fragment, anchor); commit(value.graph); setSelection(value.ids); setSelected(value.ids[0] || null); setSelectedEdges([]);
       setContextMenu(null);
@@ -668,8 +668,8 @@ function Studio() {
   }, []);
   useEffect(() => {
     const unauthorized = () => setLoginRequired(true);
-    window.addEventListener("operon:unauthorized", unauthorized);
-    return () => window.removeEventListener("operon:unauthorized", unauthorized);
+    window.addEventListener("operonsi:unauthorized", unauthorized);
+    return () => window.removeEventListener("operonsi:unauthorized", unauthorized);
   }, []);
   useEffect(() => {
     if (!bootstrap) return;
@@ -1288,7 +1288,7 @@ function Studio() {
         <div className="brand-mark">
           <Dna size={31} />
         </div>
-        <h1>Operon</h1>
+        <h1>OperonSI</h1>
         <p>{bootError || t("正在连接本地工作台…")}</p>
         {bootError ? (
           <button className="primary-button" onClick={() => void load()}>{t("重新连接")}</button>
@@ -1316,7 +1316,7 @@ function Studio() {
           </div>
           <div>
             <strong>
-              Operon
+              OperonSI
             </strong>
           </div>
         </div>
@@ -1497,7 +1497,7 @@ function Studio() {
             disabled={busy}
             draggable={!busy}
             onDragStart={(e) => {
-              e.dataTransfer.setData("application/operon", "source");
+              e.dataTransfer.setData("application/operonsi", "source");
               e.dataTransfer.effectAllowed = "move";
             }}
             onClick={() => add()}
@@ -1513,7 +1513,7 @@ function Studio() {
               {filteredReaders.map(reader => <button key={reader.id} className="operator-item reader-item"
                 title={[reader.description, reader.extensions.join(' · '), targetPlatformWarning(reader.supported_systems, graph, servers, bootstrap.system)].filter(Boolean).join('\n')}
                 disabled={busy} draggable={!busy} onClick={() => add(`reader:${reader.id}`)}
-                onDragStart={event => {event.dataTransfer.setData('application/operon', `reader:${reader.id}`); event.dataTransfer.effectAllowed = 'move';}}>
+                onDragStart={event => {event.dataTransfer.setData('application/operonsi', `reader:${reader.id}`); event.dataTransfer.effectAllowed = 'move';}}>
                 <span className="operator-icon"><OperatorArtwork spec={{...reader, icon: reader.icon || 'Database'}} size={18}/></span>
                 <span><strong>{reader.title || reader.id}</strong>
                   {supportedPlatformLabel(reader.supported_systems) && <span className="platform-badge" title={t("支持的运行环境")}>{supportedPlatformLabel(reader.supported_systems)}</span>}
@@ -1526,7 +1526,7 @@ function Studio() {
               </button>}
               {routes.filter(route => route.name.toLowerCase().includes(search.toLowerCase())).map(route => <button key={route.id} className={`operator-item route-item ${libraryState.disabled.includes(route.id) ? "is-library-disabled" : ""}`} title={t("{v0} · 右键管理", {v0: routeSpec(route).description})} disabled={busy} aria-disabled={libraryState.disabled.includes(route.id)} draggable={!busy && !libraryState.disabled.includes(route.id)}
                 onClick={() => add(route.id)} onContextMenu={event => {event.preventDefault(); setContextMenu({x: event.clientX, y: event.clientY, route, libraryKey: route.id});}}
-                onDragStart={event => {event.dataTransfer.setData("application/operon", route.id); event.dataTransfer.effectAllowed = "move";}}>
+                onDragStart={event => {event.dataTransfer.setData("application/operonsi", route.id); event.dataTransfer.effectAllowed = "move";}}>
                 <span className="operator-icon"><Stack size={18}/></span><span><strong>{route.name}</strong><small>{libraryState.disabled.includes(route.id) ? t("已禁用 · ") : ""}{route.graph.interface?.inputs.length} → {route.graph.interface?.outputs.length} · v{route.version}</small></span><Plus className="add-hint" size={14}/>
               </button>)}
             </LibrarySection>}
@@ -1545,7 +1545,7 @@ function Studio() {
                       onContextMenu={event => {event.preventDefault(); setContextMenu({x: event.clientX, y: event.clientY, libraryKey: spec.id});}}
                       onDragStart={(e) => {
                         e.dataTransfer.setData(
-                          "application/operon",
+                          "application/operonsi",
                           spec.id,
                         );
                         e.dataTransfer.effectAllowed = "move";
@@ -1586,7 +1586,7 @@ function Studio() {
             }}
             onDrop={(event) => {
               event.preventDefault();
-              const type = event.dataTransfer.getData("application/operon") || event.dataTransfer.getData("application/operon");
+              const type = event.dataTransfer.getData("application/operonsi") || event.dataTransfer.getData("application/operonsi");
               const position = flow.screenToFlowPosition({x: event.clientX, y: event.clientY});
               if (type) add(type === "source" ? undefined : type, position);
               else if (event.dataTransfer.files.length) void dropFiles(Array.from(event.dataTransfer.files), position);
@@ -1754,7 +1754,7 @@ function Studio() {
               }}
             >
               <Background
-                id="operon-grid-fine"
+                id="operonsi-grid-fine"
                 bgColor="transparent"
                 variant={BackgroundVariant.Lines}
                 gap={24}
@@ -1762,7 +1762,7 @@ function Studio() {
                 color="var(--grid-fine)"
               />
               <Background
-                id="operon-grid-major"
+                id="operonsi-grid-major"
                 bgColor="transparent"
                 variant={BackgroundVariant.Lines}
                 gap={120}
@@ -1923,7 +1923,7 @@ function Studio() {
           <span className="meta-dot" />
           {order.length}{t("个算子")}</span>
         <span title={bootstrap?.studio?.build ? `build ${bootstrap.studio.build}` : undefined}>
-          Operon <span className="mono">{bootstrap?.studio?.display || studioVersion}</span>
+          OperonSI <span className="mono">{bootstrap?.studio?.display || studioVersion}</span>
         </span>
       </footer>
       {contextMenu && <>

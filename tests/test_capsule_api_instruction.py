@@ -9,10 +9,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 import pytest
 
-from operon.capsule import cli
-from operon.capsule.errors import CapsuleError
-from operon.capsule.identity import make_identity, write_identity
-from operon.remote.runtime import RemoteJobLedger
+from operonsi.capsule import cli
+from operonsi.capsule.errors import CapsuleError
+from operonsi.capsule.identity import make_identity, write_identity
+from operonsi.remote.runtime import RemoteJobLedger
 from src.web.capsule_api import mount_capsules
 from src.web.remote_capsule_api import mount_remote_capsules
 

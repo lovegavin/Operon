@@ -120,7 +120,7 @@ def occupancy_rows(
 
 
 class StructureMdHbondOccupancyStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_md_hbond_occupancy.StructureMdHbondOccupancyStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

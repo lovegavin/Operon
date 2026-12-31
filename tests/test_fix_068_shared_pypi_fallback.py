@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import operon.library_install as library_install
+import operonsi.library_install as library_install
 
 
 class _Done:

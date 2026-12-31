@@ -1,227 +1,256 @@
-"""Failure and permission cases for SSH workspace commands, independent of host availability."""
+"""Live URL workspace boundaries under docs/protocol/{remote-connection,identity,security}.md."""
 
-import io
+import asyncio
 import json
 import subprocess
+import sys
 
+import httpx
 import pytest
-from fastapi.testclient import TestClient
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
 
-from operon import analysis, mcp_server, root_cli, root_remote, workspace_actions
-from operon.accounts import Accounts
-from operon.analysis_files import directory
-from operon.root_state import root_fingerprint
-from src.web.v0 import create_app
+from operonsi import root_remote
+from operonsi.accounts import Accounts
+from test_studio_analysis_live import _studio_ca
+from test_workspace_contract_review import Gateway, active_gateway, build_personal_example, site
 
 
-PRIVATE = "test-input-must-remain-on-server"
-PIN = "root:" + "b" * 32
-DEST = {"expected_account": "worker", "expected_root_id": PIN}
-TARGET = {"target": "lab", **DEST}
+PRIVATE = "private-payload-for-its-creator-only"
+PATH = "~/data/only-here.txt"
+RETIRED = {
+    "remote.exec", "remote.add", "remote.login", "remote.connect", "remote.show", "remote.use",
+    "workspace.files", "workspace.run", "workspace.build", "workspace.submit", "workspace.export",
+    "workspace.save", "analysis.delegate", "analysis.collect", "analysis.review", "analysis.cancel-remote",
+    "analysis.build", "analysis.import-csv", "analysis.stage-file", "analysis.link",
+}
 
 
 @pytest.fixture
-def peer(tmp_path):
-    root = tmp_path / "destination"
+def separate_root(tmp_path):
+    root = tmp_path / "other-installation"
     accounts = Accounts(root / "data", root / "secrets")
-    owner = accounts.create("worker", "agent")["account"]
-    app = root_cli.RootApp(root)
-    app.remote_adapter.local_root_id()
-    inputs = directory(analysis.Workspace(accounts.data_root, owner))
-    inputs.mkdir(parents=True)
-    (inputs / "private.csv").write_text("key,value\n" + PRIVATE + ",1\n", encoding="utf-8")
-    token = accounts.issue_remote_session("worker")["session_token"]
-    params = dict(remote_session=token, expected_root_id=root_fingerprint(root),
-                  expected_account="worker", arguments={})
-
-    def call(method="workspace.files", raw=None, **overrides):
-        request = {"method": method, "params": {**params, **overrides}}
-        app.stdin = io.StringIO(raw if raw is not None else json.dumps(request))
-        app.stdout, app.stderr = io.StringIO(), io.StringIO()
-        assert app.cmd_remote_exec(None) == 0 and not app.stderr.getvalue()
-        text = app.stdout.getvalue()
-        assert token not in text and PRIVATE not in text and str(root) not in text
-        return json.loads(text)
-
-    return app, call, token
+    accounts.mint_bootstrap_token()
+    owner = accounts.bootstrap("owner")
+    with active_gateway(root) as client:
+        yield Gateway(root, accounts, client, owner)
 
 
-def test_endpoint_checks_exact_identity_arguments_and_session_before_access(peer):
-    app, call, token = peer
-    meta = call()["result"]
-    assert meta["root_id"] == root_fingerprint(app.root)
-    assert meta["account"] == "worker" and meta["data"]["files"][0]["path"] == "private.csv"
-    for fields, code in [
-        ({"remote_session": None}, "invalid_request"),
-        ({"remote_session": "not-signed-in"}, "remote_session_invalid"),
-        ({"expected_account": "other"}, "remote_target_changed"),
-        ({"expected_root_id": PIN}, "remote_target_changed"),
-        ({"file": PRIVATE}, "invalid_request"),
-        ({"arguments": {"path": "../"}}, "invalid_argument"),
-        ({"arguments": {"contents": PRIVATE}}, "invalid_argument"),
-    ]:
-        reply = call(**fields)
-        assert not reply["ok"] and reply["error"]["code"] == code and "result" not in reply
-    assert call("workspace.run")["error"]["code"] == "remote_method_forbidden"
-    assert call("workspace.export", arguments={"run": 7, "capsule": PRIVATE})["error"]["code"] == "invalid_argument"
-    assert call(raw='{"method":"root.info","method":"workspace.list"}')["error"]["code"] == "invalid_request"
-    assert call(raw='{"method":"root.info","extra":{}}')["error"]["code"] == "invalid_request"
-    app.accounts.revoke_remote_session(token)
-    assert call()["error"]["code"] == "remote_session_revoked"
+@pytest.fixture
+def no_delegation(monkeypatch):
+    calls = []
+
+    def forbidden(*args, **kwargs):
+        calls.append("attempted")
+        raise AssertionError("A URL operation attempted to use a peer")
+
+    for name in ("get", "compute", "execute", "_exchange"):
+        monkeypatch.setattr(root_remote.RemoteAdapter, name, forbidden)
+    yield
+    assert not calls
 
 
-@pytest.mark.parametrize("event,expected", [
-    ("revoked", "remote_session_revoked"), ("disabled", "remote_session_invalid"),
-    ("new_root", "remote_target_changed"), ("interrupted", "remote_internal_error"),
-])
-def test_workspace_rechecks_destination_before_returning_metadata(peer, monkeypatch, event, expected):
-    app, call, token = peer
-    actual = workspace_actions.perform
+def issued(site, kind, scope="@all", *, actor=None):
+    key = site.call(kind + "-token.issue", auth=actor, scope=scope)["key"]
+    return site.headers(key)
 
-    def interrupt(*args, **kwargs):
-        result = actual(*args, **kwargs)
-        assert result["files"]
+
+def assert_private(reply):
+    assert PRIVATE not in reply.text and "only-here.txt" not in reply.text
+    assert "result" not in reply.json()
+
+
+def check_tools(site, auth, denied, *, access=True):
+    async def verify():
+        async with httpx.AsyncClient(headers=auth, trust_env=False, verify=_studio_ca(site.root)) as web:
+            async with streamable_http_client(str(site.client.base_url.join("/mcp")), http_client=web) as transport:
+                async with ClientSession(*transport[:2]) as mcp:
+                    await mcp.initialize()
+                    tools = {tool.name for tool in (await mcp.list_tools()).tools}
+                    assert ("workspace__list" in tools) is access
+                    if access:
+                        reply = await mcp.call_tool("workspace__list", {"path": "~/data/"})
+                        assert not reply.isError
+                        assert json.loads(reply.content[0].text)["path"].rstrip("/") == "~/data"
+                    for command, args in denied:
+                        name = command.replace(".", "__").replace("-", "_")
+                        if command in RETIRED or not access:
+                            assert name not in tools
+                        reply = await mcp.call_tool(name, args)
+                        assert reply.isError, command
+                        assert PRIVATE not in str(reply.content)
+    asyncio.run(verify())
+
+
+def test_no_url_surface_delegates_or_reuses_a_saved_peer(site, separate_root, no_delegation):
+    peer = separate_root
+    assert peer.upload("only-here.txt", PRIVATE.encode()).status_code == 201
+    before = peer.usage()
+    target = {"target": str(peer.client.base_url), "expected_account": "alice", "expected_root_id": "root:" + "b" * 32}
+    commands = [(name, target) for name in sorted(RETIRED)]
+    for actor in (site.alice, site.owner):
+        api = issued(site, "api", actor=actor)
+        for auth in (actor, api):
+            response = site.client.get("/api/catalog", headers=auth).raise_for_status()
+            ids = {item["id"] for item in response.json()["commands"]}
+            assert {"workspace.list", "analysis.submit", "transfer.start"} <= ids
+            assert not RETIRED & ids and not any(name.startswith("remote.") for name in ids)
+            for command, fields in commands:
+                reply = site.request(command, auth=auth, **fields)
+                assert reply.status_code == 404 and reply.json()["error"]["code"] == "unknown_command"
+                assert_private(reply)
+        check_tools(site, issued(site, "mcp", actor=actor), commands)
+
+    assert site.cli("workspace", "list", "--args", '{"path":"~/data/"}')["result"]["entries"] == []
+    for name in ("remote.exec", "workspace.files", "workspace.submit", "analysis.delegate"):
+        reply = subprocess.run(
+            [sys.executable, "-B", "-X", "utf8", "-m", "operonsi.entry", "--url", str(site.client.base_url),
+             "--ca-file", str(site.root / "data/OperonSI-Trust.cer"), "--user", "owner", "--password-stdin",
+             *name.split("."), "--args", json.dumps(target)],
+            input=site.password + "\n", capture_output=True, encoding="utf-8", timeout=30,
+        )
+        assert reply.returncode == 3 and not reply.stdout
+        assert json.loads(reply.stderr)["error"]["code"] == "unknown_command"
+        assert PRIVATE not in reply.stderr
+    assert peer.usage() == before
+    assert not site.call("capsule.receipts")["items"] and not peer.call("capsule.receipts")["items"]
+    assert not (site.workspace / "data/only-here.txt").exists()
+
+
+def test_two_services_with_same_login_and_path_keep_credentials_and_bytes_separate(site, separate_root):
+    peer = separate_root
+    assert site.upload("only-here.txt", PRIVATE.encode()).status_code == 201
+    assert peer.upload("only-here.txt", b"public-example").status_code == 201
+    for source, other, expected in ((site, peer, PRIVATE), (peer, site, "public-example")):
+        api = issued(source, "api", "workspace.text,workspace.list")
+        mcp = issued(source, "mcp")
+        for auth in (source.alice, api):
+            assert source.call("workspace.text", auth=auth, path=PATH)["text"] == expected
+            denied = other.request("workspace.text", auth=auth, path=PATH)
+            assert denied.status_code == 401
+            assert_private(denied)
+            assert other.download(PATH, auth).status_code == 401
+        assert other.client.post("/mcp", headers=mcp, json={}).status_code == 401
+        assert source.mcp("workspace__text", path=PATH)["text"] == expected
+        assert source.cli("workspace", "text", "--args", json.dumps({"path": PATH}))["result"]["text"] == expected
+        for auth in (source.owner, source.create("bob")):
+            assert source.call("workspace.list", auth=auth, path="~/data/")["entries"] == []
+            absent = source.request("workspace.text", auth=auth, path=PATH)
+            assert absent.status_code == 404
+            assert_private(absent)
+        assert source.usage()["downloaded_bytes"] == 4 * len(expected)
+
+
+@pytest.mark.parametrize("event", ["revoked", "disabled", "recreated", "password", "interrupted"])
+def test_workspace_rechecks_identity_before_delivering_text(site, monkeypatch, event):
+    from src.web.v0 import workspace_manager
+
+    assert site.upload("only-here.txt", PRIVATE.encode()).status_code == 201
+    key = site.call("api-token.issue", scope="workspace.text")
+    auth = site.headers(key["key"])
+    charge = workspace_manager.charge
+    observed = []
+
+    def change_after_read(ws, direction, count, shared, verify):
+        assert direction == "download" and count == len(PRIVATE) and not shared
+        observed.append(ws.created_at)
         if event == "revoked":
-            app.accounts.revoke_remote_session(token)
+            site.accounts.revoke_mcp_key(key["key_id"], kind="api")
         elif event == "disabled":
-            app.accounts.disable("worker")
-        elif event == "new_root":
-            (app.data / "root_id").write_text("a" * 64, encoding="ascii")
+            site.accounts.disable("alice")
+        elif event == "recreated":
+            site.accounts.delete("alice")
+            site.accounts.create("alice", password="alice-Test-12345")
+        elif event == "password":
+            site.accounts.change_password("alice", "alice-Test-12345", "Changed-Test-12345")
         else:
-            raise RuntimeError(PRIVATE)
-        return result
+            raise OSError(PRIVATE)
+        return charge(ws, direction, count, shared, verify)
 
-    monkeypatch.setattr(workspace_actions, "perform", interrupt)
-    reply = call()
-    assert not reply["ok"] and "result" not in reply and "private.csv" not in json.dumps(reply)
-    assert reply["error"]["code"] == expected
-
-
-def test_no_implicit_mcp_grant_and_no_inline_inputs_on_any_bridge(tmp_path, monkeypatch):
-    accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
-    accounts.create("alice", "agent", password="Synthetic-Test-123")
-    denied = ("@analysis", "@results", "analysis.*,remote.*", "*.list,*.files,workspace.*", "remote.check")
-    for scope in denied:
-        key = accounts.issue_mcp_key("alice", scope=scope)["key"]
-        public = mcp_server.tool_definitions(account=accounts.verify_mcp_key(key))
-        assert not any(item.name.startswith("workspace__") for item in public)
-        result = mcp_server.dispatch_tool(tmp_path, key, "workspace.files", TARGET)
-        assert result["error"]["code"] == "scope_denied"
-
-    def forbidden(*args, **kwargs):
-        pytest.fail("No saved profile or transport should be used")
-
-    monkeypatch.setattr(root_remote.RemoteAdapter, "get", forbidden)
-    key = accounts.issue_mcp_key("alice", scope="workspace.build,workspace.inspect,workspace.save,workspace.submit")["key"]
-    token = accounts.issue_local_session("alice", source="local", channel="cli")["token"]
-    with TestClient(create_app(tmp_path)) as client:
-        for command, fields, code in [
-            ("build", {"revision": "0" * 64, "files": {"csv": PRIVATE}}, "invalid_inputs"),
-            ("inspect", {"path": "../private.csv"}, "invalid_argument"),
-            ("save", {"graph": '{"graph_id":"a","csv":"private"}'}, "invalid_graph"),
-            ("build", {"revision": "0" * 64, "files": PRIVATE}, None),
-            ("save", {"graph": "{}", "create_only": 1}, None),
-            *(("submit", {"capsule": "cap_" + "0" * 64, "request_id": "one", "retain_forms": value}, None)
-              for value in (0, 1, "true", "false", None, [], {})),
-        ]:
-            args = {**TARGET, **fields}
-            result = mcp_server.dispatch_tool(tmp_path, key, "workspace." + command, args)
-            assert result["error"]["code"] == (code or "invalid_arguments")
-            assert PRIVATE not in json.dumps(result)
-            response = client.post("/api/execute", headers={"Authorization": "Bearer " + token},
-                                   json={"command": "workspace." + command, "args": args})
-            assert response.status_code == (200 if code else 400)
-            assert response.json()["error"]["code"] == (code or "invalid_argument")
-            assert PRIVATE not in response.text
-    for path in (tmp_path / "data").rglob("*.json"):
-        assert PRIVATE.encode() not in path.read_bytes()
+    monkeypatch.setattr(workspace_manager, "charge", change_after_read)
+    reply = site.request("workspace.text", auth=site.alice if event == "password" else auth, path=PATH)
+    assert observed == [site.ws.created_at]
+    assert reply.status_code == (409 if event == "interrupted" else 401)
+    assert_private(reply)
+    if event == "recreated":
+        login = site.login("alice", "alice-Test-12345")
+        assert site.usage(login)["created_at"] != observed[0]
+        assert site.download(PATH, login).status_code == 404
+    if event in ("revoked", "interrupted"):
+        assert site.usage()["downloaded_bytes"] == 0
+        assert site.download(PATH).content == PRIVATE.encode()
 
 
-def test_submit_omits_disabled_audit_and_requires_exact_peer_confirmation(tmp_path, monkeypatch):
-    adapter = root_remote.RemoteAdapter(tmp_path, tmp_path / "data", actor="alice")
-    profile = {"name": "lab", "channel": "ssh", "root_id": PIN, "account": "worker"}
-    monkeypatch.setattr(adapter, "get", lambda name: profile)
-    monkeypatch.setattr(adapter, "_session_for", lambda view: "synthetic-test-session")
-    monkeypatch.setattr(adapter, "_verify_destination", lambda *args, **kwargs: None)
-    args = {"capsule": "cap_" + "0" * 64, "request_id": "once"}
-    receipt = {"capsule_id": args["capsule"], "run_id": "run_" + "f" * 32, "state": "queued"}
-    sent = []
-
-    def exchange(view, method, params, wait):
-        assert method == "workspace.submit"
-        sent.append(params["arguments"])
-        return {"root_id": PIN, "account": "worker", "data": dict(receipt)}
-
-    monkeypatch.setattr(adapter, "_exchange", exchange)
-    audit = dict(args, retain_forms=True)
-    off = dict(args, retain_forms=False)
-    assert adapter.workspace("lab", "submit", args, **DEST) == receipt
-    assert adapter.workspace("lab", "submit", off, **DEST) == receipt
-    assert off["retain_forms"] is False and sent == [args, args]
-    with pytest.raises(root_remote.RemoteError) as caught:
-        adapter.workspace("lab", "submit", audit, **DEST)
-    assert caught.value.code == "remote_protocol_error" and sent[-1] == audit
-    receipt["retain_forms"] = True
-    assert adapter.workspace("lab", "submit", audit, **DEST) == receipt
-    with pytest.raises(root_remote.RemoteError) as caught:
-        adapter.workspace("lab", "submit", off, **DEST)
-    assert caught.value.code == "remote_protocol_error" and sent[-1] == args
-
-
-def test_no_generic_dispatch_or_browser_and_loopback_fallback(tmp_path, monkeypatch):
-    adapter = root_remote.RemoteAdapter(tmp_path, tmp_path / "data", actor="alice")
-
-    def forbidden(*args, **kwargs):
-        pytest.fail("Wrong transport was invoked")
-
-    monkeypatch.setattr(adapter, "_exchange", forbidden)
-    for channel in ("loopback", "https", "vpn"):
-        monkeypatch.setattr(adapter, "get", lambda name: {"name": name, "channel": channel})
-        with pytest.raises(root_remote.RemoteError) as caught:
-            adapter.workspace("lab", "files", {}, **DEST)
-        assert caught.value.code == "remote_unsupported_channel"
-    for channel in ("loopback", "ssh"):
-        with pytest.raises(root_remote.RemoteError) as caught:
-            adapter.execute({"channel": channel, "name": "lab"}, "workspace.files", {})
-        assert caught.value.code == "remote_method_forbidden"
-
-
-@pytest.mark.parametrize("change, code", [
-    ("root", "remote_target_changed"), ("account", "remote_target_changed"),
-    ("extra", "remote_protocol_error"), ("body", "remote_protocol_error"),
-    ("error", "remote_protocol_error"), ("duplicate", "remote_unreachable"),
-    ("exit", "remote_unreachable"), ("encoding", "remote_unreachable"),
+@pytest.mark.parametrize("field", [
+    "target", "expected_account", "expected_root_id", "remote_session", "username", "role", "files", "contents",
 ])
-def test_invalid_peer_responses_cannot_reach_the_caller(tmp_path, monkeypatch, change, code):
-    adapter = root_remote.RemoteAdapter(tmp_path, tmp_path / "data", actor="alice")
-    profile = dict(name="lab", channel="ssh", ssh_host="lab.invalid", root_id=PIN,
-                   account="worker", last_connected="2026-01-01", session_saved=True,
-                   session_expires_at="2099-01-01T00:00:00Z")
-    monkeypatch.setattr(adapter, "get", lambda name: profile)
-    monkeypatch.setattr(adapter, "_session_for", lambda view: "synthetic-test-session")
-    data = {"files": [], "directories": []}
-    result = {"root_id": PIN, "account": "worker", "data": data}
-    reply = {"ok": True, "result": result}
-    if change in ("root", "account"):
-        result["root_id" if change == "root" else "account"] = PRIVATE
-    if change in ("extra", "body"):
-        (result if change == "extra" else data)["raw"] = PRIVATE
-    if change == "error":
-        reply = {"ok": False, "error": {"code": PRIVATE, "message": PRIVATE, "details": PRIVATE}}
+def test_workspace_requests_cannot_select_a_peer_or_supply_identity(site, no_delegation, field):
+    assert site.upload("only-here.txt", PRIVATE.encode()).status_code == 201
+    api = issued(site, "api", "workspace.list")
+    before = site.usage()
+    params = {"path": "~/data/", field: "owner"}
+    for auth in (site.alice, api):
+        reply = site.request("workspace.list", auth=auth, **params)
+        assert reply.status_code == 400 and reply.json()["error"]["code"] == "invalid_argument"
+        assert_private(reply)
+        entries = site.call("workspace.list", auth=auth, path="~/data/")["entries"]
+        assert [entry["name"] for entry in entries] == ["only-here.txt"]
+        assert PRIVATE not in json.dumps(entries)
+    check_tools(site, issued(site, "mcp", "workspace.list"), [("workspace.list", params)])
+    assert site.usage() == before
 
-    def corrupt(command, *, input, **kwargs):
-        if json.loads(input)["method"] == "root.info":
-            raw = json.dumps({"ok": True, "result": {"root_id": PIN}}).encode()
-            return subprocess.CompletedProcess(command, 0, raw, b"")
-        raw = json.dumps(reply).encode()
-        if change == "duplicate":
-            raw = b'{"ok": false,' + raw[1:]
-        if change == "encoding":
-            raw = b"\xff" + raw
-        return subprocess.CompletedProcess(command, int(change == "exit"), raw, PRIVATE.encode())
 
-    monkeypatch.setattr(subprocess, "run", corrupt)
-    with pytest.raises(root_remote.RemoteError) as caught:
-        adapter.workspace("lab", "files", {}, **DEST)
-    error = caught.value
-    assert error.code == code and PRIVATE not in str(error) and error.details is None
+def test_workspace_credentials_need_explicit_scope_and_cannot_supply_inline_inputs(site, no_delegation):
+    assert site.upload("only-here.txt", PRIVATE.encode()).status_code == 201
+    for scope in ("@analysis", "@results", "analysis.list"):
+        api = issued(site, "api", scope)
+        for command, args in (("workspace.list", {}), ("workspace.text", {"path": PATH})):
+            denied = site.request(command, auth=api, **args)
+            assert denied.status_code == 403 and denied.json()["error"]["code"] == "permission_denied"
+            assert_private(denied)
+        check_tools(site, issued(site, "mcp", scope), [
+            ("workspace.list", {}), ("workspace.text", {"path": PATH})], access=False)
+    assert site.call("workspace.text", auth=issued(site, "api", "workspace.text"), path=PATH)["text"] == PRIVATE
+    before = site.usage()
+    invalid = [
+        ("analysis.import-graph", {"document": '{"graph_id":"example"}'}),
+        ("analysis.inspect-capsule", {"plan": "{}"}),
+        ("analysis.import-capsule", {"plan": "{}"}),
+        ("analysis.build-files", {"revision": "0" * 64, "contents": "example"}),
+        ("analysis.submit", {"capsule": "cap_" + "0" * 64, "target": "elsewhere", "request_id": "once"}),
+        ("transfer.start", {"path": "~/data/out", "direction": "download", "target": "elsewhere"}),
+    ]
+    api = issued(site, "api")
+    for command, fields in invalid:
+        for auth in (site.alice, api):
+            reply = site.request(command, auth=auth, **fields)
+            assert reply.status_code == 400 and reply.json()["error"]["code"] == "invalid_argument", command
+            assert_private(reply)
+    check_tools(site, issued(site, "mcp"), invalid)
+    assert not site.call("capsule.receipts")["items"]
+    assert site.usage() == before
+
+
+def test_local_run_defaults_to_no_audit_and_binds_explicit_audit_to_request(site, no_delegation):
+    capsule = build_personal_example(site, writers=False)
+    api = issued(site, "api")
+    invalid = [("analysis.submit", {"capsule": capsule, "request_id": "once", "retain_forms": value})
+               for value in (0, 1, "true", "false", None, [], {})]
+    for command, fields in invalid:
+        bad = site.request(command, auth=api, **fields)
+        assert bad.status_code == 400 and bad.json()["error"]["code"] == "invalid_argument"
+    check_tools(site, issued(site, "mcp"), invalid)
+    assert site.call("capsule.receipts")["items"] == []
+
+    args = {"capsule": capsule, "request_id": "once"}
+    normal = site.call("analysis.run", auth=api, **args)
+    assert normal["status"] == "succeeded" and "retain_forms" not in normal
+    assert site.mcp("analysis__run", **args, retain_forms=False) == normal
+    conflict = site.request("analysis.run", auth=api, **args, retain_forms=True)
+    assert conflict.json()["error"]["code"] == "request_conflict"
+    audit = site.mcp("analysis__run", capsule=capsule, request_id="audit", retain_forms=True)
+    assert audit["status"] == "succeeded" and audit["retain_forms"] is True
+    assert normal["run_id"] != audit["run_id"]
+    assert {row["run_id"] for row in site.call("capsule.receipts")["items"]} == {
+        normal["run_id"], audit["run_id"]}
+    assert not site.call("capsule.receipts", auth=site.owner)["items"]

@@ -9,10 +9,11 @@ from src.task.context import Context
 from src.task.step.base import Step
 
 from ._ext_common import make_form
+from ._observed_values import observed_matrix
 
 
 class McnemarStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'mcnemar.McnemarStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -51,16 +52,20 @@ class McnemarStep(Step):
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         a_name = ctx.step_params["label_a"]; b_name = ctx.step_params["label_b"]
-        exact = bool(ctx.step_params.get("exact", True))
+        exact = ctx.step_params.get("exact", True)
+        if a_name == b_name or not isinstance(exact, bool):
+            raise StepError("mcnemar: expected distinct labels and a boolean exact parameter")
         out_name = ctx.step_params.get("output", self.name)
         for name in (a_name, b_name):
             if name not in form.labels.get(feature_dim, {}):
                 raise StepError(f"mcnemar: column {name!r} not found")
-        data = np.moveaxis(np.asarray(form.data), form.dims.index(sample_dim), 0)
+        data = observed_matrix(form, sample_dim, feature_dim, "mcnemar")
         a = data[:, form.labels[feature_dim][a_name]]
         b = data[:, form.labels[feature_dim][b_name]]
         keep = np.isfinite(a) & np.isfinite(b)
-        a, b = (a[keep] > 0), (b[keep] > 0)
+        if not keep.any() or any(not np.isin(v[np.isfinite(v)], [0, 1]).all() for v in (a, b)):
+            raise StepError("mcnemar: need binary observations and at least one complete pair")
+        a, b = a[keep].astype(bool), b[keep].astype(bool)
         b01 = int(np.sum((~a) & b))
         b10 = int(np.sum(a & (~b)))
         n = b01 + b10

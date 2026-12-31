@@ -24,7 +24,7 @@ from src.reader.readers._labels import unique_labels
 
 
 class ValuesReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """Reader for a single column of numbers; output is a 1-D form."""
 
     parameters_file = 'values_reader.ValuesReader.parameters.json'

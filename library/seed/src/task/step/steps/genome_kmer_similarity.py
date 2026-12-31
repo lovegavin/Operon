@@ -13,7 +13,7 @@ from ._kmer_utils import unique_kmers
 class GenomeKmerSimilarityStep(Step):
     """Exact Jaccard and containment between two canonical k-mer sets."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "genome_kmer_similarity.parameters.json"
     definition = {
         'protocol_revision': '1.0',

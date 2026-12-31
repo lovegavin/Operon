@@ -21,7 +21,7 @@ from .codon_optimize import read_reference_cds_from_sequences
 
 
 class CodonGcHarmonizeStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "codon_gc_harmonize.parameters.json"
     definition = {
         'protocol_revision': '1.0',

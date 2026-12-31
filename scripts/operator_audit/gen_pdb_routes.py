@@ -5,7 +5,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = Path("/tmp/pdbroutes")
 PDB = ROOT / "library/seed/routes/vhh_cdr_quantification/input/vhh_1mel.pdb"
 
-rep = json.load(open(ROOT / "library/seed/operon/builtin_packages.json"))
+rep = json.load(open(ROOT / "library/seed/operonsi/builtin_packages.json"))
 desc = {}
 for p in rep["packages"]:
     for d in p["descriptors"]:
@@ -49,7 +49,7 @@ def main():
         (rd / "input").mkdir(parents=True)
         shutil.copy(PDB, rd / "input" / "s.pdb")
         task = {
-            "format": "operon.task", "version": 1, "name": i,
+            "format": "operonsi.task", "version": 1, "name": i,
             "sources": {"pdb": {"reader": "PdbReader", "path": "input/s.pdb",
                                 "dims": ["atom", "field"], "labels": {}}},
             "parameters_file": "parameters.json",

@@ -10,7 +10,7 @@ from ._metric_common import label_series
 
 
 class ConfusionMatrixStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Binary confusion matrix with actual rows and predicted columns."""
     parameters_file = 'confusion_matrix.ConfusionMatrixStep.parameters.json'
     definition = {
@@ -53,6 +53,8 @@ class ConfusionMatrixStep(Step):
         label_dim = ctx.step_params.get("label_dim", "label")
         samples, true = label_series(form, sample_dim, label_dim, ctx.step_params["true_label"], "confusion_matrix")
         _, pred = label_series(form, sample_dim, label_dim, ctx.step_params["pred_label"], "confusion_matrix")
+        if None in true or None in pred:
+            raise StepError("confusion_matrix: class labels must not be missing")
         classes = sorted(set(true) | set(pred))
         if len(classes) != 2:
             raise StepError(f"confusion_matrix: need exactly two classes, got {classes}")

@@ -6,7 +6,7 @@ from ._nb_common import MultinomialNBWithCoef
 
 
 class MultinomialNBClassifierStep(_ClassificationBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'multinomial_nb_classifier.MultinomialNBClassifierStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

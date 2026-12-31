@@ -1,4 +1,4 @@
-# Graph protocol
+# OperonSI graph protocol
 
 A graph describes one computation. It consists of raw inputs, operator nodes, and
 connections between inputs and outputs.
@@ -27,19 +27,32 @@ selected revision.
 
 The portable graph file is UTF-8 JSON with the `.opgraph` extension. It contains
 the graph ID, optional name, input IDs and types, operator nodes, connections and
-writer output names. Input IDs are logical names. An exchanged graph contains no
+writer output names and optional layout coordinates. Input IDs are logical names. An exchanged graph contains no
 input file name, directory, path or file contents. Exporting a graph does not
 export its input data.
 
-On import, the receiving workspace validates the graph and leaves each input
-unbound. The researcher selects a local file for each input before building a
-capsule. The receiver never resolves a path from an exchanged graph. A saved
-workspace revision may keep its local input file name, which is not a path and is
-not included in `.opgraph` exchange.
+Before importing any node, validate the whole graph against the installed
+catalog. Reject the entire import if any exact triple is unavailable and
+report all missing identities. Never substitute an implementation. Leave
+every imported file input unbound. Validate again at construction. Keep
+private bindings separately from graph content, keyed by creation identity,
+canvas or revision and input. Saving preserves current selections. Recheck
+the selected personal file, identity, extension and digest when used.
 
-The binding must resolve exactly when building. If the required library version
-or operator is unavailable, construction fails. It never substitutes an operator
-from another library or a different version. Changing a binding is an explicit edit.
+## Shared drafts
+
+A Studio tab represents one server-side draft. Provide create, switch and
+close operations. Keep layout, zoom, undo history, bindings and unsaved
+changes independent. Warn before closing with changes. Closing cannot
+delete a saved graph or stop work. Unfinished nodes may exist in drafts.
+Only a fully valid graph can be committed as a revision.
+
+List drafts by authenticated account and address each change, including
+MCP and undo, by explicit canvas ID and base sequence. Persist changes on
+the serving root. Bind retry IDs to the exact mutation. Notify or refresh
+other clients and reload authoritative state after reconnect. Reject stale
+draft and revision writes, preserving the pending edits for comparison.
+Never apply a late response or binding to another canvas or account.
 
 A graph contains no operator source code, interpreter, assembled environment, asset
 contents, or run results. It contains no slot or interpreter requirement; there is

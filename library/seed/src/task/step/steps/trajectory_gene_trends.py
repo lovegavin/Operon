@@ -54,7 +54,7 @@ def gene_trends(expression, pseudotime, n_bins: int = 10):
 class TrajectoryGeneTrendsStep(Step):
     """Mean gene expression in equal-width pseudotime bins."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "trajectory_gene_trends.parameters.json"
     definition = {
         'protocol_revision': '1.0',

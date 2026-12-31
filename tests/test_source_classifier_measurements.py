@@ -74,7 +74,7 @@ def _fixture(name, case):
     return forms, p
 
 
-def _aligned(forms, p, *, coerce=False):
+def _aligned(forms, p):
     # Reconstruct columns by identifiers independently of the source wrappers.
     def column(form, field):
         axis, = set(form.dims) - {"sample"}
@@ -84,7 +84,9 @@ def _aligned(forms, p, *, coerce=False):
     actual = column(forms[0], "truth")
     a = column(forms[1 if len(forms) > 1 else 0], "a")
     b = column(forms[-1], "b") if len(forms) == 3 else a
-    ids = [s for s in IDS if s in actual and s in a and s in b and (coerce or np.isfinite(actual[s]))]
+    order = sorted(forms[0].labels["sample"], key=forms[0].labels["sample"].get)
+    ids = [s for s in order if s in actual and s in a and s in b and
+           np.isfinite([actual[s], a[s], b[s]]).all()]
     truth = np.array([int(actual[s] == int(p["positive_label"])) for s in ids])
     return ids, truth, np.array([a[s] for s in ids]), np.array([b[s] for s in ids])
 
@@ -178,7 +180,7 @@ def _reference(name, aligned, p):
         dims, names = [axis, "statistic"], [axis[0] + str(i) for i in range(len(rows))]
     labels = {axis: {k: i for i, k in enumerate(items)} for axis, items in zip(dims, [names, keys], strict=True)}
     return dict(data=rows, dims=dims, labels=labels, axis_info={}, info=dict(info, missing_code=None),
-                dtype="float64" if name == "youden_index" else "float32"), log
+                dtype="float64" if name in ("youden_index", "delong_auc") else "float32"), log
 
 
 def _plain(x):
@@ -225,27 +227,51 @@ def _record(record_property, proof, **fields):
 def test_original_score_values_by_identifier(name, case, record_property):
     pytest.importorskip("sklearn.metrics")
     forms, p = _fixture(name, case)
+    _check_scores(name, case, forms, p, record_property)
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_penguin_scores_against_sklearn(name, record_property):
+    from field_observations import ID, MASS, observations, predictions
+
+    _, table, _, _, source = observations("penguins")
+    frame, split = predictions(table)
+    ids, truth = frame[ID].tolist(), frame.male.to_numpy()
+    a = frame.probability_male.to_numpy()
+    # A distinct second ranking on the same subjects, with no additional model fitted.
+    b = frame[MASS].to_numpy()
+    assert len(ids) == 177 and np.isnan(truth).sum() == 9
+    _, p = _fixture(name, "ordered")
+    if name == "decision_curve":
+        forms = [_matrix(np.column_stack((a, truth)), ids, "feature", ["a", "truth"], True)]
+    else:
+        forms = [_matrix(truth[:, None], ids, "label", ["truth"], False),
+                 _matrix(a[::-1, None], ids[::-1], "score", ["a"], True)]
+        if name == "roc_comparison":
+            forms.append(_matrix(b[:, None], ids, "score", ["b"], False))
+    provenance = dict(source["source"], split=split, secondary_score=MASS if len(forms) == 3 else None,
+                      selection="Non-training rows in recorded order, including nine unknown sex labels.")
+    _check_scores(name, "penguins", forms, p, record_property, provenance)
+
+
+def _check_scores(name, case, forms, p, record_property, provenance=None):
     before = list(map(_snapshot, forms))
     aligned = _aligned(forms, p)
+    if provenance:
+        assert len(aligned[0]) == 168 and not set(aligned[0]) & set(provenance["split"]["training"])
     expected, expected_log = _reference(name, aligned, p)
     step, proof = _source(name)
+    if provenance:
+        proof.update(provenance=provenance, limitations="Fixed non-training score comparison only. ROC includes "
+                     "an infinite threshold sentinel in the historical array, outside numeric JSON Forms.")
     ctx = _Context(**p)
     step.run(ctx, forms)
     assert set(ctx) == {"result"} and before == list(map(_snapshot, forms)) and ctx.step_params == p
     out = _snapshot(ctx["result"])
     log = step.export(ctx)
-    diagnostic = None
-    if case == "missing" and name in (*CURVES, *AUC):
-        # Preserve the missing-label observation independently of complete-case comparisons.
-        coerced = _aligned(forms, p, coerce=True)
-        assert len(coerced[0]) == len(aligned[0]) + 1 and coerced[1][3] == 0
-        alternate, alternate_log = _reference(name, coerced, p)
-        assert _plain(expected) != _plain(alternate) or expected_log != alternate_log
-        diagnostic = dict(reason="missing_label_as_negative", observed_ids=coerced[0],
-                          observed_reference=alternate, observed_log=alternate_log)
-        measured = _compare(out, log, alternate, alternate_log)
-    else:
-        measured = _compare(out, log, expected, expected_log)
+    measured = _compare(out, log, expected, expected_log)
+    if case == "missing":
+        assert IDS[3] not in aligned[0]
     reference = {"decision_curve": "sklearn.metrics.confusion_matrix at each threshold",
                  "youden_index": "sklearn.metrics.confusion_matrix across all thresholds",
                  "roc_curve": "sklearn.metrics.roc_curve",
@@ -254,9 +280,7 @@ def test_original_score_values_by_identifier(name, case, record_property):
     _record(record_property, proof, case=case, inputs=before, parameters=p,
             reference=reference.get(name, "stratified jackknife on sklearn.metrics.roc_auc_score"),
             aligned_ids=aligned[0], expected=expected, expected_log=expected_log, observed=out, observed_log=log,
-            comparison_basis="complete_cases", diagnostic=diagnostic,
-            deviation_basis="negative_imputation" if diagnostic else "complete_cases", differences=measured,
-            conclusion="discrepancy" if diagnostic else "matched")
+            comparison_basis="complete_cases", differences=measured, conclusion="matched")
 
 
 @pytest.mark.parametrize("case", ("bad_field", "multiclass", "short"))

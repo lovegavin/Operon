@@ -18,7 +18,7 @@ from src.task.step.steps import _ld_utils as ld
 
 class GenotypeFilterStep(Step):
     """Drop low-frequency or poorly called variants from a genotype matrix."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'genotype_filter.parameters.json'
     definition = {
         'protocol_revision': '1.0',

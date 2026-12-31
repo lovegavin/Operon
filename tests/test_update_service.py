@@ -1,4 +1,4 @@
-"""Contract tests for ``operon.updates`` (check, prepare, apply)."""
+"""Contract tests for ``operonsi.updates`` (check, prepare, apply)."""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-import operon.updates as updates
-from operon.github_release import Asset, NotFound, Offline, Release, version_key
+import operonsi.updates as updates
+from operonsi.github_release import Asset, NotFound, Offline, Release, version_key
 
 VERSION = '5.12.26'
 PAYLOAD_SCRIPT = r'''
@@ -25,11 +25,11 @@ result = value('--result')
 if result:
     open(result, 'w', encoding='utf-8').write(json.dumps({'success': True, 'version': '5.12.26'}))
 manifest = value('--install-dir')
-installed = os.environ.get('OPERON_TEST_INSTALLED_VERSION', '5.12.26')
-if manifest and installed and installed != 'none' and int(os.environ.get('OPERON_TEST_EXIT', '0')) == 0:
+installed = os.environ.get('OPERONSI_TEST_INSTALLED_VERSION', '5.12.26')
+if manifest and installed and installed != 'none' and int(os.environ.get('OPERONSI_TEST_EXIT', '0')) == 0:
     open(os.path.join(manifest, 'installation.json'), 'w', encoding='utf-8').write(
         json.dumps({'version': installed}))
-sys.exit(int(os.environ.get('OPERON_TEST_EXIT', '0')))
+sys.exit(int(os.environ.get('OPERONSI_TEST_EXIT', '0')))
 '''.lstrip()
 PAYLOAD = PAYLOAD_SCRIPT.encode()
 
@@ -45,19 +45,19 @@ def make_identity(tmp_path, version='5.12.22', platform='windows'):
 
 
 def setup_asset(platform='Windows', arch='x64'):
-    name = f'Operon_Setup_{VERSION}_{platform}_{arch}.exe'
-    url = f'https://github.com/acme/operon/releases/download/v{VERSION}/{name}'
+    name = f'OperonSI_Setup_{VERSION}_{platform}_{arch}.exe'
+    url = f'https://github.com/acme/operonsi/releases/download/v{VERSION}/{name}'
     return Asset(name, url, len(PAYLOAD), sha(PAYLOAD))
 
 
 def release(*assets, version=VERSION, prerelease=False):
-    return Release(tag=f'v{version}', name=f'Operon Studio {version}', version=version,
+    return Release(tag=f'v{version}', name=f'OperonSI Studio {version}', version=version,
                    draft=False, prerelease=prerelease,
                    published_at='2026-12-03T00:00:00Z', assets=tuple(assets))
 
 
 class FakeClient:
-    repository = 'acme/operon'
+    repository = 'acme/operonsi'
 
     def __init__(self, value=None, error=None):
         self.value = value
@@ -131,7 +131,7 @@ def test_check_reports_no_release(tmp_path):
 
 
 def test_check_can_be_disabled(tmp_path, monkeypatch):
-    monkeypatch.setenv('OPERON_UPDATES', 'off')
+    monkeypatch.setenv('OPERONSI_UPDATES', 'off')
     client = FakeClient(release(setup_asset()))
     assert updates.check(identity=make_identity(tmp_path), client=client)['state'] == 'disabled'
     assert client.calls == []
@@ -213,7 +213,7 @@ def test_apply_executes_a_verified_staged_copy(tmp_path):
 def test_apply_reports_installer_failure_and_persists_failed_state(tmp_path, monkeypatch):
     identity = make_identity(tmp_path)
     prepare(identity)
-    monkeypatch.setenv('OPERON_TEST_EXIT', '3')
+    monkeypatch.setenv('OPERONSI_TEST_EXIT', '3')
     with pytest.raises(updates.UpdateError) as error:
         run_apply(identity)
     assert 'exited with code 3' in str(error.value)
@@ -224,7 +224,7 @@ def test_apply_reports_installer_failure_and_persists_failed_state(tmp_path, mon
 def test_apply_refuses_a_clean_run_that_did_not_switch_version(tmp_path, monkeypatch):
     identity = make_identity(tmp_path)
     prepare(identity)
-    monkeypatch.setenv('OPERON_TEST_INSTALLED_VERSION', '5.12.22')
+    monkeypatch.setenv('OPERONSI_TEST_INSTALLED_VERSION', '5.12.22')
     with pytest.raises(updates.UpdateError) as error:
         run_apply(identity)
     assert 'did not take effect' in str(error.value)
@@ -235,7 +235,7 @@ def test_apply_refuses_a_clean_run_that_did_not_switch_version(tmp_path, monkeyp
 def test_apply_refuses_when_the_installer_wrote_no_version(tmp_path, monkeypatch):
     identity = make_identity(tmp_path)
     prepare(identity)
-    monkeypatch.setenv('OPERON_TEST_INSTALLED_VERSION', 'none')
+    monkeypatch.setenv('OPERONSI_TEST_INSTALLED_VERSION', 'none')
     with pytest.raises(updates.UpdateError) as error:
         run_apply(identity)
     assert 'cannot be verified' in str(error.value)
@@ -293,7 +293,7 @@ def test_running_jobs_ignores_finished_records(tmp_path):
 
 def test_apply_accepts_an_explicit_installer_and_records_it(tmp_path):
     identity = make_identity(tmp_path)
-    installer = _write_installer(tmp_path / f'Operon-Setup-{VERSION}.exe')
+    installer = _write_installer(tmp_path / f'OperonSI-Setup-{VERSION}.exe')
     receipt = run_apply(identity, installer=str(installer), version=VERSION)
     assert receipt['state'] == 'applied'
     assert receipt['download']['source'] == 'explicit'
@@ -304,7 +304,7 @@ def test_apply_accepts_an_explicit_installer_and_records_it(tmp_path):
 def test_apply_rejects_a_second_installer_while_a_download_is_selected(tmp_path):
     identity = make_identity(tmp_path)
     prepare(identity)
-    installer = _write_installer(tmp_path / f'Operon-Setup-{VERSION}.exe')
+    installer = _write_installer(tmp_path / f'OperonSI-Setup-{VERSION}.exe')
     with pytest.raises(updates.UpdateError) as error:
         run_apply(identity, installer=str(installer), version=VERSION)
     assert 'already selected' in str(error.value)
@@ -313,11 +313,11 @@ def test_apply_rejects_a_second_installer_while_a_download_is_selected(tmp_path)
 
 def test_apply_allows_retrying_the_same_explicit_installer(tmp_path, monkeypatch):
     identity = make_identity(tmp_path)
-    installer = _write_installer(tmp_path / f'Operon-Setup-{VERSION}.exe')
-    monkeypatch.setenv('OPERON_TEST_EXIT', '5')
+    installer = _write_installer(tmp_path / f'OperonSI-Setup-{VERSION}.exe')
+    monkeypatch.setenv('OPERONSI_TEST_EXIT', '5')
     with pytest.raises(updates.UpdateError):
         run_apply(identity, installer=str(installer), version=VERSION)
-    monkeypatch.delenv('OPERON_TEST_EXIT')
+    monkeypatch.delenv('OPERONSI_TEST_EXIT')
     receipt = run_apply(identity, installer=str(installer), version=VERSION)
     assert receipt['state'] == 'applied'
 
@@ -354,7 +354,7 @@ def test_apply_rejects_a_relative_installer(tmp_path):
 
 def test_apply_rejects_a_version_that_does_not_match_the_name(tmp_path):
     identity = make_identity(tmp_path)
-    installer = _write_installer(tmp_path / 'Operon-Setup-5.13.3.exe')
+    installer = _write_installer(tmp_path / 'OperonSI-Setup-5.13.3.exe')
     with pytest.raises(updates.UpdateError) as error:
         run_apply(identity, installer=str(installer), version='5.12.26')
     assert 'does not match the installer name' in str(error.value)
@@ -363,7 +363,7 @@ def test_apply_rejects_a_version_that_does_not_match_the_name(tmp_path):
 def test_apply_rejects_an_installer_in_the_versions_directory(tmp_path):
     identity = make_identity(tmp_path)
     installer = _write_installer(tmp_path / 'versions' / '5.12.22'
-                                 / f'Operon-Setup-{VERSION}.exe')
+                                 / f'OperonSI-Setup-{VERSION}.exe')
     with pytest.raises(updates.InstallerMissing) as error:
         run_apply(identity, installer=str(installer), version=VERSION)
     assert 'versions directory' in str(error.value)
@@ -371,21 +371,21 @@ def test_apply_rejects_an_installer_in_the_versions_directory(tmp_path):
 
 def test_apply_rejects_an_installer_outside_the_allowed_directories(tmp_path):
     outside = tmp_path.parent / 'elsewhere'
-    installer = _write_installer(outside / f'Operon-Setup-{VERSION}.exe')
+    installer = _write_installer(outside / f'OperonSI-Setup-{VERSION}.exe')
     with pytest.raises(updates.InstallerMissing) as error:
         run_apply(make_identity(tmp_path), installer=str(installer), version=VERSION)
     assert 'outside' in str(error.value)
 
 
 def test_apply_rejects_an_installer_that_is_too_small(tmp_path):
-    installer = _write_installer(tmp_path / f'Operon-Setup-{VERSION}.exe', size=512)
+    installer = _write_installer(tmp_path / f'OperonSI-Setup-{VERSION}.exe', size=512)
     with pytest.raises(updates.InstallerMissing) as error:
         run_apply(make_identity(tmp_path), installer=str(installer), version=VERSION)
     assert 'too small' in str(error.value)
 
 
 def test_apply_rejects_a_windows_installer_without_an_exe_suffix(tmp_path):
-    installer = _write_installer(tmp_path / f'Operon-Setup-{VERSION}.sh')
+    installer = _write_installer(tmp_path / f'OperonSI-Setup-{VERSION}.sh')
     with pytest.raises(updates.InstallerMissing) as error:
         run_apply(make_identity(tmp_path), installer=str(installer), version=VERSION)
     assert '.exe' in str(error.value)
@@ -393,7 +393,7 @@ def test_apply_rejects_a_windows_installer_without_an_exe_suffix(tmp_path):
 
 def test_apply_rejects_a_posix_installer_without_a_shell_suffix(tmp_path):
     identity = make_identity(tmp_path, platform='linux')
-    installer = _write_installer(tmp_path / f'Operon-Setup-{VERSION}.py')
+    installer = _write_installer(tmp_path / f'OperonSI-Setup-{VERSION}.py')
     with pytest.raises(updates.InstallerMissing) as error:
         run_apply(identity, installer=str(installer), version=VERSION)
     assert '.sh' in str(error.value)
@@ -401,8 +401,8 @@ def test_apply_rejects_a_posix_installer_without_a_shell_suffix(tmp_path):
 
 def test_apply_uses_environment_installer_without_a_download(tmp_path, monkeypatch):
     identity = make_identity(tmp_path)
-    installer = _write_installer(tmp_path / f'Operon-Setup-{VERSION}.exe')
-    monkeypatch.setenv('OPERON_UPDATE_INSTALLER', str(installer))
+    installer = _write_installer(tmp_path / f'OperonSI-Setup-{VERSION}.exe')
+    monkeypatch.setenv('OPERONSI_UPDATE_INSTALLER', str(installer))
     receipt = run_apply(identity, version=VERSION)
     assert receipt['state'] == 'applied'
 
@@ -414,7 +414,7 @@ def test_setup_requires_compatible_architecture(tmp_path, host_arch, expected):
     from dataclasses import replace
 
     identity = replace(make_identity(tmp_path), arch=host_arch)
-    asset = replace(setup_asset(), name='operon-1.0.0-setup-windows-x86_64.exe')
+    asset = replace(setup_asset(), name='operonsi-1.0.0-setup-windows-x86_64.exe')
     client = FakeClient(release(asset))
     result = updates.check(identity=identity, client=client)
     assert result['state'] == expected
@@ -430,7 +430,7 @@ def test_setup_requires_compatible_architecture(tmp_path, host_arch, expected):
 def test_setup_accepts_an_unspecified_architecture(tmp_path):
     from dataclasses import replace
 
-    asset = replace(setup_asset(), name='Operon_Setup_Windows.exe')
+    asset = replace(setup_asset(), name='OperonSI_Setup_Windows.exe')
     status = updates.check(identity=make_identity(tmp_path), client=FakeClient(release(asset)))
     assert status['state'] == 'update_available'
     assert status['asset']['arch'] is None

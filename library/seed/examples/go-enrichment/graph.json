@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "go_enrichment",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/go_enrichment",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/go_enrichment",
     "nodes": [
       {
         "id": "gaf",
@@ -34,7 +34,7 @@
         "id": "pivot_1",
         "kind": "operator",
         "operator": "pivot",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "pivot",
         "position": {
@@ -56,7 +56,7 @@
         "id": "gene_list_to_hits_2",
         "kind": "operator",
         "operator": "gene_list_to_hits",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "gene_list_to_hits",
         "position": {
@@ -87,7 +87,7 @@
         "id": "enrich_go_3",
         "kind": "operator",
         "operator": "enrich_go",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "enrich_go",
         "position": {
@@ -108,7 +108,7 @@
         "id": "enrichment_plot_4",
         "kind": "operator",
         "operator": "enrichment_plot",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "enrichment_plot",
         "position": {
@@ -132,7 +132,7 @@
         "id": "describe_5",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {

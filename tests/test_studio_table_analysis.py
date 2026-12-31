@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from operon.analysis import Workspace, discover
+from operonsi.analysis import Workspace, discover
 
 STUDIO = Path(__file__).resolve().parents[1] / 'src/web/v0/studio'
 
@@ -36,7 +36,8 @@ def test_csv_analysis_in_browser(tmp_path):
         shutil.copyfile(STUDIO / asset, tmp_path / asset)
     page = tmp_path / 'index.html'
     markup = (STUDIO / page.name).read_text(encoding='utf-8')
-    script = '<script src="app.js"></script>'
+    import re
+    script = re.search(r'<script src="app\.js(?:\?[^"]*)?"></script>', markup).group()
     fixture = 'const records = ' + json.dumps(fixtures).replace('<', r'\u003c') + ';\n' + FIXTURE
     page.write_text(markup.replace(script, '<script>' + fixture + '</script>' + script), encoding='utf-8')
     run = subprocess.run([
@@ -49,7 +50,7 @@ def test_csv_analysis_in_browser(tmp_path):
 
 
 FIXTURE = r"""
-sessionStorage.setItem('operon.token', 'test');
+sessionStorage.setItem('operonsi.token', 'test');
 const browserFetch = window.fetch.bind(window), calls = [];
 let failure, stall;
 window.fetch = async (url, options) => {

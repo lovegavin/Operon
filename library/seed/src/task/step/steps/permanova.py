@@ -67,7 +67,7 @@ _STAT_LABELS = {"F": 0, "R2": 1, "P": 2, "n_perm": 3}
 
 class PermanovaStep(Step):
     """PERMANOVA on a distance matrix with a grouping column."""
-    provider = 'operon-microbiome'
+    provider = 'operonsi-microbiome'
     parameters_file = 'permanova.parameters.json'
     definition = {
         'protocol_revision': '1.0',

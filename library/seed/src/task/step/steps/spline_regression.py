@@ -4,6 +4,7 @@ from __future__ import annotations
 import numpy as np
 
 from src.core import Form, StepError
+from src.core.forms.metadata import project_metadata
 from src.task.context import Context
 from src.task.step.base import Step
 
@@ -21,7 +22,7 @@ _STATISTICS = [
 
 
 class SplineRegressionStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Fit an ordinary least-squares model on a cubic B-spline basis.
 
     The basis is built with :func:`patsy.bs`, which uses the same quantile
@@ -70,17 +71,17 @@ class SplineRegressionStep(Step):
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         response_label = ctx.step_params["response_label"]
         predictor_label = ctx.step_params["predictor_label"]
-        df = int(ctx.step_params.get("df", 4))
-        confidence = float(ctx.step_params.get("confidence", 0.95))
+        df = ctx.step_params.get("df", 4)
+        confidence = ctx.step_params.get("confidence", 0.95)
         out_name = ctx.step_params.get("output", self.name)
 
         if response_label == predictor_label:
             raise StepError(
                 f"{self.name}: response and predictor must be different columns"
             )
-        if not 4 <= df <= 10:
+        if type(df) is not int or not 4 <= df <= 10:
             raise StepError(f"{self.name}: df must be in 4..10")
-        if not 0.0 < confidence < 1.0:
+        if not isinstance(confidence, (int, float)) or not 0.0 < confidence < 1.0:
             raise StepError(f"{self.name}: confidence must be in (0, 1)")
 
         frame = table_frame(inputs[0], sample_dim, feature_dim, self.name)
@@ -97,6 +98,8 @@ class SplineRegressionStep(Step):
             raise StepError(
                 f"{self.name}: need at least df + 2 complete observations"
             )
+        if np.ptp(y) == 0:
+            raise StepError(f"{self.name}: a constant response has undefined R-squared")
         if np.ptp(x) <= 0:
             raise StepError(f"{self.name}: predictor must vary")
 
@@ -137,7 +140,11 @@ class SplineRegressionStep(Step):
 
         n_basis = int(design.shape[1] - 1)
         boundary = [float(x.min()), float(x.max())]
-        ctx[out_name] = Form(
+        info, axes = project_metadata(
+            inputs[0], {sample_dim: np.flatnonzero(keep)}, keep_dims=[sample_dim],
+            rename={sample_dim: "sample"}, derived=True,
+        )
+        output = Form(
             data=np.column_stack(values).astype(np.float64),
             dims=["sample", "statistic"],
             labels={
@@ -146,7 +153,9 @@ class SplineRegressionStep(Step):
                     name: index for index, name in enumerate(_STATISTICS)
                 },
             },
+            axis_info=axes,
             info={
+                **info,
                 "missing_code": np.nan,
                 "method": "cubic_bspline",
                 "degree": 3,
@@ -161,6 +170,8 @@ class SplineRegressionStep(Step):
                 "boundary_knots": boundary,
             },
         )
+        output.validate()
+        ctx[out_name] = output
         self._export = {
             "samples": samples,
             "x": x.tolist(),

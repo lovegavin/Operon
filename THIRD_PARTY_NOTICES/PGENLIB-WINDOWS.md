@@ -2,11 +2,12 @@
 
 The Windows x64 runtime includes pgenlib 0.95.1, distributed under LGPL-3.0-only.
 Its license is retained in `runtime/python/Lib/site-packages/pgenlib-0.95.1.dist-info/`.
-Operon's release assets include the corresponding modified source archive,
-`pgenlib-0.95.1-operon-windows-source.tar.gz`, including the build recipe and the
+The OperonSI build produces the corresponding modified source archive,
+`pgenlib-0.95.1-operonsi-windows-source.tar.gz`. Earlier releases used
+`pgenlib-0.95.1-operon-windows-source.tar.gz`. The archive includes the build recipe and the
 zlib 1.3.2 source linked into this extension. The upstream bundled libdeflate and
 zstd notices are retained with those sources. The extension is a separate `.pyd`
-file and can be replaced/rebuilt without rebuilding the Operon desktop host.
+file and can be replaced/rebuilt without rebuilding the OperonSI desktop host.
 
 Sources:
 

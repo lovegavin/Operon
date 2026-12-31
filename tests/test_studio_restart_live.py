@@ -19,14 +19,14 @@ import httpx
 import pytest
 
 from scripts import build_portable
-from operon.libraries import install_library, uninstall_library, library_path
+from operonsi.libraries import install_library, uninstall_library, library_path
 from runtime_assets import install as supply_runtime
 from test_codex_restart_live import wait_for_endpoint
 from test_install_wheels import check_portable_resources, wheels
 from test_studio_analysis_live import studio_chrome, wait_for_downloads
 
 
-TABLE_BINDINGS = [dict(library_id="tables", library_version="1.4.1", operator_id=op)
+TABLE_BINDINGS = [dict(library_id="tables", library_version="1.4.2", operator_id=op)
                   for op in ("table.group", "chart.bar", "report.summary")]
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER = Path(__file__).with_name("studio_restart_live.mjs")
@@ -34,9 +34,9 @@ DRIVER = Path(__file__).with_name("studio_restart_live.mjs")
 
 def _unpack(tmp_path, artifacts, record):
     app, library, stage = artifacts
-    runtime = Path(os.environ["OPERON_TEST_PORTABLE_RUNTIME"])
-    wheelhouse = os.getenv("OPERON_TEST_PORTABLE_WHEELHOUSE")
-    bundle = build_portable.build(runtime, os.environ["OPERON_TEST_PORTABLE_SHA256"],
+    runtime = Path(os.environ["OPERONSI_TEST_PORTABLE_RUNTIME"])
+    wheelhouse = os.getenv("OPERONSI_TEST_PORTABLE_WHEELHOUSE")
+    bundle = build_portable.build(runtime, os.environ["OPERONSI_TEST_PORTABLE_SHA256"],
                                   app, tmp_path / "dist", Path(wheelhouse) if wheelhouse else None)
     record("archive_sha256", bundle["sha256"])
     install = tmp_path / "解压 目录"
@@ -46,23 +46,28 @@ def _unpack(tmp_path, artifacts, record):
     else:
         with tarfile.open(bundle["archive"]) as archive:
             archive.extractall(install, filter="data")
-    return install / "Operon", library, stage
+    return install / "OperonSI", library, stage
 
 
 @contextmanager
 def _launch_portable_studio(install, command, python, env, phase):
     import psutil
-    from operon.mcp_service import endpoint_path
+    from operonsi.mcp_service import endpoint_path
 
     root = install / "workspace"
     windows = os.name == "nt"
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
+        with socket.socket() as mcp, socket.socket() as compute:
+            for extra in (mcp, compute):
+                extra.bind(("127.0.0.1", 0))
+            mcp_port, compute_port = mcp.getsockname()[1], compute.getsockname()[1]
     origin = f"http://127.0.0.1:{port}"
     phase.mkdir()
     log = phase / "studio.log"
-    args = command("studio", "--host", "127.0.0.1", "--port", str(port))
+    args = command("studio", "--host", "127.0.0.1", "--port", str(port),
+                   "--mcp-port", str(mcp_port), "--compute-port", str(compute_port))
     started = time.monotonic()
     with log.open("xb") as output, subprocess.Popen(args, cwd=install, env=env, stdout=output) as launcher:
         parent = psutil.Process(launcher.pid)
@@ -74,14 +79,15 @@ def _launch_portable_studio(install, command, python, env, phase):
                 if b"TEST_OPEN " + origin.encode() in lines:
                     break
                 time.sleep(.05)
-            message, = [line for line in lines if line.startswith(b"OPERON_READY ")]
-            ready = json.loads(message.removeprefix(b"OPERON_READY "))
+            message, = [line for line in lines if line.startswith(b"OPERONSI_READY ")]
+            ready = json.loads(message.removeprefix(b"OPERONSI_READY "))
             processes = parent.children(recursive=True) if windows else [parent]
             server, = [proc for proc in processes if proc.pid == ready["pid"]]
             assert python.samefile(server.exe()) and server.pid == ready["pid"]
             assert Path(ready["root"]) == root.resolve() and ready["url"] == origin
             published = json.loads(endpoint_path(root).read_bytes())
-            assert published["url"] == ready["mcp"] == origin + "/mcp" and published["pid"] == server.pid
+            assert published["url"] == ready["mcp"] == f"http://127.0.0.1:{mcp_port}/mcp"
+            assert published["pid"] == server.pid and published["listeners"] == ready["listeners"]
             elapsed = round(time.monotonic() - started, 2)
             with httpx.Client(base_url=origin, trust_env=False, timeout=10) as web:
                 assert Path(web.get("/ready").raise_for_status().json()["root"]) == root.resolve()
@@ -101,7 +107,7 @@ def _launch_portable_studio(install, command, python, env, phase):
             _, alive = psutil.wait_procs(children, timeout=10)
             assert not alive
     lines = log.read_bytes().splitlines()
-    assert [line for line in lines if line.startswith(b"OPERON_READY ")] == [message]
+    assert [line for line in lines if line.startswith(b"OPERONSI_READY ")] == [message]
     assert [line for line in lines if line.startswith(b"TEST_OPEN ")] == [b"TEST_OPEN " + origin.encode()]
     with pytest.raises(httpx.ConnectError):
         httpx.get(origin + "/ready", trust_env=False, timeout=5)
@@ -112,7 +118,7 @@ def _read_and_replay(install, env, web, password, ids, record, exported):
     from test_codex_portable_peer_live import _login
 
     def cli(*args, stdin=""):
-        launcher = install / ("operon.cmd" if os.name == "nt" else "operon")
+        launcher = install / ("operonsi.cmd" if os.name == "nt" else "operonsi")
         reply = subprocess.run([launcher, "--json", *args], cwd=install, env=env,
                                input=stdin, encoding="utf-8", capture_output=True, timeout=30)
         if reply.returncode:
@@ -125,7 +131,7 @@ def _read_and_replay(install, env, web, password, ids, record, exported):
     _login(web, "admin", password)
     try:
         issued = cli("mcp-token", "issue", "--account", "admin", "--scope", "@results")
-        config = issued["mcp_config"]["mcpServers"]["operon"]
+        config = issued["mcp_config"]["mcpServers"]["operonsi"]
 
         async def read():
             async with connect(config) as (session, call):
@@ -139,7 +145,7 @@ def _read_and_replay(install, env, web, password, ids, record, exported):
                 return tools
 
         try:
-            assert config["url"] == str(web.base_url).rstrip("/") + "/mcp"
+            assert config["url"] == web.get("/api/status").raise_for_status().json()["listeners"]["mcp"]["url"]
             web.post("/api/mcp-service", json={"key_id": issued["key_id"]}).raise_for_status()
             tools = asyncio.run(asyncio.wait_for(read(), 40))
         finally:
@@ -163,8 +169,8 @@ def _read_and_replay(install, env, web, password, ids, record, exported):
     return replay, tools, denied
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_PORTABLE_RUNTIME"), reason="Standalone runtime required")
-@pytest.mark.parametrize("conflict", [False, True], ids=["plain", "other-operon"])
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_PORTABLE_RUNTIME"), reason="Standalone runtime required")
+@pytest.mark.parametrize("conflict", [False, True], ids=["plain", "other-operonsi"])
 def test_portable_studio_first_owner_and_reopen(wheels, studio_chrome, tmp_path, record_property, conflict):
     from test_codex_portable_peer_live import _browser, _login
 
@@ -174,10 +180,10 @@ def test_portable_studio_first_owner_and_reopen(wheels, studio_chrome, tmp_path,
     home.mkdir()
     windows = os.name == "nt"
     python = install / ("python/python.exe" if windows else "python/bin/python3")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERON_", "PYTHON", "VIRTUAL_ENV"))
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERONSI_", "PYTHON", "VIRTUAL_ENV"))
            and k not in ("DISPLAY", "WAYLAND_DISPLAY", "TERM")}
     env.update(HOME=str(home), USERPROFILE=str(home))
-    other = {k: str(home / k) for k in ("OPERON_ROOT", "OPERON_DATA", "OPERON_SECRETS")}
+    other = {k: str(home / k) for k in ("OPERONSI_ROOT", "OPERONSI_DATA", "OPERONSI_SECRETS")}
     env.update(other)
     if windows:
         system = Path(os.environ["SystemRoot"]) / "System32"
@@ -189,7 +195,7 @@ def test_portable_studio_first_owner_and_reopen(wheels, studio_chrome, tmp_path,
         # A bare command in the documented shell would select the other installation.
         other_bin = home / "other tools"
         other_bin.mkdir()
-        decoy = other_bin / ("operon.cmd" if windows else "operon")
+        decoy = other_bin / ("operonsi.cmd" if windows else "operonsi")
         marker = other_bin / "invoked"
         decoy.write_text('@echo off\n> "%~dp0invoked" echo used\nexit /b 71\n' if windows else
                          '#!/bin/sh\necho used > "$TEST_OTHER_BIN/invoked"\nexit 71\n', encoding="ascii")
@@ -198,9 +204,9 @@ def test_portable_studio_first_owner_and_reopen(wheels, studio_chrome, tmp_path,
         if windows:
             shell = [system / "WindowsPowerShell/v1.0/powershell.exe", "-NoProfile", "-NonInteractive", "-Command"]
             env["TEST_OTHER_COMMAND"] = str(decoy)
-            resolve = [*shell, 'if ((Get-Command operon -ErrorAction Stop).Path -ne $env:TEST_OTHER_COMMAND) {exit 1}']
+            resolve = [*shell, 'if ((Get-Command operonsi -ErrorAction Stop).Path -ne $env:TEST_OTHER_COMMAND) {exit 1}']
         else:
-            resolve = ["/bin/sh", "-c", 'test "$(command -v operon)" = "$TEST_OTHER_BIN/operon"']
+            resolve = ["/bin/sh", "-c", 'test "$(command -v operonsi)" = "$TEST_OTHER_BIN/operonsi"']
         subprocess.run(resolve, cwd=install, env=env, timeout=15, check=True)
         assert not marker.exists()
     assert all(shutil.which(tool, path=env["PATH"]) is None for tool in ("python", "python3", "pip"))
@@ -254,13 +260,13 @@ assert browser.open('http://127.0.0.1/')
             assert web.get("/api/bootstrap").raise_for_status().json()["bootstrap_required"] is first
             with _browser(web, phase, studio_chrome) as studio:
                 if first:
-                    prefix = launcher("operon")
+                    prefix = launcher("operonsi")
                     commands = studio("first-owner", launcher=prefix)
                     setup = [("account", "bootstrap-token"), ("account", "bootstrap")]
-                    assert commands == ["operon " + " ".join(args) for args in setup]
+                    assert commands == ["operonsi " + " ".join(args) for args in setup]
                     token = root / "data/root/bootstrap-token"
                     for i, args in enumerate(setup):
-                        result = subprocess.run(command("operon", *args), cwd=install, env=env,
+                        result = subprocess.run(command("operonsi", *args), cwd=install, env=env,
                                                 capture_output=True, timeout=30)
                         if result.returncode:
                             pytest.fail(f"Setup command {i + 1} failed with code {result.returncode}", pytrace=False)
@@ -337,31 +343,31 @@ assert browser.open('http://127.0.0.1/')
                         cache_absent=True, acceptance=False)))
                 assert studio("signout") == {"signedOut": True}
             starts.append(dict(ready, bootstrap_before=first, signed_in="admin", signed_out=True))
-        assert not (home / ".operon").exists() and not any(Path(path).exists() for path in other.values())
+        assert not (home / ".operonsi").exists() and not any(Path(path).exists() for path in other.values())
         if conflict:
             if first:
-                uninstall_library(root / "data", "tables", "1.4.1")
-                assert not library_path(root / "data", "tables", "1.4.1").exists()
+                uninstall_library(root / "data", "tables", "1.4.2")
+                assert not library_path(root / "data", "tables", "1.4.2").exists()
                 assert not list((install / "python").glob("**/site-packages/library/tables"))
             assert not marker.exists() and snapshot() == saved
     assert starts[0]["pid"] != starts[1]["pid"]
     record_property("portable_owner", json.dumps(dict(studio=launcher("studio"), cli=prefix, commands=commands,
                     shell=(("powershell" if conflict else "cmd") if windows else ("sh" if conflict else "direct")),
                     bare_resolves_to_decoy=conflict, decoy_invoked=False,
-                    root="Operon/workspace", starts=starts, browser="controlled URL capture and private Chrome",
+                    root="OperonSI/workspace", starts=starts, browser="controlled URL capture and private Chrome",
                     host_python_on_path=False, inherited_paths_used=False, acceptance=False)))
 
 
 @pytest.mark.parametrize("portable", [
     pytest.param(False, id="source"),
     pytest.param(True, id="portable", marks=pytest.mark.skipif(
-        not os.getenv("OPERON_TEST_PORTABLE_RUNTIME"), reason="Provide standalone runtime and upstream SHA256")),
+        not os.getenv("OPERONSI_TEST_PORTABLE_RUNTIME"), reason="Provide standalone runtime and upstream SHA256")),
 ])
 def test_same_machine_studio_gateway_restart(portable, studio_chrome, tmp_path, request, record_property):
     node = shutil.which("node") or Path.home() / ".local/node/bin/node"
     if not Path(node).is_file() or subprocess.run([node, "-e", 'process.exit(typeof WebSocket === "function" ? 0 : 1)']).returncode:
         pytest.skip("Node.js with WebSocket required for the private Chromium test tab")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERON_", "PYTHONPATH", "PYTHONHOME"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERONSI_", "PYTHONPATH", "PYTHONHOME"))}
     # Chrome needs the system profile context on Windows. Its actual browser data
     # is isolated by --user-data-dir, independently of the application's HOME.
     browser_env = {**env, "HOME": str(tmp_path)}
@@ -375,15 +381,15 @@ def test_same_machine_studio_gateway_restart(portable, studio_chrome, tmp_path, 
         home.mkdir()
         env.update(HOME=str(home), USERPROFILE=str(home))
         suffix = ".cmd" if os.name == "nt" else ""
-        command = [install / ("operon" + suffix)]
+        command = [install / ("operonsi" + suffix)]
         assert not (install / ("tables" + suffix)).exists()
         # Launch the packaged interpreter directly so even Windows has one killable gateway PID.
         python = install / ("python/python.exe" if os.name == "nt" else "python/bin/python3")
-        gateway = [python, "-I", "-B", "-X", "utf8", "-m", "operon.entry", "--root", root]
+        gateway = [python, "-I", "-B", "-X", "utf8", "-m", "operonsi.entry", "--root", root]
     else:
         cwd = stage = ROOT
         root = tmp_path / "测试 工作空间"
-        gateway = command = [sys.executable, "-B", "-X", "utf8", "-m", "operon.entry", "--root", root]
+        gateway = command = [sys.executable, "-B", "-X", "utf8", "-m", "operonsi.entry", "--root", root]
 
     def cli(*args, stdin=""):
         result = subprocess.run([*command, "--json", *args], cwd=cwd, env=env, input=stdin,
@@ -420,9 +426,12 @@ def test_same_machine_studio_gateway_restart(portable, studio_chrome, tmp_path, 
         def start(phase, previous_pid=None):
             started = time.monotonic()
             server = stack.enter_context(subprocess.Popen(
-                [*gateway, "host", "serve", "--host", "127.0.0.1", "--port", str(port)], cwd=cwd, env=env))
+                [*gateway, "host", "serve", "--password-stdin", "--host", "127.0.0.1", "--port", str(port)],
+                cwd=cwd, env=env, stdin=subprocess.PIPE))
+            server.stdin.write(("alice\n" + password + "\n").encode())
+            server.stdin.flush()
             stack.callback(server.terminate)
-            wait_for_endpoint(server, root, origin + "/mcp", started + 30, previous_pid)
+            wait_for_endpoint(server, root, origin, started + 30, previous_pid)
             while True:
                 assert server.poll() is None and time.monotonic() - started < 30
                 try:
@@ -466,7 +475,7 @@ def test_same_machine_studio_gateway_restart(portable, studio_chrome, tmp_path, 
             assert api("list") == {"graphs": [], "capsules": []}
             installed = install_library(root / "data", library)
             assert studio("installed") == {"operators": 4}
-            source = Path(installed["path"]) / "operon_library/tables/table_group/operator.py"
+            source = Path(installed["path"]) / "operonsi_library/tables/table_group/operator.py"
             original_source = source.read_bytes()
             source.unlink()
             assert studio("incomplete") == {"incomplete": True}
@@ -501,7 +510,7 @@ def test_same_machine_studio_gateway_restart(portable, studio_chrome, tmp_path, 
         assert cli("analysis", "export", *flags) == exported
         if portable:
             # Remove only this unpacked distribution's operator library during the outage.
-            uninstall_library(root / "data", "tables", "1.4.1")
+            uninstall_library(root / "data", "tables", "1.4.2")
             assert cli("analysis", "discover")["operators"] == []
 
         second = start("restart", first.pid)
@@ -540,8 +549,8 @@ def test_same_machine_studio_gateway_restart(portable, studio_chrome, tmp_path, 
 def _install_workspace_tables(app):
     from test_codex_library_graph_live import _change
 
-    directory = os.environ.get("OPERON_TEST_WORKSPACE_LIBRARIES") or os.environ["OPERON_TEST_LIBRARY_DIR"]
-    library = Path(directory) / "operon_table_library-1.4.1-py3-none-any.whl"
+    directory = os.environ.get("OPERONSI_TEST_WORKSPACE_LIBRARIES") or os.environ["OPERONSI_TEST_LIBRARY_DIR"]
+    library = Path(directory) / "operonsi_table_library-1.4.2-py3-none-any.whl"
     app.login("owner", app.owner)
     try:
         result = _change(app, "install", "--file", str(library))
@@ -551,9 +560,9 @@ def _install_workspace_tables(app):
     supply_runtime(app.root / "data")
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_INITIATOR_ARCHIVE"), reason="Standalone archive required")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_INITIATOR_ARCHIVE"), reason="Standalone archive required")
 def test_portable_studio_rebuilds_saved_named_input(tmp_path, record_property, studio_chrome):
-    from operon.capsules import frozen
+    from operonsi.capsules import frozen
     from test_codex_portable_peer_live import Initiator, _browser
 
     app = Initiator(tmp_path, record_property)

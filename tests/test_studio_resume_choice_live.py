@@ -5,10 +5,10 @@ import json
 
 import pytest
 
-from operon.accounts import Accounts
-from operon.analysis import Workspace
-from operon.analysis_queue import LocalQueue
-from operon.capsules import interpreter
+from operonsi.accounts import Accounts
+from operonsi.analysis import Workspace
+from operonsi.analysis_queue import LocalQueue
+from operonsi.capsules import interpreter
 from test_analysis_checkpoints import _fail_at
 from test_analysis_queue import failure, snapshot
 from test_studio_analysis_live import _studio_cli, live_studio, studio_chrome

@@ -8,9 +8,9 @@ import os
 import pytest
 
 from csv_workflow import cross_system, csv_text, frozen_replay, three_interfaces
-from operon import analysis
-from operon.capsules import validation
-from operon.libraries import install_library
+from operonsi import analysis
+from operonsi.capsules import validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_partial_library as library
 from test_analysis_delegation import pair
@@ -80,7 +80,7 @@ def test_partial_frozen_after_uninstall(workspace, tmp_path, record_property):
     terms = ("partial.pearson", "Pearson", "info.missing_code", "偏相关", "controls")
     record_property("partial_graph", frozen_replay(
         workspace, tmp_path, library, graph, raw, graph, _check(graph, "redundant"),
-        terms, "OPERON_PARTIAL_EXPORT"))
+        terms, "OPERONSI_PARTIAL_EXPORT"))
 
 
 @pytest.mark.usefixtures("provisioned")
@@ -169,8 +169,8 @@ def test_partial_revision(workspace, tmp_path, record_property):
         acceptance=False, original=a, revised=b, replay=replay)).decode())
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_PARTIAL_PEER"), reason="Requires a pinned opposite-system export")
+@pytest.mark.skipif(not os.getenv("OPERONSI_PARTIAL_PEER"), reason="Requires a pinned opposite-system export")
 def test_partial_peer(tmp_path, record_property):
     graph, raw = graph_and_inputs("redundant")
     record_property("partial_peer", cross_system(
-        tmp_path, "OPERON_PARTIAL_PEER", library, graph, raw, _check(graph, "redundant")))
+        tmp_path, "OPERONSI_PARTIAL_PEER", library, graph, raw, _check(graph, "redundant")))

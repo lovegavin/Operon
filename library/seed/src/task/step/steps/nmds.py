@@ -22,7 +22,7 @@ from ._stats20_common import distance
 
 
 class NmdsStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Non-metric multidimensional scaling from a dissimilarity matrix."""
     parameters_file = 'nmds.NmdsStep.parameters.json'
     definition = {

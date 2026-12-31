@@ -13,7 +13,7 @@ _STATISTICS = ("exact_mass", "average_mass", "nominal_mass", "formal_charge", "h
 
 
 class LigandExactMassStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     """Exact (monoisotopic) and average molecular mass."""
     parameters_file = "ligand_exact_mass.LigandExactMassStep.parameters.json"
     definition = {

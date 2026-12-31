@@ -82,7 +82,7 @@ def pairwise_identity(sequences: list[str]) -> float:
 
 
 class ProteinmpnnTemperatureLadderStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = (
         "proteinmpnn_temperature_ladder"
         ".ProteinmpnnTemperatureLadderStep.parameters.json"
@@ -141,7 +141,7 @@ class ProteinmpnnTemperatureLadderStep(Step):
             )
         repo = str(params.get("proteinmpnn_path", "")).strip()
         if not repo:
-            repo = os.environ.get("OPERON_PROTEINMPNN_PATH", "").strip()
+            repo = os.environ.get("OPERONSI_PROTEINMPNN_PATH", "").strip()
         if not repo:
             raise StepError(
                 "proteinmpnn_temperature_ladder: proteinmpnn_path is required; point it "
@@ -201,7 +201,7 @@ class ProteinmpnnTemperatureLadderStep(Step):
         per_temperature: dict[str, list[str]] = {}
         started = time.monotonic()
         for temperature in temperatures:
-            out_dir = Path(tempfile.mkdtemp(prefix="operon-ladder-"))
+            out_dir = Path(tempfile.mkdtemp(prefix="operonsi-ladder-"))
             try:
                 command = [
                     _python(params),

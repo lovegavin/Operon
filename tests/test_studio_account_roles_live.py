@@ -1,4 +1,4 @@
-"""The account page uses the same role limits as the command catalog."""
+"""Check Studio, CLI and HTTPS authority under docs/protocol/identity.md."""
 
 import json
 import os
@@ -11,9 +11,10 @@ from pathlib import Path
 import httpx
 import pytest
 
-from operon.accounts import Accounts
-from src.web.v0 import create_app
-from test_studio_analysis_live import _serve_studio, live_studio, studio_chrome
+from operonsi.accounts import Accounts
+from operonsi.lan_identity import ensure_identity
+from operonsi.serve import create_gateway
+from test_studio_analysis_live import _serve_studio, _studio_ca, live_studio, studio_chrome
 
 
 def _lock(accounts, name="bob"):
@@ -35,87 +36,128 @@ def _unlocked(accounts, before, name="bob"):
     assert unchanged, "unlock is the only expected account change"
 
 
-def _cli(root, *argv, password=None, ticket=None, error=None, plain=False):
-    env = {k: v for k, v in os.environ.items() if k not in {
-        "OPERON_DATA", "OPERON_SECRETS", "OPERON_ROOT", "OPERON_DATA_ROOT", "OPERON_TICKET", "OPERON_TOKEN"
-    }}
-    if ticket:
-        env["OPERON_TICKET"] = ticket
-    flags = () if plain else ("--json",)
+def _cli(*argv, secret="", error=None, plain=False):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("OPERONSI_")}
+    env.update(NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
     result = subprocess.run(
-        [sys.executable, "-B", "-X", "utf8", "-m", "operon.entry", "--root", str(root), *flags, *argv],
-        env=env, input=(password + "\n") if password else None, capture_output=True, encoding="utf-8", timeout=20,
+        [sys.executable, "-B", "-X", "utf8", "-m", "operonsi", *map(str, argv)],
+        env=env, input=secret, capture_output=True, encoding="utf-8", timeout=20,
         cwd=Path(__file__).resolve().parents[1],
     )
     if error:
         assert result.returncode != 0
-        assert json.loads(result.stderr)["error"]["code"] == error
+        assert json.loads(result.stderr)["error"]["code"] == error, result.stderr
         return
-    assert result.returncode == 0
+    assert result.returncode == 0, result.stderr
     return result.stdout if plain else json.loads(result.stdout)
 
 
-@pytest.mark.parametrize("actor,role", [("owner", "owner"), ("curator", "admin"), ("alice", "agent")])
+def _curator(accounts):
+    accounts.create("curator", password="Curator-Test-12345")
+    accounts.set_role(accounts.list(only="owner")[0], "curator", "admin")
+
+
+@pytest.mark.parametrize("actor,role", [("owner", "admin"), ("curator", "admin"), ("alice", "user")])
 def test_cli_and_http_account_visibility_and_unlock(tmp_path, record_property, actor, role):
     accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
-    identities = {"owner": "owner", "curator": "admin", "alice": "agent", "bob": "agent"}
-    for name, level in identities.items():
-        accounts.create(name, level, password=name.title() + "-Test-12345")
+    accounts.mint_bootstrap_token()
+    initial = accounts.bootstrap("owner")
+    accounts.change_password("owner", initial["password"], "Owner-Test-12345")
+    _curator(accounts)
+    for name in ("alice", "bob"):
+        accounts.create(name, password=name.title() + "-Test-12345")
     password = actor.title() + "-Test-12345"
-    own = role == "owner"
-    unlock = role in ("admin", "owner")
-    names = sorted(identities) if own else [actor]
+    own = actor == "owner"
+    manager = role == "admin"
+    names = ["alice", "bob", "curator", "owner"] if own else ["alice", "bob", "curator"] if manager else ["alice"]
     _lock(accounts)
-    before = accounts._load_accounts()
-    assert _cli(tmp_path, "login", "--user", actor, "--password-stdin", password=password)["logged_in"]
-    assert sorted(row["username"] for row in _cli(tmp_path, "account", "list")["accounts"]) == names
-    for verb in ("create", "grant-compute"):
-        _cli(tmp_path, "account", verb, "bob", error="ticket_required" if own else "forbidden")
-    _cli(tmp_path, "account", "unlock", "bob", error="ticket_required" if unlock else "forbidden")
-    assert next(row for row in accounts.list() if row["username"] == "bob")["locked"]
-    if unlock:
-        ticket = _cli(tmp_path, "elevated", "issue", "--purpose", "account.unlock",
-                      "--password-stdin", password=password)["token"]
-        outcome = _cli(tmp_path, "account", "unlock", "bob", ticket=ticket)
-        assert outcome["action"] == "unlocked" and outcome["account"]["username"] == "bob"
-        _unlocked(accounts, before)
-        _lock(accounts)
-
+    target = {"name": "bob", "created_at": accounts.list(only="bob")[0]["created_at"]}
+    denied = "ticket_required" if manager else "permission_denied"
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
-        url = f"http://127.0.0.1:{sock.getsockname()[1]}"
-        with _serve_studio(create_app(tmp_path), sock), httpx.Client(base_url=url, trust_env=False, timeout=15) as client:
-            session = client.post("/api/auth/login", json={"account": actor, "password": password}).raise_for_status()
-            client.headers["Authorization"] = "Bearer " + session.json()["token"]
+        url = f"https://127.0.0.1:{sock.getsockname()[1]}"
+        cert, key, ca = ensure_identity(tmp_path, ["127.0.0.1"])
+        endpoint = ("--url", url, "--ca-file", ca)
+        app = create_gateway(tmp_path, allow_configured_mcp=True, advertised_endpoint=url + "/mcp")
+        with _serve_studio(app, sock, ssl_certfile=cert, ssl_keyfile=key), httpx.Client(
+                base_url=url, verify=_studio_ca(tmp_path), trust_env=False, timeout=15) as client:
+            session = _cli(*endpoint, "--user", actor, "--password-stdin", "login", secret=password + "\n")
+            assert session["account"]["role"] == role and session["account"]["is_owner"] == own
+
+            def cli(*args, ticket=None, error=None):
+                return _cli(*endpoint, "--session-stdin", *args, *(["--ticket-stdin"] if ticket else []),
+                            secret=session["token"] + "\n" + (ticket + "\n" if ticket else ""), error=error)
+
+            assert sorted(row["username"] for row in cli("account", "list")["result"]["accounts"]) == names
+            before = accounts._load_accounts()
+            unlock_args = ("account", "unlock", "--args", json.dumps(target))
+            cli(*unlock_args, error=denied)
+            cli("account", "create", "--args", '{"name":"fresh"}', error=denied)
+            cli("account", "grant-compute", error="unknown_command")
+            if manager:
+                ticket = _cli(*endpoint, "--user", actor, "--password-stdin", "approve",
+                              "--purpose", "account.unlock", secret=(password + "\n") * 2)["ticket"]
+                unlocked = cli(*unlock_args, ticket=ticket)["result"]
+                assert unlocked["action"] == "unlock" and unlocked["account"]["username"] == "bob"
+                _unlocked(accounts, before)
+                _lock(accounts)
+            credential = cli("api-token", "issue", "--args",
+                             json.dumps({"name": "account checks", "scope": "@all", "expires": "10m"}))["result"]
+            session_auth = {"Authorization": "Bearer " + session["token"]}
+            client.headers["Authorization"] = "Bearer " + credential["key"]
+            assert client.post("/api/elevated", json={"password": password, "purpose": "account.unlock"}).status_code == 403
             commands = {item["id"]: item for item in client.get("/api/catalog").raise_for_status().json()["commands"]}
-            owner_only = {"account.create", "account.grant-compute", "account.set-compute-limits", "account.reset",
-                          "account.enable", "account.disable", "account.delete", "account.revoke-compute"}
+            owner_only = {"account.set-role", "account.transfer-owner"}
             assert commands.keys() & owner_only == (owner_only if own else set())
-            assert ("account.unlock" in commands) is unlock
-            if unlock:
-                assert commands["account.unlock"]["ticket"] == "command"
+            managed = {"account.create", "account.reset", "account.disable", "account.enable", "account.unlock",
+                       "account.set-storage", "account.delete"}
+            assert commands.keys() & managed == (managed if manager else set())
+            assert not {"account.grant-compute", "account.revoke-compute", "account.set-compute-limits"} & commands.keys()
+            if manager:
+                assert all(commands[key]["ticket"] == "command" for key in managed)
             rows = client.post("/api/execute", json={"command": "account.list"}).json()["result"]["accounts"]
             assert sorted(row["username"] for row in rows) == names
+            for row in rows:
+                if row["username"] != actor:
+                    assert row.keys() == {"username", "role", "status", "created_at", "locked", "is_owner"}
             before = accounts._load_accounts()
-            for verb in ("create", "grant-compute", "unlock"):
-                request = {"command": "account." + verb, "args": {"name": "bob"}}
-                if verb == "create":
-                    request["args"]["role"] = "agent"
-                outcome = client.post("/api/execute", json=request).json()
-                code = "ticket_required" if (unlock if verb == "unlock" else own) else "permission_denied"
-                assert outcome["error"]["code"] == code
-            if unlock:
-                approval = client.post("/api/elevated", json={"password": password, "purpose": "account.unlock"})
-                request["ticket"] = approval.raise_for_status().json()["ticket"]
+            request = {"command": "account.unlock", "args": target}
+            assert client.post("/api/execute", json=request).json()["error"]["code"] == denied
+            assert accounts.list(only="bob")[0]["locked"]
+            if manager:
+                def approve(purpose):
+                    approval = client.post("/api/elevated", headers=session_auth,
+                                           json={"password": password, "purpose": purpose})
+                    return approval.raise_for_status().json()["ticket"]
+
+                request["ticket"] = approve("account.unlock")
                 outcome = client.post("/api/execute", json=request).raise_for_status().json()
-                assert outcome["ok"] and outcome["result"]["action"] == "unlocked"
+                assert outcome["ok"] and outcome["result"]["action"] == "unlock"
                 assert outcome["result"]["account"]["username"] == "bob" and not outcome["result"]["account"]["locked"]
-                assert outcome["receipt_id"].startswith("rcp1_")
                 _unlocked(accounts, before)
-            else:
-                assert next(row for row in accounts.list() if row["username"] == "bob")["locked"]
+                invalid = {"command": "account.create", "args": {"name": "fresh", "role": "admin"},
+                           "ticket": approve("account.create")}
+                assert client.post("/api/execute", json=invalid).status_code == 400 and not accounts.list(only="fresh")
+                if not own:
+                    admin = {"name": "owner", "created_at": initial["account"]["created_at"]}
+                    attempt = {"command": "account.disable", "args": admin, "ticket": approve("account.disable")}
+                    assert client.post("/api/execute", json=attempt).status_code == 403
+                    assert accounts.list(only="owner")[0]["status"] == "active"
+                    # A ticket confirmed before demotion cannot preserve lost management rights.
+                    pending = {"command": "account.disable", "args": target, "ticket": approve("account.disable")}
+                    accounts.set_role(initial["account"], actor, "user", created_at=session["account"]["created_at"])
+                    assert client.post("/api/execute", json=pending).status_code == 403
+                    assert accounts.list(only="bob")[0]["status"] == "active"
+                    assert [row["username"] for row in cli("account", "list")["result"]["accounts"]] == [actor]
+                    reduced = client.get("/api/catalog").raise_for_status().json()["commands"]
+                    assert managed.isdisjoint(item["id"] for item in reduced)
+            cli("api-token", "revoke", "--args", json.dumps({"key_id": credential["key_id"]}))
+            assert client.get("/api/catalog").status_code == 401
+            assert client.get("/api/catalog", headers=session_auth).status_code == 200
+            cli("logout")
+            assert client.get("/api/catalog", headers=session_auth).status_code == 401
     record_property("account_access", json.dumps({"role": role, "visible": names, "owner_actions": own,
-                                                 "unlock": unlock, "surfaces": ["cli", "http"]}))
+                                                 "unlock": manager, "surfaces": ["cli", "https-api"]}))
 
 
 SCENARIO = r"""
@@ -130,28 +172,38 @@ SCENARIO = r"""
   const reset = async () => {
     await logout();
     check(!q('#account-rows').textContent && !q('#account-detail').textContent &&
-          q('#account-create-form').hidden && !q('#account-name').value && q('#account-role').value === 'agent',
-          'clear account fields and access on logout');
-    check(!q('#account-unlock-name').value && q('#account-unlock-form').hidden && !q('#account-role-note').textContent,
-          'clear unlock and role note on logout');
-    win.location.hash = '#/analysis';
+          !q('#credential-input').value && !q('#credential-dialog').open, 'clear account fields and access on logout');
+    win.location.hash = '#/canvas';
   };
-  const open = async (name, canList, entry) => {
-    check(q('#topbar-accounts').hidden !== canList, 'owner navigation');
-    if (entry) {
-      q('#profile-menu-toggle').click();
-      check(visible(menu), 'account menu');
-      menu.click();
+  const open = async (name, manager) => {
+    check(menu.hidden !== manager && q('#menu-update').hidden !== manager, 'admin navigation');
+    if (manager) {
+      await workspacePage('accounts');
+      await wait('account list', () => names().includes(name) && visible(q('#create-account')));
+      check(!q('#account-role') && !q('#compute-limits'), 'no direct role creation or delegation');
     } else {
-      check(menu.hidden, 'ordinary account');
       win.location.hash = '#/accounts';
+      await wait('personal page', () => !q('#page-profile').hidden && win.location.hash === '#/profile');
+      check(q('#page-accounts').hidden && !names().length && !visible(q('#create-account')), 'no authority');
     }
-    await wait('account list', () => !q('#page-accounts').hidden && names().includes(name));
-    check(canList || names().join() === name, 'limited roster');
-    check(visible(q('#account-create-form')) === canList, 'owner form');
-    check(visible(q('#account-unlock-form')) === (entry && !canList), 'unlock by name');
-    check(!q('[data-account-action], [data-limits-for], [data-reset-password]') === !canList, 'owner controls');
-    check(q('#compute-limits').hidden, 'no implicit delegation');
+  };
+  const action = (name,verb) => q('[data-account-name="'+name+'"][data-account-action="'+verb+'"]');
+  const prompt = async (type, target) => {
+    const input=q('#credential-input');
+    await wait('confirmation '+type, () => q('#credential-dialog').open && input.type === type);
+    if (target) check(q('#credential-detail').textContent.includes(target), 'target '+target);
+    return input;
+  };
+  const create = async (actor,name) => {
+    q('#create-account').click();
+    const input=await prompt('text');
+    check(!input.value, 'empty new username');
+    input.value=name;
+    q('#credential-form').requestSubmit();
+    await prompt('password',name);
+    approve(actor);
+    await wait('created user '+name, () => names().includes(name) && q('#account-detail').textContent.includes(name));
+    check(!action(name,'transfer-owner'), 'always ordinary at creation');
   };
   const widths = [];
   const fit = (name, lang) => {
@@ -171,10 +223,11 @@ SCENARIO = r"""
   const requests = [], approvals = [];
   const real = win.fetch.bind(win);
   win.fetch = async (url, options) => {
+    url = String(url);
     if (url === '/api/elevated') approvals.push(JSON.parse(options.body).purpose);
     if (url === '/api/execute') {
       const request = JSON.parse(options.body);
-      if (request.command.startsWith('account.') && request.command !== 'account.list') {
+      if (request.command.startsWith('account.') && !['account.list','account.storage'].includes(request.command)) {
         requests.push([request.command, request.args.name, !!request.ticket]);
       }
     }
@@ -185,236 +238,170 @@ SCENARIO = r"""
 
 DRAFT = SCENARIO + r"""
   await logout();
-  await login('Owner');
-  await workspacePage('accounts');
-  await wait('create form', () => visible(q('#account-create-form')) && names().length === 3);
-  q('#account-name').value = 'draft-only';
-  q('#account-role').value = 'admin';
+  await login('Owner',true);
+  await open('owner',true);
+  q('#create-account').click();
+  (await prompt('text')).value='draft-only';
   await reset();
-  await login('Alice');
-  await open('alice', false, false);
-  check(!q('#account-name').value && q('#account-role').value === 'agent', 'empty draft after account change');
+  await login('Alice',true);
+  await open('alice',false);
+  check(!q('#credential-input').value && !q('#credential-detail').textContent, 'empty draft after account change');
   await observe({draft:'cleared'});
 """
 
 
 @pytest.mark.parametrize("live_studio", [DRAFT], indirect=True, ids=["account-form"])
 def test_owner_create_draft_cleared_on_logout(live_studio):
-    assert live_studio[0].get(timeout=40) == {"draft": "cleared"}
+    result = live_studio[0].get(timeout=40)
+    assert result == {"draft": "cleared"}, result
 
 
 ROLE_SWITCH = SCENARIO + r"""
   await logout();
   await observe({probe:'preset'});
-  await login('Curator');
-  await open('curator', false, true);
-  const form = q('#account-unlock-form'), name = q('#account-unlock-name'), button = q('#account-unlock');
-  name.value = 'bob';
+  await login('Curator',true);
+  await open('curator',true);
+  check(names().join()==='alice,bob,curator', 'only ordinary accounts and self');
+  await wait('quota controls loaded', () => visible(q('#limits-user')));
+  check([...q('#limits-user').options].map(o => o.value).sort().join()==='alice,bob', 'ordinary quotas only');
+  check(!q('[data-account-name="curator"]') && !q('[data-account-action="set-role"]'), 'no admin management');
   for (const lang of ['en','zh']) {
     language(lang);
-    check(name.value === 'bob' && names().join() === 'curator', 'retain input on language change');
-    check(menu.textContent === (lang === 'zh' ? '解锁账户' : 'Unlock account'), 'translated menu');
-    check(form.innerText.includes(lang === 'zh' ? '账户名' : 'account name'), 'explain limited list');
-    fit('curator', lang);
+    check(visible(action('bob','unlock')), 'locked user and translated action');
+    fit('curator',lang);
   }
-  const prompt = async () => {
-    form.requestSubmit();
-    form.requestSubmit();
-    await wait('unlock approval', () => q('#credential-dialog').open);
-    const detail = q('#credential-detail').innerText;
-    check(button.disabled && name.disabled && detail.includes('bob') && detail.includes('curator') &&
-          detail.includes('解锁'), 'confirm current and target accounts');
-  };
-  await prompt();
+  action('bob','unlock').click();
+  await prompt('password','bob');
+  check(q('#credential-detail').textContent.includes('curator'), 'confirmation identifies acting administrator');
   q('#credential-cancel').click();
-  await wait('cancelled', () => !button.disabled && !q('#credential-dialog').open);
-  check(name.value === 'bob' && !name.disabled && !q('#account-detail').textContent && !approvals.length, 'cancel');
-  await observe({probe:'cancelled'});
-  await prompt();
+  await wait('cancelled', () => !q('#credential-dialog').open && !q('#account-detail').textContent);
+  check(!approvals.length && visible(action('bob','unlock')), 'cancellation preserves lock');
+  action('bob','unlock').click();
+  await prompt('password','bob');
   approve('Curator');
-  await wait('unlocked', () => !button.disabled && q('#account-detail').innerText.includes('已解锁'));
-  check(q('#account-detail').innerText.includes('bob') && !name.value && !name.disabled, 'confirmed');
-  check(names().join() === 'curator' && !q('#account-detail').innerText.includes('created_at'), 'no target details');
-  language('en');
-  check(q('#account-detail').innerText.includes('Unlocked') && names().join() === 'curator', 'translate result');
-  await observe({probe:'unlock-confirmed'});
-  name.value = 'second-draft';
+  await wait('unlocked', () => !action('bob','unlock') && names().includes('bob'));
+  await create('Curator','reviewer');
   await reset();
-
-  await login('Owner');
-  await open('owner', true, true);
-  check(names().join() === 'alice,bob,curator,owner', 'full roster');
-  check(!q('[data-account-action="unlock"]') && q('[data-account-action="grant-compute"]'), 'updated owner controls');
-  const role = q('#account-role'), explanation = q('#account-role-note');
-  check(role.value === 'agent' && explanation.hidden && !explanation.textContent, 'ordinary by default');
-  role.value = 'admin';
-  role.dispatchEvent(new win.Event('change', {bubbles:true}));
-  q('#account-name').value = 'maintenance';
-  for (const lang of ['zh', 'en']) {
-    language(lang);
-    check(visible(explanation) && explanation.innerText.includes(lang === 'zh' ? '只有所有者' : 'Only the owner') &&
-          explanation.innerText.includes(lang === 'zh' ? '部署' : 'deploy'), 'delegation note');
-    check(role.value === 'admin' && q('#account-name').value === 'maintenance', 'retained new account');
-    fit('owner', lang);
-  }
-  q('#account-create').click();
-  await wait('review new administrator', () => q('#credential-dialog').open);
-  const review = q('#credential-detail').innerText;
-  check(review.includes('maintenance') && review.includes('Admin') && review.includes('owner'), 'specific role review');
-  q('#credential-cancel').click();
-  await wait('cancel create', () => !q('#credential-dialog').open && q('#account-detail').hidden);
+  await login('Owner',true);
+  await open('owner',true);
+  check(names().join()==='alice,bob,curator,owner,reviewer', 'full roster');
+  check(action('curator','transfer-owner') && !action('reviewer','transfer-owner') &&
+        !q('[data-account-name="owner"]'), 'ownership can only pass to another admin');
+  for (const lang of ['zh','en']) {language(lang);fit('owner',lang);}
   await reset();
-  await login('Alice');
-  await open('alice', false, false);
-  for (const lang of ['zh','en']) {
-    language(lang);
-    fit('alice', lang);
-    check(!name.value && button.disabled && q('#account-role-note').hidden, 'no admin state');
-    button.click();
-  }
-  await observe({widths, requests, approvals, names:names()});
+  await login('Alice',true);
+  await open('alice',false);
+  for (const lang of ['zh','en']) {language(lang);fit('alice',lang);}
+  await observe({requests,approvals,widths});
 """
 
 
-@pytest.mark.parametrize("live_studio", [ROLE_SWITCH], indirect=True, ids=["delegated-unlock"])
-def test_admin_unlock_by_name_and_owner_only_creation(live_studio, record_property):
-    observations, resume, accounts, _ = live_studio
-    assert observations.get(timeout=35) == {"probe": "preset"}
-    accounts.create("curator", "admin", password="Curator-Test-12345")
+@pytest.mark.parametrize("live_studio", [ROLE_SWITCH], indirect=True, ids=["role-switch"])
+def test_admin_unlock_and_ordinary_creation_are_separate_from_owner_grant(live_studio, record_property):
+    observed, resume, accounts, _ = live_studio
+    assert observed.get(timeout=35) == {"probe": "preset"}
+    _curator(accounts)
     _lock(accounts)
-    before = accounts._load_accounts()
     resume.set()
-    assert observations.get(timeout=45) == {"probe": "cancelled"}
-    assert next(row for row in accounts.list() if row["username"] == "bob")["locked"]
-    resume.set()
-    assert observations.get(timeout=45) == {"probe": "unlock-confirmed"}
-    _unlocked(accounts, before)
-    resume.set()
-    final = observations.get(timeout=45)
-    assert final.get("names") == ["alice"], final
-    assert final["requests"] == [
+    final = observed.get(timeout=55)
+    assert final.get("requests") == [
         ["account.unlock", "bob", False], ["account.unlock", "bob", False],
-        ["account.unlock", "bob", True], ["account.create", "maintenance", False],
-    ]
-    assert final["approvals"] == ["account.unlock"]
-    assert len(final["widths"]) == 18
-    _unlocked(accounts, before)
+        ["account.unlock", "bob", True], ["account.create", "reviewer", False],
+        ["account.create", "reviewer", True],
+    ], final
+    assert final["approvals"] == ["account.unlock", "account.create"] and len(final["widths"]) == 18
+    assert not accounts.list(only="bob")[0]["locked"]
+    assert accounts.list(only="reviewer")[0]["role"] == "user"
     record_property("role_switch", json.dumps(final))
 
 
 def test_first_owner_and_role_choices_are_explained_by_public_cli(tmp_path):
     root = tmp_path / "owner"
-    help_text = " ".join(_cli(root, "account", "--help", plain=True).split())
-    assert "create the owner account" in help_text
-    bootstrap = " ".join(_cli(root, "account", "bootstrap", "--help", plain=True).split())
+    help_text = " ".join(_cli("--help", plain=True).split())
+    assert "--url" in help_text and "--password-stdin" in help_text and "--session-stdin" in help_text
+    bootstrap = " ".join(_cli("--root", root, "account", "bootstrap", "--help", plain=True).split())
     assert "owner username (default: admin)" in bootstrap
-    choices = " ".join(_cli(root, "account", "create", "--help", plain=True).split())
-    assert "analysis" in choices and "maintenance" in choices and "read-only" not in choices
-    _cli(root, "account", "bootstrap-token")
-    first_line = _cli(root, "account", "bootstrap", plain=True).splitlines()[0]
+    _cli("--root", root, "account", "bootstrap-token", plain=True)
+    first_line = _cli("--root", root, "account", "bootstrap", plain=True).splitlines()[0]
     assert first_line == "Created owner account 'admin'."
     row, = Accounts(root / "data", root / "secrets").list()
-    assert (row["username"], row["role"]) == ("admin", "owner")
+    assert (row["username"], row["role"], row["is_owner"]) == ("admin", "admin", True)
 
     other = tmp_path / "custom"
-    _cli(other, "account", "bootstrap-token")
-    result = _cli(other, "account", "bootstrap", "--user", "casey")
-    assert (result["account"]["username"], result["account"]["role"]) == ("casey", "owner")
-    assert result["password_delivery"] == "stderr" and result["password_created"] is True
+    _cli("--root", other, "--json", "account", "bootstrap-token")
+    result = _cli("--root", other, "--json", "account", "bootstrap", "--user", "casey")
+    assert (result["account"]["username"], result["account"]["role"]) == ("casey", "admin")
+    assert result["account"]["is_owner"] and result["password_delivery"] == "stderr" and result["password_created"]
 
 
 def test_account_catalog_separates_username_and_role():
-    catalog = json.loads((Path(__file__).resolve().parents[1] / "operon" / "builtin.json").read_bytes())
-    commands = {row["name"]: row for row in catalog["commands"]}
-    user = next(opt for opt in commands["account.bootstrap"]["args"] if opt["name"] == "user")
-    assert "owner" in user["description"] and "admin" in user["description"]
+    from operonsi.command_catalog import load_commands
+    from operonsi.url_operations import allowed, schema
+
+    commands = {row.id: row for row in load_commands()}
     creation = commands["account.create"]
-    assert creation["roles"] == ["owner"]
-    assert all(term in creation["description"] for term in ("owner", "analysis", "maintenance"))
-    assert next(opt for opt in creation["args"] if opt["name"] == "role")["enum"] == ["admin", "agent"]
+    assert creation.roles == ("admin",)
+    assert not allowed({"role": "admin", "is_owner": True}, commands["account.bootstrap"])
+    assert set(schema(creation)["properties"]) == {"name", "ticket"}
+    assert set(schema(commands["account.set-role"])["required"]) == {"name", "created_at", "role", "ticket"}
 
 
 DELAYED = SCENARIO + r"""
   await logout();
   await observe({probe:'preset'});
-  await login('Curator');
-  await open('curator', false, true);
+  await login('Curator',true);
+  await open('curator',true);
   const fetch = win.fetch;
   let resume, paused;
   const gate = new Promise(resolve => resume = resolve);
   const ready = new Promise(resolve => paused = resolve);
   win.fetch = async (url, options) => {
     const response = await fetch(url, options);
-    if (url !== '/api/execute') return response;
-    const body = JSON.parse(options.body);
-    if (body.command !== 'account.unlock' || !body.ticket) return response;
-    win.fetch = fetch;
-    paused();
-    await gate;
+    if (String(url)==='/api/execute' && response.ok && JSON.parse(options.body).command==='account.unlock') {
+      paused();
+      await gate;
+    }
     return response;
   };
-  q('#account-unlock-name').value = 'bob';
-  q('#account-unlock').click();
-  await wait('confirm unlock', () => q('#credential-dialog').open);
+  action('bob','unlock').click();
+  await prompt('password','bob');
   approve('Curator');
   await ready;
   await reset();
-  await login('Alice');
-  await open('alice', false, false);
+  await login('Alice',true);
+  await open('alice',false);
   resume();
-  await new Promise(done => setTimeout(done, 200));
-  check(!q('#account-detail').textContent && q('#account-unlock-form').hidden && !q('#account-unlock-name').value,
-        'late response cleared');
-  check(!q('#credential-dialog').open && !q('#credential-detail').textContent && menu.hidden, 'confirmation cleared');
+  await new Promise(resolve=>win.setTimeout(resolve,100));
+  check(!q('#account-detail').textContent && !names().length, 'stale reply discarded after logout');
   await observe({names:names(), approvals});
 """
 
 
-@pytest.mark.parametrize("live_studio", [DELAYED], indirect=True, ids=["reply-after-logout"])
+@pytest.mark.parametrize("live_studio", [DELAYED], indirect=True, ids=["late-reply"])
 def test_confirmed_unlock_reply_does_not_follow_another_login(live_studio):
     observed, resume, accounts, _ = live_studio
     assert observed.get(timeout=35) == {"probe": "preset"}
-    accounts.create("curator", "admin", password="Curator-Test-12345")
+    _curator(accounts)
     _lock(accounts)
-    before = accounts._load_accounts()
     resume.set()
-    assert observed.get(timeout=45) == {"names": ["alice"], "approvals": ["account.unlock"]}
-    _unlocked(accounts, before)
+    final = observed.get(timeout=45)
+    assert final == {"names": [], "approvals": ["account.unlock"]}, final
+    assert not accounts.list(only="bob")[0]["locked"]
 
 
 CREATE = SCENARIO + r"""
   await logout();
-  await login('Owner');
-  await open('owner', true, true);
-  for (const role of ['admin', 'agent']) {
-    const field = q('#account-role');
-    check(field.value === 'agent', 'ordinary default');
-    field.value = role;
-    field.dispatchEvent(new win.Event('change', {bubbles:true}));
-    const target = 'new-' + role;
-    q('#account-name').value = target;
-    q('#account-create-form').requestSubmit();
-    q('#account-create-form').requestSubmit();
-    await wait('create prompt', () => q('#credential-dialog').open);
-    check(q('#credential-detail').textContent.includes(target) &&
-          q('#credential-detail').textContent.includes(role === 'admin' ? '管理员' : '普通用户'), 'confirm role');
-    approve('Owner');
-    const end = Date.now() + 15000;
-    while (!names().includes(target) && Date.now() < end) await new Promise(done => setTimeout(done, 40));
-    const receipt = q('#account-detail');
-    check(names().includes(target) && !receipt.hidden && receipt.innerText.includes(target) &&
-          receipt.innerText.includes('随机密码'), 'new account receipt');
-    check(field.value === 'agent' && !q('#account-name').value && q('#account-role-note').hidden, 'reset role');
-    if (role === 'admin') {
-      language('en');
-      language('zh');
-    } else {
-      const navigated = new Promise(resolve => win.addEventListener('hashchange', resolve, {once:true}));
-      win.location.hash = '#/analysis';
-      await navigated;
-    }
-    check(receipt.hidden && !receipt.textContent, 'one-time receipt cleared');
-  }
+  await login('Owner',true);
+  await open('owner',true);
+  await create('Owner','new-admin');
+  await workspacePage('profile');
+  check(!q('#account-detail').textContent, 'one-time receipt cleared when leaving');
+  await open('owner',true);
+  action('new-admin','set-role').click();
+  await prompt('password','new-admin');
+  approve('Owner');
+  await wait('promoted', () => action('new-admin','transfer-owner'));
+  await create('Owner','new-user');
   await reset();
   await observe({requests, approvals});
 """
@@ -425,42 +412,43 @@ def test_create_one_admin_then_default_to_ordinary_account(live_studio):
     observed, _, accounts, _ = live_studio
     final = observed.get(timeout=50)
     assert final.get("requests") == [
-        ["account.create", name, approved]
-        for name in ("new-admin", "new-agent") for approved in (False, True)
-    ]
-    assert final["approvals"] == ["account.create", "account.create"]
+        [operation, name, approved]
+        for operation, name in [("account.create", "new-admin"), ("account.set-role", "new-admin"),
+                                ("account.create", "new-user")] for approved in (False, True)
+    ], final
+    assert final["approvals"] == ["account.create", "account.set-role", "account.create"]
     assert {row["username"]: row["role"] for row in accounts.list() if row["username"].startswith("new-")} == {
-        "new-admin": "admin", "new-agent": "agent",
+        "new-admin": "admin", "new-user": "user",
     }
 
 
-NO_UNLOCK = SCENARIO + r"""
+DOWNGRADE = SCENARIO + r"""
   await logout();
   await observe({probe:'preset'});
-  const fetch = win.fetch;
-  let filtered = false;
-  win.fetch = async (url, options) => {
-    const reply = await fetch(url, options);
-    if (url !== '/api/catalog') return reply;
-    const data = await reply.json();
-    filtered = data.commands.some(item => item.id === 'account.unlock');
-    data.commands = data.commands.filter(item => item.id !== 'account.unlock');
-    return win.Response.json(data);
-  };
-  await login('Curator');
-  await open('curator', false, false);
-  check(filtered && q('#account-unlock').disabled && q('#account-unlock-name').disabled, 'catalog gates unlock');
+  await login('Curator',true);
+  await open('curator',true);
+  await wait('admin controls loaded', () => visible(q('#limits-user')) && visible(action('bob','disable')));
+  await observe({probe:'downgrade'});
+  q('#refresh-accounts').click();
+  await wait('lost authority', () => menu.hidden && !visible(q('#create-account')) &&
+    !q('[data-account-action]') && !q('[data-reset-password]'));
+  check(!q('#account-detail').textContent && q('#storage-controls').hidden &&
+    !q('#storage-controls').textContent, 'no retained details');
   await observe({names:names(), requests, approvals});
 """
 
 
-@pytest.mark.parametrize("live_studio", [NO_UNLOCK], indirect=True, ids=["no-unlock"])
-def test_admin_without_catalog_unlock_sees_only_their_own_account(live_studio):
+@pytest.mark.parametrize("live_studio", [DOWNGRADE], indirect=True, ids=["admin-downgrade"])
+def test_admin_downgrade_removes_management_controls_on_refresh(live_studio):
     observed, resume, accounts, _ = live_studio
     assert observed.get(timeout=35) == {"probe": "preset"}
-    accounts.create("curator", role="admin", password="Curator-Test-12345")
+    _curator(accounts)
     resume.set()
-    assert observed.get(timeout=45) == {"names": ["curator"], "requests": [], "approvals": []}
+    assert observed.get(timeout=35) == {"probe": "downgrade"}
+    accounts.set_role(accounts.list(only="owner")[0], "curator", "user")
+    resume.set()
+    result = observed.get(timeout=45)
+    assert result == {"names": ["curator"], "requests": [], "approvals": []}, result
 
 
 ROOT_TOOLS = SCENARIO + r"""
@@ -476,55 +464,54 @@ ROOT_TOOLS = SCENARIO + r"""
   const listed = id => !!q('#command-list [data-id="' + id + '"]');
   const roles = {}, pending = [];
   const send = win.fetch;
+  const catalog = async () => (await (await send('/api/catalog',
+    {headers:{Authorization:'Bearer '+win.sessionStorage.getItem('operonsi.token')}})).json()).commands.map(row=>row.id);
   let release;
   const gate = new Promise(resolve => release = resolve);
   for (const user of ['Alice','Owner','Curator','Bob']) {
     if (user !== 'Alice') await login(user);
-    check(['root.status','library-installer.list','mailbox.put','asset.resolve'].every(listed), 'shared commands');
+    await wait('shared commands', () => ['root.status','library-installer.list','asset.list'].every(listed));
+    const commands = await catalog();
     const row = roles[user] = {
-      catalog:['root.audit','library-installer.install','library-installer.uninstall'].map(listed)
+      catalog:['library.apply','library-installer.uninstall'].map(id=>commands.includes(id)),
+      auditCommand:commands.includes('root.audit')
     };
     await visit('libraries');
     await wait('workspace library', () => q('#library-rows').innerText.includes('sample-sales'));
     check(!q('#library-tables') && visible(q('#library-rows')), 'one library list');
     row.install = ['#library-browse','#library-file','#library-install'].map(id => visible(q(id)));
     row.uninstall = visible(q('[data-uninstall="sample-sales"]'));
+    row.store = ['#library-adopt-browse', '#library-adopt'].map(id => visible(q(id)));
     if (user === 'Curator') {
       win.fetch = async (url, options) => {
         const reply = await send(url, options);
-        const stage = url.startsWith('/api/packages/stage');
-        if (!stage && !(url === '/api/execute' && JSON.parse(options.body).command === 'root.audit')) return reply;
+        const stage = url.startsWith('/api/files?') && url.includes('kind=library');
+        if (!stage) return reply;
         const data = await reply.json();
-        check(reply.ok && (stage ? data.path : data.ok), 'real staff reply');
-        pending.push(stage ? 'stage' : 'audit');
+        check(reply.ok && data.path, 'real directory reply');
+        pending.push('stage');
         await gate;
         return win.Response.json(data);
       };
-      const files = new win.DataTransfer();
-      files.items.add(new win.File(['fixture'], 'draft.whl'));
-      q('#library-picker').files = files.files;
-      q('#library-picker').dispatchEvent(new win.Event('change'));
+      q('#library-browse').click();
+      await wait('pending directory', () => pending.includes('stage'));
+      q('#server-input-picker [data-dismiss]').click();
       q('#library-file').value = 'private/draft.whl';
     }
     await visit('root');
     await wait('read status', () => q('#root-status dl'));
     row.audit = ['#root-audit-limit','#root-audit-verify','#root-audit'].map(id => visible(q(id)));
-    if (user === 'Curator') {
-      q('#root-audit-limit').value = '3';
-      q('#root-audit-verify').click();
-      q('#root-audit').click();
-      await wait('pending replies', () => pending.length === 2);
-    }
     if (user !== 'Bob') {
-      await reset();
+      await logout();
+      check(!q('#account-rows').textContent && !q('#account-detail').textContent, 'account reset');
+      win.location.hash = '#/canvas';
       if (user === 'Curator') row.cleaned = !q('#library-file').value && !q('#root-status').textContent &&
         !q('#root-audit-verify').checked && q('#root-audit-limit').value === '20';
     }
   }
   release();
   await visit('assets');
-  await wait('available asset plan', () => q('#asset-plan-library').textContent.includes('sample-sales'));
-  check(visible(q('#asset-resolve-library')), 'extract from library');
+  check(!visible(q('#asset-resolve-library')), 'only an administrator may generate a plan');
   const clean = ['#root-audit-rows','#root-audit-detail','#library-detail','#library-status']
     .every(id => !q(id).textContent) && !q('#library-file').value;
   await observe({roles, pending:pending.sort(), clean});
@@ -537,7 +524,7 @@ def test_root_and_library_controls_follow_command_access(live_studio, tmp_path, 
 
     observed, resume, accounts, _ = live_studio
     assert observed.get(timeout=35) == {"probe": "libraries"}
-    accounts.create("curator", "admin", password="Curator-Test-12345")
+    _curator(accounts)
     _install(tmp_path, "https://example.invalid")
     resume.set()
     result = observed.get(timeout=55)
@@ -546,10 +533,13 @@ def test_root_and_library_controls_follow_command_access(live_studio, tmp_path, 
     for user in ["Alice", "Owner", "Curator", "Bob"]:
         row = result["roles"][user]
         expected = user in {"Owner", "Curator"}
-        assert row["catalog"] == row["install"] == row["audit"] == [expected] * 3
+        assert row["catalog"] == [expected] * 2
+        assert row["install"] == [expected] * 3
+        assert not row["auditCommand"] and row["audit"] == [False] * 3
         assert row["uninstall"] is expected
+        assert row["store"] == [expected, expected]
     assert result["roles"]["Curator"]["cleaned"] and result["clean"]
-    assert result["pending"] == ["audit", "stage"]
+    assert result["pending"] == ["stage"]
 
 
 REMOVE_LIBRARY = SCENARIO + r"""
@@ -581,12 +571,12 @@ REMOVE_LIBRARY = SCENARIO + r"""
 
 @pytest.mark.parametrize("live_studio", [REMOVE_LIBRARY], indirect=True, ids=["library-removal"])
 def test_uninstall_refreshes_library_versions_without_manual_reload(live_studio, tmp_path, record_property):
-    from operon.libraries import list_libraries
+    from operonsi.libraries import list_libraries
     from sales_library import _install
 
     observed, resume, accounts, _ = live_studio
     assert observed.get(timeout=35) == {"probe": "versions"}
-    accounts.create("curator", "admin", password="Curator-Test-12345")
+    _curator(accounts)
     for version in ["1.0.0", "2.0.0"]:
         _install(tmp_path, "https://example.invalid", version=version)
     resume.set()

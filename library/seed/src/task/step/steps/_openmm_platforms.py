@@ -22,7 +22,7 @@ def _visible_cpus() -> int:
 
 
 def _admitted_cpus() -> int:
-    for name in ("OPERON_CPU_LIMIT", "OPERON_THREADS", "OMP_NUM_THREADS"):
+    for name in ("OPERONSI_CPU_LIMIT", "OPERONSI_THREADS", "OMP_NUM_THREADS"):
         raw = os.environ.get(name, "").strip()
         if raw.isdigit() and int(raw) > 0:
             return int(raw)

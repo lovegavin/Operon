@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from operon.assets import plan
-from operon.assets.fetch import fetch_assets
-from operon.libraries import LibraryError, deploy_assets, fetch_status, verify_library_assets
+from operonsi.assets import plan
+from operonsi.assets.fetch import fetch_assets
+from operonsi.libraries import LibraryError, deploy_assets, fetch_status, verify_library_assets
 from test_asset_install_cli import local_mirror
 from test_library_acquisition import _entry
 

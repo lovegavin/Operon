@@ -4,12 +4,13 @@ from __future__ import annotations
 import numpy as np
 
 from src.core import Form, StepError
-from src.task.step.steps._ext_common import labels_in_order, reorder, require_dims
+from src.task.step.steps._ext_common import labels_in_order, require_dims
+from ._observed_values import observed_matrix
 
 
 def table(form: Form, row_dim: str, col_dim: str, label: str) -> tuple[np.ndarray, list[str], list[str]]:
     require_dims(form, row_dim, col_dim, label=label)
-    data = reorder(form, row_dim, col_dim)
+    data = observed_matrix(form, row_dim, col_dim, label)
     if data.size == 0:
         raise StepError(f"{label}: table is empty")
     if not np.isfinite(data).all():
@@ -17,13 +18,23 @@ def table(form: Form, row_dim: str, col_dim: str, label: str) -> tuple[np.ndarra
     return data, labels_in_order(form, row_dim), labels_in_order(form, col_dim)
 
 
-def scalar_form(rows, names, method: str) -> Form:
+def paired_counts(form, row_dim, col_dim, label):
+    data, rows, columns = table(form, row_dim, col_dim, label)
+    if len(rows) < 2 or len(rows) != len(columns) or set(rows) != set(columns):
+        raise StepError(f"{label}: the two axes must name the same categories")
+    if np.any(data < 0) or np.any(data != np.floor(data)):
+        raise StepError(f"{label}: counts must be nonnegative integers")
+    lookup = {key: i for i, key in enumerate(rows)}
+    return data[[lookup[k] for k in columns]]
+
+
+def scalar_form(rows, names, method: str, *, dtype=np.float32) -> Form:
     names = list(names)
     data = np.asarray(rows, dtype=np.float64).reshape(-1, 1)
     if data.shape[0] != len(names):
         raise StepError("internal error: statistic name/value length mismatch")
     return Form(
-        data=np.asarray(data, dtype=np.float32),
+        data=np.asarray(data, dtype=dtype),
         dims=["statistic", "value"],
         labels={"statistic": {name: i for i, name in enumerate(names)}, "value": {"value": 0}},
         info={"missing_code": np.nan, "method": method},

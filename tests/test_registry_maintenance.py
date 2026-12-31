@@ -2,26 +2,26 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import operon.registry as registry
+import operonsi.registry as registry
 
 
 def test_maintenance_lock_path_prefers_writable_state(monkeypatch, tmp_path: Path) -> None:
-    import operon.client
+    import operonsi.client
 
     state = tmp_path / "state"
-    monkeypatch.setattr(operon.client, "data_directory", lambda: state)
+    monkeypatch.setattr(operonsi.client, "data_directory", lambda: state)
     lock = registry.maintenance_lock_path(tmp_path / "source")
     assert lock.parent == state
     assert state.is_dir()
 
 
 def test_maintenance_lock_path_falls_back_to_destination(monkeypatch, tmp_path: Path) -> None:
-    import operon.client
+    import operonsi.client
 
     def broken():
         raise RuntimeError("no profile")
 
-    monkeypatch.setattr(operon.client, "data_directory", broken)
+    monkeypatch.setattr(operonsi.client, "data_directory", broken)
     assert registry.maintenance_lock_path(tmp_path) == tmp_path / ".registry-maintenance.lock"
 
 
@@ -55,25 +55,25 @@ def test_package_errors_still_abort(monkeypatch, tmp_path: Path) -> None:
     assert report["written"] == []
 
 def test_stale_indexes_reports_changed_paths(monkeypatch):
-    from operon import registry
-    monkeypatch.setattr(registry, "maintain", lambda action, **kwargs: {"changed": ["operon/builtin_packages.json"]})
-    assert registry.stale_indexes() == ["operon/builtin_packages.json"]
+    from operonsi import registry
+    monkeypatch.setattr(registry, "maintain", lambda action, **kwargs: {"changed": ["operonsi/builtin_packages.json"]})
+    assert registry.stale_indexes() == ["operonsi/builtin_packages.json"]
 
 
 def test_desktop_server_consults_the_strict_guard():
     root = Path(__file__).resolve().parents[1]
     text = (root / "scripts/desktop_server.py").read_text(encoding="utf-8")
-    assert 'OPERON_REGISTRY_STRICT' in text
+    assert 'OPERONSI_REGISTRY_STRICT' in text
     assert 'stale_indexes' in text
 
 
 def test_desktop_server_autobuilds_only_when_asked():
     root = Path(__file__).resolve().parents[1]
     script = (root / "scripts" / "desktop_server.py").read_text(encoding="utf-8")
-    assert 'os.environ.get("OPERON_REGISTRY_AUTOBUILD") == "1"' in script
-    body = script.split('if os.environ.get("OPERON_REGISTRY_AUTOBUILD") == "1":', 1)[1]
-    assert 'maintain("build")' in body.split('if os.environ.get("OPERON_REGISTRY_STRICT")', 1)[0]
-    assert 'OPERON_REGISTRY_AUTOBUILD' not in (root / "operon" / "registry.py").read_text(encoding="utf-8")
+    assert 'os.environ.get("OPERONSI_REGISTRY_AUTOBUILD") == "1"' in script
+    body = script.split('if os.environ.get("OPERONSI_REGISTRY_AUTOBUILD") == "1":', 1)[1]
+    assert 'maintain("build")' in body.split('if os.environ.get("OPERONSI_REGISTRY_STRICT")', 1)[0]
+    assert 'OPERONSI_REGISTRY_AUTOBUILD' not in (root / "operonsi" / "registry.py").read_text(encoding="utf-8")
 
 def test_route_errors_do_not_cache_the_source_fingerprint(monkeypatch, tmp_path: Path) -> None:
     """A cached fingerprint would hide a failed route from later checks."""

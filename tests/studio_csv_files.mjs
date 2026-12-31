@@ -26,9 +26,11 @@ const target = await wait("Studio test tab", async () => {
 const socket = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
 const pending = new Map(), sent = [];
+let chooser;
 let sequence = 0;
 socket.onmessage = ({data}) => {
   const {id, method, params, result, error} = JSON.parse(data);
+  if (method === "Page.fileChooserOpened") chooser = params;
   if (method === "Network.requestWillBeSent") {
     const {url, postData} = params.request;
     sent.push({url, postData});
@@ -49,7 +51,7 @@ function send(method, params = {}) {
 }
 async function page(action) {
   const expression = "(" + action + ")(id => document.getElementById(id))";
-  const response = await send("Runtime.evaluate", {expression, returnByValue:true});
+  const response = await send("Runtime.evaluate", {expression, returnByValue:true,userGesture:true});
   if (response.exceptionDetails) throw Error(response.exceptionDetails.exception?.description || response.exceptionDetails.text);
   return response.result.value;
 }
@@ -64,62 +66,39 @@ try {
     el("login-form").requestSubmit();
   });
   await wait("canvas", () => page(el => !el("page-canvas").hidden && !el("app-view").hidden));
-  await page(() => { location.hash = "#/analysis"; });
-  const settled = () => page(el => !el("analysis-controls").disabled);
-  await wait("analysis", () => page(el => !el("page-analysis").hidden && !el("analysis-file").matches(":disabled")));
-  assert.match(await page(el => el("analysis-drop").innerText), /drop one/);
-  const fileName = () => page(el => el("analysis-drop").querySelector(".canvas-file-status").innerText);
-  assert.equal(await fileName(), "No file selected");
-  assert.equal(await page(el => el("analysis-drop").querySelector(".canvas-file-action").innerText.trim()), "Choose file");
-  const {root} = await send("DOM.getDocument");
-  const {nodeId} = await send("DOM.querySelector", {nodeId:root.nodeId, selector:"#analysis-file"});
-  await send("Network.enable");
-  const preview = () => page(el => el("analysis-csv").value);
-  async function drag(files, onInput = false) {
-    const {zone, input} = await page(el => {
-      el("analysis-drop").scrollIntoView({block:"center"});
-      const zone = el("analysis-drop").getBoundingClientRect();
-      const input = el("analysis-file").getBoundingClientRect();
-      return {zone:{x:zone.left + 10, y:zone.top + 10}, input:{x:input.left + 10, y:input.top + 10}};
-    });
-    for (const type of ["dragEnter", "dragOver", "drop"]) {
-      await send("Input.dispatchDragEvent", {type, ...(onInput ? input : zone), data:{items:[], files, dragOperationsMask:1}});
-    }
-    await wait("drop settled", settled);
-  }
-  for (const files of [[selected, dropped], [directory]]) {
-    await send("DOM.setFileInputFiles", {nodeId, files:[selected]});
-    await wait("disk selection", settled);
-    assert.equal(await preview(), readFileSync(selected, "utf8"));
-    assert.equal(await fileName(), basename(selected));
-    await drag(files, files.length > 1);
-    assert.equal(await preview(), "");
-    assert.equal(await fileName(), "No file selected");
-    assert.match(await page(el => el("analysis-status").textContent), /one CSV file/);
-  }
-  await drag([dropped], true);
-  const csv = readFileSync(dropped, "utf8");
-  assert.equal(await preview(), csv.replaceAll("\r\n", "\n"));
-  assert.equal(await page(el => el("analysis-file").files[0].name), basename(dropped));
-  assert.equal(await fileName(), basename(dropped));
-  assert.deepEqual(sent.map(request => request.url), []);
-  await page(el => {
-    for (const [id, value] of [["analysis-group","店名"], ["analysis-value","销售额"]]) {
-      el(id).value = value;
-      el(id).dispatchEvent(new Event("input"));
-    }
-    el("analysis-quick").click();
+  await page(el => { el('profile-menu-toggle').click(); el('menu-workspace').click(); });
+  const entries = () => page(el => Array.from(el('page-workspace').querySelectorAll('[data-select-path]'),
+                                               item => item.dataset.selectPath));
+  const ready = () => page(el => !el('page-workspace').hasAttribute('aria-busy') &&
+      el('page-workspace').querySelector('[data-cwd]')?.textContent === '~/');
+  await wait("personal workspace", ready);
+  await send('Network.enable');
+  await send('Page.enable');
+  await send('Page.setInterceptFileChooserDialog', {enabled:true});
+  await page(el => el('page-workspace').querySelector('[data-upload]').click());
+  await wait('native file picker', () => chooser);
+  assert.equal(chooser.mode,'selectMultiple');
+  await send('DOM.setFileInputFiles', {backendNodeId:chooser.backendNodeId, files:[selected]});
+  await wait('selected file uploaded', async () => await ready() && (await entries()).includes('~/' + basename(selected)));
+  const position = await page(el => {
+    const panel = el('page-workspace').querySelector('[data-browser]');
+    panel.scrollIntoView({block:'center'});
+    const rect = panel.getBoundingClientRect();
+    const x = rect.left + rect.width / 2, y = rect.top + 20;
+    if (!panel.contains(document.elementFromPoint(x,y))) throw Error('workspace drop target hidden');
+    return {x,y};
   });
-  await wait("analysis complete", settled);
-  assert.deepEqual(await page(el => Array.from(el("analysis-rows").rows, r => Array.from(r.cells, c => c.textContent))),
-    [["东店", "2", "16", "8"]]);
-  const bodies = sent.filter(request => request.url === url + "api/execute").map(request => JSON.parse(request.postData));
-  const submissions = bodies.filter(body => body.command === "analysis.group");
-  assert.equal(submissions.length, 1);
-  const {request_id} = submissions[0].args;
-  assert.match(request_id, /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
-  assert.deepEqual(submissions[0].args, {csv, group:"店名", value:"销售额", request_id});
-  assert.ok(!JSON.stringify(bodies).includes(basename(dropped)));
+  for (const type of ['dragEnter','dragOver','drop']) {
+    await send('Input.dispatchDragEvent',{type,...position,data:{items:[],files:[dropped],dragOperationsMask:1}});
+  }
+  await wait('dropped file uploaded', async () => await ready() && (await entries()).includes('~/' + basename(dropped)))
+      .catch(async error=>{throw Error(error + ' ' + await page(el => el('page-workspace').innerText));});
+  const requests = sent.filter(item => item.url === url + 'api/execute').map(item=>JSON.parse(item.postData));
+  const uploads = requests.filter(item=>item.command==='transfer.start');
+  assert.deepEqual(uploads.map(item=>item.args.path), [selected,dropped].map(file=>'~/'+basename(file)));
+  assert.equal(requests.filter(item=>item.command==='transfer.finish').length,2);
+  assert.ok(!JSON.stringify(requests).includes(directory));
+  assert.ok(!requests.some(item=>item.command==='analysis.group' || item.command==='analysis.build'));
 } finally {
   socket.close();
 }

@@ -13,7 +13,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from operon.table_data import REGION_DIGEST, REGION_FILE, REGION_SIZE
+from operonsi.table_data import REGION_DIGEST, REGION_FILE, REGION_SIZE
 from test_analysis_exchange_flow import analysis_cli, export_cli
 from test_codex_portable_peer_live import Initiator
 from test_iris_table_capsule import _json
@@ -38,7 +38,7 @@ def _replace_application(app, archive, tmp_path):
         else:
             with tarfile.open(fileobj=stream, mode="r:gz") as bundle:
                 bundle.extractall(fresh, filter="data")
-    replacement = fresh / "Operon"
+    replacement = fresh / "OperonSI"
     assert replacement.resolve().is_relative_to(fresh.resolve())
     assert (replacement / "python").is_dir() and not (replacement / "workspace/data").exists()
     previous = tmp_path / "old-install"
@@ -103,7 +103,7 @@ def _supply(app, cli, plan, original, source):
     return dict(before=before, after=after, hardlink=True, rejected_changed_bytes=True)
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_TABLE_WHEEL"), reason="Requires portable delivery and table wheel")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_TABLE_WHEEL"), reason="Requires portable delivery and table wheel")
 def test_portable_asset_repair(tmp_path, record_property):
     with TemporaryDirectory(dir=tmp_path, prefix="ar-") as folder:
         root = Path(folder)
@@ -113,10 +113,10 @@ def test_portable_asset_repair(tmp_path, record_property):
 
 
 def _exercise(tmp_path, record_property):
-    archive = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"]).resolve()
-    wheel = Path(os.environ["OPERON_TEST_TABLE_WHEEL"]).resolve()
+    archive = Path(os.environ["OPERONSI_TEST_INITIATOR_ARCHIVE"]).resolve()
+    wheel = Path(os.environ["OPERONSI_TEST_TABLE_WHEEL"]).resolve()
     wheel_hash = _sha(wheel.read_bytes())
-    assert wheel_hash == os.environ["OPERON_TEST_TABLE_SHA256"]
+    assert wheel_hash == os.environ["OPERONSI_TEST_TABLE_SHA256"]
     source = (wheel.parent / REGION_FILE).read_bytes()
     assert len(source) == REGION_SIZE and _sha(source) == REGION_DIGEST
     app = Initiator(tmp_path, record_property)

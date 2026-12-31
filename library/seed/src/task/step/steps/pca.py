@@ -5,7 +5,7 @@ Compresses one dimension of a 2D form into a small number of principal
 components. The other dimension becomes the "observation" axis of the
 output.
 
-Missing cells are filled with the column mean before standardization.
+Missing cells contribute a zero score after scaling by observed moments.
 The output retains observation annotations and declares score semantics.
 
 Layout:
@@ -21,6 +21,7 @@ from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
 from src.core.forms.metadata import project_metadata
+from ._principal_components import decompose
 
 
 class PcaStep(Step):
@@ -31,7 +32,7 @@ class PcaStep(Step):
         n_components : number of components to keep (default 10)
         output       : context key for the result (default: step name)
     """
-    provider = 'operon-genetics'
+    provider = 'operonsi-genetics'
     parameters_file = 'pca.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -66,8 +67,8 @@ class PcaStep(Step):
 
     def run(self, ctx: Context, inputs) -> None:
         form = inputs[0]
-        dim = ctx.step_params["dim"]
-        n_components = int(ctx.step_params.get("n_components", 10))
+        dim = ctx.step_params.get("dim")
+        n_components = ctx.step_params.get("n_components", 10)
         out_name = ctx.step_params.get("output", self.name)
 
         if form.data.ndim != 2:
@@ -88,35 +89,13 @@ class PcaStep(Step):
         compress_axis = form.dims.index(dim)
         other_axis = 1 - compress_axis
 
-        X = np.moveaxis(form.data, other_axis, 0).astype(np.float64)
-
-        missing_code = form.info["missing_code"]
-        if isinstance(missing_code, float) and np.isnan(missing_code):
-            missing = np.isnan(X)
-        else:
-            missing = X == missing_code
-
-        with np.errstate(invalid="ignore"):
-            col_mean = np.nanmean(np.where(missing, np.nan, X), axis=0)
-        col_mean = np.where(np.isfinite(col_mean), col_mean, 0.0)
-
-        filled = np.where(missing, col_mean, X)
-        centered = filled - col_mean
-
-        with np.errstate(invalid="ignore"):
-            col_std = np.nanstd(np.where(missing, np.nan, X), axis=0)
-        col_std = np.where(
-            np.isfinite(col_std) & (col_std > 1e-12), col_std, 1.0
-        )
-
-        scaled = centered / col_std
-
-        k_max = min(scaled.shape)
-        k = min(n_components, k_max)
-        U, S, _ = np.linalg.svd(scaled, full_matrices=False)
-        scores = (U[:, :k] * S[:k]).astype(np.float32)
-
         obs_dim_name = form.dims[other_axis]
+        if obs_dim_name == "component":
+            raise StepError("pca: observation dimension conflicts with component")
+        u, singular, _, explained = decompose(form, obs_dim_name, dim, n_components, True)
+        k = len(singular)
+        scores = (u * singular).astype(np.float32)
+
         out_labels = {
             obs_dim_name: dict(form.labels[obs_dim_name]),
             "component": {f"PC{i + 1}": i for i in range(k)},
@@ -132,8 +111,6 @@ class PcaStep(Step):
             axis_info=new_axis_info,
         )
 
-        explained = (S[:k] ** 2) / float((S ** 2).sum())
-
         self._export_data = {
             "dim": dim,
             "n_components": k,
@@ -141,7 +118,7 @@ class PcaStep(Step):
             "explained_variance_ratio": [
                 float(v) for v in explained
             ],
-            "singular_values": [float(v) for v in S[:k]],
+            "singular_values": singular.tolist(),
         }
 
         ctx.metadata.setdefault(self.name, {})[out_name] = {

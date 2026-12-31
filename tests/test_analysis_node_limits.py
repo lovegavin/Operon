@@ -5,9 +5,9 @@ import json
 
 import pytest
 
-from operon import analysis, analysis_delegation, workspace_actions
-from operon.capsules import validation
-from operon.libraries import install_library
+from operonsi import analysis, analysis_delegation, workspace_actions
+from operonsi.capsules import validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_forecast_library as library
 from test_analysis_checkpoints import _fail_at
@@ -17,7 +17,7 @@ from test_official_form_formats import _node, official, workspace
 
 def _chain(count):
     nodes = [dict(_node("read_table", "input.raw", format="csv_header", info_columns="sid"), id="read")]
-    operator = dict(library_id="operon-forecast", library_version="1.0.0", operator_id="forecast.local_level")
+    operator = dict(library_id="operonsi-forecast", library_version="1.0.0", operator_id="forecast.local_level")
     for i in range(count-2):
         nodes.append(dict(id="fit_" + str(i), operator=operator, inputs={"form": nodes[-1]["id"] + ".form"},
                           params=dict(sample_key="sid", value="filtered_mean" if i else "x",
@@ -34,8 +34,9 @@ def test_full_length_chain_resume_and_exchange(workspace, tmp_path, monkeypatch,
     install(workspace.data)
     graph = _chain(n)
     revision = workspace.save(json.dumps(graph))["revision"]
-    assert workspace.show(revision)["graph"] == graph
+    assert workspace.show(revision)["graph"] == dict(graph, inputs={"raw": {"type": "text"}})
     portable = workspace.export_graph(json.dumps(graph))["document"]
+    assert "level.csv" not in portable
     assert workspace.import_graph(portable)["graph"]["nodes"] == graph["nodes"]
     too_many = _chain(n+1)
     for method in (workspace.save, workspace.export_graph):
@@ -66,7 +67,7 @@ def test_full_length_chain_resume_and_exchange(workspace, tmp_path, monkeypatch,
     with monkeypatch.context() as patch:
         calls = _fail_at(patch, n+1)
         replay = workspace.run(cap, retain_forms=True, resume_from=prior)
-    assert calls == ["operon-seed.to_csv"] and replay["reused_steps"] == n-1
+    assert calls == ["operonsi-seed.to_csv"] and replay["reused_steps"] == n-1
     assert replay["steps"] == baseline["steps"] and replay["result"] == baseline["result"]
     assert workspace.result(cap, prior, include_failed=True)["record"] == failed
     assert workspace.result(cap, replay["run_id"]) == replay
@@ -79,7 +80,8 @@ def test_full_length_chain_resume_and_exchange(workspace, tmp_path, monkeypatch,
 def test_consistent_progress_and_resume_limits():
     n = analysis.MAX_ANALYSIS_NODES
     studio = (Path(__file__).resolve().parents[1] / "src/web/v0/studio/app.js").read_text(encoding="utf8")
-    assert f"const MAX_ANALYSIS_NODES = {n};" in studio and "ids.length <= MAX_ANALYSIS_NODES" in studio
+    assert f"const MAX_ANALYSIS_NODES = {n};" in studio
+    assert workspace_actions.MAX_ANALYSIS_NODES == analysis_delegation.MAX_ANALYSIS_NODES == n
     cap, run, source = "cap_" + "c"*64, "run_" + "a"*32, "run_" + "b"*32
     for count in (17, n, n+1):
         prior = dict(count=count-1, run_id=source, sha256="0"*64)

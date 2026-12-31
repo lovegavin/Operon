@@ -5,12 +5,13 @@ import json
 
 import pytest
 
-from operon import analysis, analysis_catalog, mcp_server
-from operon.capsules import frozen
-from operon.graphs.bindings import normalize, operator_ref, validate_declaration
-from operon.libraries import install_library
+from operonsi import analysis, analysis_catalog, mcp_server
+from operonsi.capsules import frozen
+from operonsi.graphs.bindings import normalize, operator_ref, validate_declaration
+from operonsi.libraries import adoption, install_library
 from scripts import build_official_library, build_spatial_library
-from test_analysis_surfaces import analysts, provisioned
+from test_analysis_surfaces import _build, analysts, provisioned
+from test_managed_capsules import package, site
 
 
 def test_draft_and_save_still_take_graph_text():
@@ -63,9 +64,9 @@ def test_bindings_preserve_independent_runtime_and_typed_ports(analysts, tmp_pat
     assert smooth["python_runtime"] == {"version": "3.12.16", "asset": "cpython_3_12_16_x86_64"}
     assert smooth["inputs"] == {"form": "form", "graph": "form"}
     assert smooth["dependencies"] == smooth["resources"] == []
-    reader = user.mcp("discover", bindings=True, **rows["operon-seed.read_table"]["operator"])
+    reader = user.mcp("discover", bindings=True, **rows["operonsi-seed.read_table"]["operator"])
     assert reader["connection_template"]["node"]["params"] == {"format": "<string>"}
-    assert "csv_header" in rows["operon-seed.read_table"]["params"]["format"]["choices"]
+    assert "csv_header" in rows["operonsi-seed.read_table"]["params"]["format"]["choices"]
     assert not user.cli("discover", bindings=True, operator_id="report.summary")["example_graphs"]
     for read in (user.cli, user.http, user.mcp):
         single = read("discover", bindings=True, **smooth["operator"])
@@ -85,7 +86,9 @@ def test_bindings_preserve_independent_runtime_and_typed_ports(analysts, tmp_pat
     for graph in brief["example_graphs"]:
         assert normalize(graph, catalog) == graph
         saved = user.mcp("draft", graph=json.dumps(graph))
-        assert saved["graph"] == graph and user.http("check", revision=saved["revision"])["valid"]
+        types = {name: {"type": row["type"]} for name, row in graph["inputs"].items()}
+        assert saved["graph"] == {**graph, "inputs": types}
+        assert user.http("check", revision=saved["revision"])["valid"]
     assert user.mcp("list")["capsules"] == []
     record_property("bindings", json.dumps(dict(operators=len(rows), smooth=smooth,
                     bytes=len(analysis._encode(brief)), examples=brief["example_graphs"])))
@@ -95,10 +98,10 @@ def test_bindings_preserve_independent_runtime_and_typed_ports(analysts, tmp_pat
 def test_read_write_example_runs_only_with_explicit_inputs(analysts, tmp_path, record_property):
     install_library(tmp_path / "data", build_official_library.build(tmp_path / "dist"))
     user, _ = analysts
-    graph, = user.mcp("discover", bindings=True, library_id="operon-seed")["example_graphs"]
+    graph, = user.mcp("discover", bindings=True, library_id="operonsi-seed")["example_graphs"]
     saved = user.mcp("save", graph=json.dumps(graph), create_only=True)
     assert user.mcp("list")["capsules"] == []
-    built = user.http("build", revision=saved["revision"], inputs=json.dumps({"source": "batch,value\n001,7\n3,9\n"}))
+    built = _build(user.http, revision=saved["revision"], inputs=json.dumps({"source": "batch,value\n001,7\n3,9\n"}))
     run = user.cli("run", capsule=built["capsule_id"])
     assert run["status"] == "succeeded"
     assert run["result"] == {"measurements": "value,batch\r\n7.0,001\r\n9.0,3\r\n"}
@@ -173,9 +176,9 @@ def test_fill_discovered_nodes_and_export_only_writer_files(analysts, record_pro
         address = wiring["graph_outputs"][f"<{port}_name>"]
         graph["outputs"][name] = address.replace("<node_id>", name)
     draft = user.mcp("draft", graph=json.dumps(graph))
-    assert draft["graph"] == graph
+    assert draft["graph"] == {**graph, "inputs": {"source": {"type": "text"}}}
     assert not user.mcp("list")["capsules"]
-    built = user.http("build", revision=draft["revision"], inputs=json.dumps({"source": "site,mass\nA,2\nA,6\nB,9\n"}))
+    built = _build(user.http, revision=draft["revision"], inputs=json.dumps({"source": "site,mass\nA,2\nA,6\nB,9\n"}))
     result = user.cli("run", capsule=built["capsule_id"])
     assert result["status"] == "succeeded" and result["result"].keys() == {"bars", "table"}
     assert "<svg" in result["result"]["bars"]
@@ -203,10 +206,18 @@ def test_template_projects_arbitrary_ports_without_resolving_an_operator():
     assert binding["operator"]["operator_id"] == "tools.save"
 
 
-def test_exact_binding_reads_only_its_release_and_keeps_filter_semantics(monkeypatch, tmp_path):
-    data = tmp_path / "data"
+def test_exact_binding_finds_renamed_collections_and_keeps_filter_semantics(monkeypatch, tmp_path, site):
+    accounts, _, admin, _, worker = site
+    data = admin.data
+    _, path, _ = package(admin, worker)
+    digest = adoption.adopt(admin, path, accounts)["sha256"]
+    wheel = adoption.adopt(admin, path, accounts, name="renamed", sha256=digest)
+    adoption.apply(admin, wheel["file"], wheel["wheel_sha256"], accounts)
+    monkeypatch.setattr(analysis, "TABLES", tmp_path / "absent")
+    installed = [("renamed", "1.0.0")]
     for library in (build_official_library, build_spatial_library):
-        install_library(data, library.build(tmp_path / "dist"))
+        result = install_library(data, library.build(tmp_path / "dist"))
+        installed.append((result["name"], result["version"]))
     reads = []
     snapshot = analysis_catalog._snapshot
 
@@ -215,31 +226,44 @@ def test_exact_binding_reads_only_its_release_and_keeps_filter_semantics(monkeyp
         return snapshot(directory, name, version)
 
     monkeypatch.setattr(analysis_catalog, "_snapshot", observed)
-    by_name = analysis.discover(data=data, bindings=True, operator_id="spatial.smooth")
-    assert len(reads) == 2
+
+    def discover(**filters):
+        reads.clear()
+        listing = analysis.discover(data=data, **filters)
+        # The installation name does not determine its operators' original identities.
+        assert sorted(reads) == sorted(installed)
+        return listing
+
+    original = operator_ref(analysis._table_key("table.group"))
+    subset = discover(**original)
+    assert subset["table_library"]["state"] == "absent"
+    assert subset["operator_collections"] == [{**original, "collections": [
+        {"name": "renamed", "version": "1.0.0", "subset": True}]}]
+    assert [analysis._identity(op) for op in subset["operators"]] == [analysis._identity(original)]
+    compact = discover(bindings=True, **original)
+    assert [row["operator"] for row in compact["bindings"]] == [original]
+    assert "operator_collections" not in compact
+    assert not discover(library_id="renamed")["operators"]
+    assert not discover(library_id="tables", operator_id="table.m49_region")["operators"]
+
+    by_name = discover(bindings=True, operator_id="spatial.smooth")
     binding, = by_name["bindings"]
     key = binding["operator"]
     release = (key["library_id"], key["library_version"])
-    assert release in reads
-    reads.clear()
-    assert analysis.discover(data=data, bindings=True, **key) == by_name
-    assert reads == [release]
-    reads.clear()
-    empty = analysis.discover(data=data, bindings=True, query="no_match_for_this_term", **key)
+    assert release in installed
+    assert discover(bindings=True, **key) == by_name
+    empty = discover(bindings=True, query="no_match_for_this_term", **key)
     assert not empty["bindings"] and "connection_template" not in empty
-    assert reads == [release]
-    reads.clear()
-    missing = analysis.discover(data=data, bindings=True, **dict(key, library_version="99.0.0"))
-    assert not missing["bindings"] and "connection_template" not in missing and not reads
-    complete = analysis.discover(data=data, **key)
+    missing = discover(bindings=True, **dict(key, library_version="99.0.0"))
+    assert not missing["bindings"] and "connection_template" not in missing
+    complete = discover(**key)
     assert complete["operator_descriptions"] == [by_name["operator_description"]]
     assert "operator_validation" in complete and "connection_template" not in complete
-    assert reads == [release]
-    reads.clear()
-    assert analysis.discover(data=data, **dict(key, library_version="99.0.0"))["operators"] == []
-    assert not reads
-    scoped = analysis.discover(data=data, library_id=release[0])
-    assert reads == [release] and complete["operators"][0] in scoped["operators"]
-    reads.clear()
-    assert analysis.discover(data=data, operator_id="spatial.smooth") == complete
-    assert len(reads) == 2
+    assert complete["operator_collections"] == [{**key, "collections": [
+        {"name": release[0], "version": release[1], "subset": False}]}]
+    missing = discover(**dict(key, library_version="99.0.0"))
+    assert missing["operators"] == [] and "operator_collections" not in missing
+    scoped = discover(library_id=release[0])
+    assert complete["operators"][0] in scoped["operators"]
+    assert all(row["library_id"] == release[0] for row in scoped["operator_collections"])
+    assert discover(operator_id="spatial.smooth") == complete

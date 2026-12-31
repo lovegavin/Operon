@@ -15,7 +15,7 @@ from ._sequence_common import decode_sequences
 
 
 class ProteinAliphaticIndexStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'protein_aliphatic_index.ProteinAliphaticIndexStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

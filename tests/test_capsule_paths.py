@@ -6,8 +6,8 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from operon.capsule import CapsuleError, plan_digest, validate_relative
-from operon.capsule.paths import check_collisions
+from operonsi.capsule import CapsuleError, plan_digest, validate_relative
+from operonsi.capsule.paths import check_collisions
 
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "protocols")

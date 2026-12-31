@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from operon.capsules import frozen, interpreter, validation
-from operon.libraries import install_library
+from operonsi.capsules import frozen, interpreter, validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_agreement_library as library
 from scripts.build_operator_runtime import runtime_declaration
@@ -25,7 +25,7 @@ def agreement_root(official_library, tmp_path):
 
 
 def canvas(name, field, case):
-    return csv_canvas("operon-agreement", 5, "agreement." + name, fixture(name, case)[1], field,
+    return csv_canvas("operonsi-agreement", 5, "agreement." + name, fixture(name, case)[1], field,
                       table_text(name, case), counts=True)
 
 
@@ -39,7 +39,7 @@ def test_agreement_csv(agreement_root, live_studio, name, case, zh, en, tmp_path
     pytest.importorskip("statsmodels.stats.inter_rater")
     seen = live_studio[0].get(timeout=65)
     assert "csv" in seen, seen
-    assert sorted(seen["catalog"]) == [["operon-agreement", "1.0.0", "agreement." + n] for n in sorted(library.METHODS)]
+    assert sorted(seen["catalog"]) == [["operonsi-agreement", "1.0.0", "agreement." + n] for n in sorted(library.METHODS)]
     for lang, text in [("zh", zh), ("en", en)]:
         assert text in seen["hints"][lang]["argument"]
         assert seen["hints"][lang]["runtime"] == "Python 3.12.16 · cpython_3_12_16_x86_64"

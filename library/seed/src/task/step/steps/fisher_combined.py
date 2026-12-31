@@ -16,7 +16,7 @@ from src.task.step.base import Step
 
 
 class FisherCombinedStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'fisher_combined.FisherCombinedStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

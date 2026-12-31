@@ -23,7 +23,7 @@ def _merge(intervals):
 class PeptideCoverageStep(Step):
     """Report how much of each protein is covered by observed peptides."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "peptide_coverage.parameters.json"
     definition = {
         'protocol_revision': '1.0',

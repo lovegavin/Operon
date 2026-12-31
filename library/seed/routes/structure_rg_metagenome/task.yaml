@@ -1,5 +1,5 @@
 {
- "format": "operon.task",
+ "format": "operonsi.task",
  "version": 1,
  "name": "b76 structure geometry and metagenomic transforms",
  "sources": {

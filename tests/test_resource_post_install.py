@@ -16,7 +16,7 @@ def test_after_argv_expands_root_threads_and_tool(tmp_path, monkeypatch):
     tool.parent.mkdir()
     tool.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     tool.chmod(0o755)
-    monkeypatch.setenv("OPERON_MMSEQSLIKE_PATH", str(tool))
+    monkeypatch.setenv("OPERONSI_MMSEQSLIKE_PATH", str(tool))
     argv = resource_api._after_argv(
         ["{tool:mmseqslike}", "tsv2db", "{root}/db/seq.tsv", "{root}/db/db", "--threads", "{threads}"],
         tmp_path, )
@@ -27,10 +27,10 @@ def test_after_argv_expands_root_threads_and_tool(tmp_path, monkeypatch):
 
 
 def test_after_argv_falls_back_to_the_managed_environment(tmp_path, monkeypatch):
-    monkeypatch.delenv("OPERON_MMSEQSLIKE_PATH", raising=False)
+    monkeypatch.delenv("OPERONSI_MMSEQSLIKE_PATH", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
-    binary = tmp_path / ".local/share/operon/environments/colabfold/bin/mmseqslike"
+    binary = tmp_path / ".local/share/operonsi/environments/colabfold/bin/mmseqslike"
     binary.parent.mkdir(parents=True)
     binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     binary.chmod(0o755)
@@ -38,7 +38,7 @@ def test_after_argv_falls_back_to_the_managed_environment(tmp_path, monkeypatch)
 
 
 def test_after_argv_reports_a_missing_tool(tmp_path, monkeypatch):
-    monkeypatch.delenv("OPERON_MISSING_PATH", raising=False)
+    monkeypatch.delenv("OPERONSI_MISSING_PATH", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     with pytest.raises(RuntimeError, match="is not installed"):

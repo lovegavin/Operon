@@ -6,7 +6,7 @@ import struct
 import threading
 import time
 
-from operon.engine.control import ControlLimits, ControlLoop
+from operonsi.engine.control import ControlLimits, ControlLoop
 
 
 def start_loop(dispatch, **limits):

@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 import yaml
 
-from operon.packages import bundled_state
-from operon.plugins import PluginManager
+from operonsi.packages import bundled_state
+from operonsi.plugins import PluginManager
 from src.core import ReaderError
 from src.reader import pick_reader, read_source
 from src.web.assets import plan_input

@@ -87,7 +87,7 @@ def tm_segments(
 class SequenceTmSegmentsStep(Step):
     """Membrane-span candidates from sliding-window hydropathy."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
 
     parameters_file = (
         "sequence_tm_segments.SequenceTmSegmentsStep.parameters.json"

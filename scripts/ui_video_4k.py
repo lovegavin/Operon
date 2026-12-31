@@ -78,7 +78,7 @@ class WebSocket:
 class UI4K:
     def __init__(self, out: Path, port: int = 9444):
         self.out = out; self.out.mkdir(parents=True, exist_ok=True)
-        self.profile = Path(tempfile.mkdtemp(prefix="operon-4k-"))
+        self.profile = Path(tempfile.mkdtemp(prefix="operonsi-4k-"))
         self.lock = threading.Lock()
         self.proc = subprocess.Popen([
             find_edge(), f"--remote-debugging-port={port}", f"--user-data-dir={self.profile}",
@@ -184,7 +184,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--url", default="http://127.0.0.1:8766/")
     ap.add_argument("--evidence", required=True)
-    ap.add_argument("--password-file", default="C:/OperonTrial/admin-password.txt")
+    ap.add_argument("--password-file", default="C:/OperonSITrial/admin-password.txt")
     a = ap.parse_args()
     ev = Path(a.evidence).resolve(); ev.mkdir(parents=True, exist_ok=True)
     password = Path(a.password_file).read_text(encoding="utf-8").splitlines()[0].strip()
@@ -205,7 +205,7 @@ def main() -> int:
         browser.click('a[href="#/overview"]'); time.sleep(4.0)
         browser.click('a[href="#/commands"]'); time.sleep(4.0)
 
-        browser.caption("1079 operators installed from the operon-seed library")
+        browser.caption("1079 operators installed from the operonsi-seed library")
         browser.click('a[href="#/operators"]')
         try:
             browser.wait_for("document.querySelectorAll('#operator-list li').length > 20")

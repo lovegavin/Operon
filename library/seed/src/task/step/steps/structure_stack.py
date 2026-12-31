@@ -10,7 +10,7 @@ from src.task.step.base import Step
 
 
 class StructureStackStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'structure_stack.StructureStackStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

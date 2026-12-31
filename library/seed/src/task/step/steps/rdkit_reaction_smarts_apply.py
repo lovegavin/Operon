@@ -56,7 +56,7 @@ def reaction_products(reaction, molecule, max_products: int):
 
 
 class RdkitReactionSmartsApplyStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "rdkit_reaction_smarts_apply.RdkitReactionSmartsApplyStep.parameters.json"
 
     definition = {

@@ -15,7 +15,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from operon.headless import binding_notices
+from operonsi.headless import binding_notices
 from src.web import access
 from src.web.access import AccessPolicy, admit
 from src.web.service import Settings
@@ -140,9 +140,9 @@ def test_allow_remote_off_ignores_this_machines_addresses(monkeypatch):
 
 def test_settings_allowed_origins_reach_the_policy():
     settings = Settings(ROOT, ROOT / '.probe-tmp', ROOT / 'frontend/dist',
-                        allowed_origins=access.parse_allowed_origins('https://operon.example.org'))
+                        allowed_origins=access.parse_allowed_origins('https://operonsi.example.org'))
     policy = AccessPolicy.from_settings(settings)
-    assert get(client_for(policy, host='operon.example.org'), 'https://operon.example.org').status_code == 200
+    assert get(client_for(policy, host='operonsi.example.org'), 'https://operonsi.example.org').status_code == 200
 
 
 def test_wildcard_bind_without_whitelist_warns():
@@ -165,8 +165,8 @@ def test_allowed_origins_merge_config_and_environment(tmp_path):
     (tmp_path / 'config.json').write_text(
         json.dumps({'server': {'allowed_origins': ['http://192.168.1.10:8123']}}), encoding='utf-8')
     rules = access.load_allowed_origins(
-        tmp_path, environ={'OPERON_ALLOWED_ORIGINS': 'https://operon.example.org, http://192.168.1.10:8123'})
-    assert [str(rule) for rule in rules] == ['http://192.168.1.10:8123', 'https://operon.example.org']
+        tmp_path, environ={'OPERONSI_ALLOWED_ORIGINS': 'https://operonsi.example.org, http://192.168.1.10:8123'})
+    assert [str(rule) for rule in rules] == ['http://192.168.1.10:8123', 'https://operonsi.example.org']
 
 
 def test_malformed_config_keeps_remote_origins_disabled(tmp_path, caplog):
@@ -191,6 +191,6 @@ def test_testing_skips_host_checks_but_keeps_csrf():
 
 def test_both_application_hosts_use_the_shared_boundary():
     desktop = (ROOT / 'src/web/api.py').read_text(encoding='utf-8')
-    headless = (ROOT / 'operon/headless.py').read_text(encoding='utf-8')
+    headless = (ROOT / 'operonsi/headless.py').read_text(encoding='utf-8')
     assert 'admit(request, policy, token=token' in desktop
     assert 'admit(request, policy' in headless

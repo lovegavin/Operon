@@ -23,8 +23,24 @@ class AssetRedirect(HTTPRedirectHandler):
         return redirected
 
 
+# Names inside the archived v5.3.0 transfer are part of its published bytes.
+_ARCHIVED_TRANSFER = 'bf8343b20e87eecb91a046c3e14f364309a038c849ca3bfae51bd0992379f32b'
+
+
+def load_transfer(raw):
+    manifest = json.loads(raw.decode('utf-8'))
+    archived = hashlib.sha256(raw).hexdigest() == _ARCHIVED_TRANSFER
+    if not archived and manifest.get('release_id') == 445964186:
+        raise ValueError('Archived transfer has changed')
+    product = 'Operon' if archived else 'OperonSI'
+    pattern = re.compile(product.lower() + r'-rc\d+-transfer-\d{3}\.part')
+    if not manifest['parts'] or not all(pattern.fullmatch(item['name']) for item in manifest['parts']):
+        raise ValueError('Transfer part name does not match the release')
+    return manifest, product + '_Setup.exe'
+
+
 def main():
-    manifest = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+    manifest, setup_name = load_transfer(Path(sys.argv[1]).read_bytes())
     repository = os.environ['GH_REPO']
     assert re.fullmatch(r'[\w.-]+/[\w.-]+', repository)
     token = os.environ['GH_TOKEN']
@@ -54,7 +70,6 @@ def main():
     output = Path(os.environ.get('RUNNER_TEMP', '.')) / filename
     with output.open('wb') as destination:
         for part in manifest['parts']:
-            assert re.fullmatch(r'operon-rc\d+-transfer-\d{3}\.part', part['name'])
             asset = assets[part['name']]
             assert asset['state'] == 'uploaded' and asset['size'] == part['bytes']
             with download(asset) as response:
@@ -84,9 +99,9 @@ def main():
     publish(output, manifest['sha256'])
     if output.suffix.lower() == '.zip':
         with zipfile.ZipFile(output) as archive:
-            names = [name for name in archive.namelist() if name.endswith('/Operon_Setup.exe')]
+            names = [name for name in archive.namelist() if name.endswith('/' + setup_name)]
             assert len(names) == 1
-            setup = output.parent / 'Operon_Setup.exe'
+            setup = output.parent / setup_name
             setup.write_bytes(archive.read(names[0]))
             checksum = archive.read(names[0] + '.sha256')
             expected = checksum.decode('ascii').split()[0]

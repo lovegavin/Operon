@@ -9,8 +9,8 @@ import threading
 
 import pytest
 
-from operon import analysis, analysis_files
-from operon.accounts import Accounts
+from operonsi import analysis, analysis_files
+from operonsi.accounts import Accounts
 from runtime_assets import install
 
 
@@ -31,14 +31,14 @@ def put(workspace, path, data=SALES):
     return source
 
 
-def save(workspace, *keys):
+def save(workspace, *keys, base=None):
     graph = analysis.discover()['example']['graph']
     graph['inputs'] = {key: {'file': key + '.csv', 'type': 'text'} for key in keys}
-    graph['nodes'] = [{'id': 'group_' + key, 'operator': {'library_id': 'tables', 'library_version': '1.4.1', 'operator_id': 'table.group'},
+    graph['nodes'] = [{'id': 'group_' + key, 'operator': {'library_id': 'tables', 'library_version': '1.4.2', 'operator_id': 'table.group'},
                        'inputs': {'csv': 'input.' + key}, 'params': {'group': 'group', 'value': 'value'}}
                       for key in keys]
     graph['outputs'] = {}
-    return workspace.save(json.dumps(graph))['revision']
+    return workspace.save(json.dumps(graph), base_revision=base)['revision']
 
 
 def denied(code, function, workspace, *args):
@@ -47,6 +47,108 @@ def denied(code, function, workspace, *args):
     error = exc.value
     assert error.code == code and error.details is None
     assert MARK not in str(error) and str(workspace.data) not in str(error)
+
+
+@pytest.mark.parametrize('existing', ['missing', 'empty', 'populated', 'collision'])
+def test_legacy_inputs_follow_identity_and_preserve_data_directory(tmp_path, existing):
+    from operonsi import workspace_operations, workspace_storage
+
+    accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
+    accounts.mint_bootstrap_token()
+    owner = accounts.bootstrap('owner')['account']
+    row = accounts.create('alice')['account']
+    ws = analysis.Workspace(accounts.data_root, row, root=tmp_path)
+    personal = accounts.workspace_directory(ws.data, 'alice', created_at=ws.created_at)
+    current = personal / 'data'
+    initial = current.stat()
+    legacy = ws.base / 'inputs'
+    (legacy / 'folder').mkdir(parents=True)
+    (legacy / 'folder/file.csv').write_bytes(SALES)
+    (legacy / 'file.csv').write_bytes(COST)
+    if existing == 'missing':
+        current.rmdir()
+    if existing == 'populated':
+        (current / 'other.txt').write_bytes(b'keep')
+    if existing == 'collision':
+        (current / 'file.csv').write_bytes(SALES)
+        (current / 'inputs').mkdir()
+        (current / 'inputs/marker').write_bytes(b'keep')
+    workspace_storage.configure(accounts, owner, 'alice', row['created_at'], 1, 0)
+    before = ws.storage.summary()
+
+    def run(_):
+        return workspace_operations.execute(tmp_path, accounts, row, 'workspace.list',
+                                            {'path': '~/data/'}, authorize=lambda: row)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        pages = list(pool.map(run, range(3)))
+    assert all(p['entries'] == pages[0]['entries'] for p in pages)
+    assert not legacy.exists()
+    if existing != 'missing':
+        assert os.path.samestat(initial, current.stat())
+    restored = current
+    if existing == 'collision':
+        assert (current / 'file.csv').read_bytes() == SALES
+        assert (current / 'inputs/marker').read_bytes() == b'keep'
+        restored = current / 'inputs-2'
+    if existing == 'populated':
+        assert (current / 'other.txt').read_bytes() == b'keep'
+    assert (restored / 'file.csv').read_bytes() == COST
+    assert (restored / 'folder/file.csv').read_bytes() == SALES
+    assert ws.storage.summary() == before
+    assert run(0)['entries'] == pages[0]['entries']
+    assert not (current / 'inputs-3').exists()
+
+
+def test_legacy_inputs_do_not_transfer_to_a_recreated_name(tmp_path):
+    from operonsi.file_browse import provision
+
+    accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
+    ws = analysis.Workspace(accounts.data_root, accounts.create('alice')['account'])
+    old = ws.base / 'inputs'
+    old.mkdir(parents=True)
+    (old / 'file.csv').write_bytes(SALES)
+    accounts.delete('alice')
+    fresh = analysis.Workspace(accounts.data_root, accounts.create('alice')['account'])
+    denied('permission_denied', provision, ws)
+    provision(fresh)
+    assert not list(analysis_files.directory(fresh).iterdir())
+    assert (old / 'file.csv').read_bytes() == SALES
+
+
+@pytest.mark.parametrize('unsafe', ['hardlink', 'directory_link', 'target_file'])
+def test_legacy_inputs_reject_unsafe_entries_without_moving_other_files(tmp_path, unsafe):
+    from operonsi.file_browse import provision
+
+    accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
+    ws = analysis.Workspace(accounts.data_root, accounts.create('alice')['account'])
+    current = analysis_files.directory(ws)
+    source = ws.base / 'inputs'
+    source.mkdir(parents=True)
+    (source / 'valid.csv').write_bytes(COST)
+    external = tmp_path / 'outside'
+    external.mkdir()
+    (external / 'private.csv').write_bytes(SALES)
+    if unsafe == 'hardlink':
+        (source / 'foreign.csv').hardlink_to(external / 'private.csv')
+    elif unsafe == 'directory_link':
+        try:
+            (source / 'link').symlink_to(external, target_is_directory=True)
+        except OSError as error:
+            if os.name == 'nt' and error.winerror == 1314:
+                pytest.skip('Windows requires permission to create symbolic links')
+            raise
+    else:
+        current.rmdir()
+        current.write_bytes(b'keep')
+    with pytest.raises(analysis.AnalysisError):
+        provision(ws)
+    assert (source / 'valid.csv').read_bytes() == COST
+    assert (external / 'private.csv').read_bytes() == SALES
+    if unsafe == 'target_file':
+        assert current.read_bytes() == b'keep'
+    else:
+        assert not list(current.iterdir())
 
 
 def test_real_account_recreation_does_not_reuse_an_input_directory(tmp_path):
@@ -58,21 +160,22 @@ def test_real_account_recreation_does_not_reuse_an_input_directory(tmp_path):
     old_revision = save(old, 'csv')
     accounts.delete('alice')
     legacy = data / 'workspaces/alice'
-    legacy.mkdir(parents=True)
+    legacy.mkdir(parents=True, exist_ok=True)
     (legacy / 'invoice.csv').write_bytes(SALES)
-    for user, role in [('alice', 'agent'), ('bob', 'owner')]:
+    for user, role in [('alice', 'agent'), ('bob', 'user')]:
         current = analysis.Workspace(data, accounts.create(user, role)['account'])
         folder = analysis_files.directory(current)
-        assert folder == current.base / 'inputs' and folder != analysis_files.directory(old)
+        assert folder == Accounts.workspace_directory(data, user, created_at=current.created_at) / 'data'
+        assert folder != legacy / 'data'
         assert analysis_files.list_files(current) == {'directories': [], 'files': []}
         denied('not_found', analysis_files.inspect_file, current, old_binding['path'])
         denied('not_found', analysis_files.build, current, old_revision, {'csv': old_binding})
-        assert not folder.exists()
+        assert folder.is_dir() and not list(folder.iterdir())
         revision = save(current, 'csv')
         denied('not_found', analysis_files.build, current, revision, {'csv': old_binding})
         imported = analysis_files.import_csv(current, 'invoice.csv', COST.decode())
         assert imported == analysis_files.inspect_file(current, 'invoice.csv')
-        assert analysis_files.inspect_file(old, 'invoice.csv') == old_binding
+        denied('permission_denied', analysis_files.inspect_file, old, 'invoice.csv')
         assert (legacy / 'invoice.csv').read_bytes() == SALES
         denied('input_changed', analysis_files.build, current, revision, {'csv': old_binding})
         assert not current.list()['capsules']
@@ -91,7 +194,7 @@ def test_list_inspect_freeze_and_run_preserve_original_files_only_in_plan(ws, mo
     for row, key, data in [(nested, 'sales', SALES), (root, 'cost', COST)]:
         assert files[key] == {**row['files'][0], 'sha256': hashlib.sha256(data).hexdigest()}
     revision = save(ws, 'cost', 'sales')
-    save(ws, 'newer')
+    save(ws, 'newer', base=revision)
     result = analysis_files.build(ws, revision, files)
     assert result.keys() == {'revision', 'capsule_id'} and result['revision'] == revision
     assert MARK not in json.dumps([root, nested, files, result], ensure_ascii=False)
@@ -383,3 +486,56 @@ def test_windows_keeps_input_ancestors_pinned_until_publication(ws, monkeypatch)
     monkeypatch.setattr(os, 'fsync', check)
     assert analysis_files.import_csv(ws, 'pinned/a.csv', COST.decode())['bytes'] == len(COST)
     assert len(attempts) == 5
+
+
+@pytest.mark.parametrize('local', [True, False])
+def test_saved_selection_is_private_and_required_in_both_modes(ws, tmp_path, local):
+    revision = save(ws, 'sales', 'cost')
+    graph = ws.show(revision)['graph']
+    assert graph['inputs'] == {'sales': {'type': 'text'}, 'cost': {'type': 'text'}}
+    source = put(ws, 'sales.csv')
+    put(ws, 'cost.csv', COST)
+    files = {k: analysis_files.inspect_file(ws, k + '.csv') for k in graph['inputs']}
+
+    def package(digest=None):
+        return analysis_files.build(ws, revision, {}, local_inputs=local, binding_sha256=digest)['capsule_id']
+
+    def select(values):
+        previous = ws.show(revision, graph_inputs=True).get("binding_sha256")
+        result = ws.save(json.dumps(graph), files=values, base_revision=revision, base_binding=previous)
+        assert result['revision'] == revision
+        assert 'files' not in result and 'sales.csv' not in json.dumps(result)
+        return result['binding_sha256']
+
+    with pytest.raises(analysis.AnalysisError, match='Bind every'):
+        package()
+    partial = select({'sales': files['sales']})
+    with pytest.raises(analysis.AnalysisError, match='Bind every'):
+        package(partial)
+    digest = select(files)
+    assert 'files' not in ws.show(revision)
+    assert ws.show(revision, graph_inputs=True)['files'] == files
+    cap = package(digest)
+    assert 'sales.csv' not in (ws.capsules / cap / 'plan.json').read_text()
+    assert ws._runnable(cap)[1]['sales'] == SALES.decode()
+    for other in (analysis.Workspace(ws.data, {'username':'bob', 'created_at':'now'}),
+                  analysis.Workspace(tmp_path / 'elsewhere/data', {'username':'alice', 'created_at':'now'})):
+        assert other.save(json.dumps(graph))['revision'] == revision
+        assert other.show(revision, graph_inputs=True)['files'] == {}
+        with pytest.raises(analysis.AnalysisError):
+            analysis_files.build(other, revision, {}, local_inputs=local, binding_sha256=digest)
+    changed = select({**files, 'sales': files['cost']})
+    assert changed != digest
+    with pytest.raises(analysis.AnalysisError, match='selection changed'):
+        package(digest)
+    assert package(changed) != cap and ws._runnable(cap)[1]['sales'] == SALES.decode()
+    select(files)
+    source.write_bytes(COST)
+    assert ws.show(revision, graph_inputs=True)['files'] == {'cost': files['cost']}
+    with pytest.raises(analysis.AnalysisError) as error:
+        package(digest)
+    assert error.value.code == 'input_changed'
+    source.write_bytes(SALES)
+    select({})
+    with pytest.raises(analysis.AnalysisError, match='Bind every'):
+        package()

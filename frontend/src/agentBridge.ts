@@ -56,7 +56,7 @@ export class CanvasBridge {
     const previous = Array.isArray(sessions) ? sessions.filter(session => signature([...(session.document_ids || [])].sort()) === ids)
       .sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''))[0] : undefined;
     const state = previous ? await api.agent<AgentState>(`/sessions/${previous.id}`)
-      : await api.agent<AgentState>("/sessions", {workspace, name: workspace.documents.find(d => d.id === workspace.active_id)?.graph.name || "Operon"});
+      : await api.agent<AgentState>("/sessions", {workspace, name: workspace.documents.find(d => d.id === workspace.active_id)?.graph.name || "OperonSI"});
     if (this.stopped) return;
     this.state = state;
     this.acknowledged = workspace;
@@ -101,7 +101,7 @@ export class CanvasBridge {
       const remote = await api.agent<AgentState>(`/sessions/${this.state.id}`);
       const local = structuredClone(this.capture());
       // Preserve a recoverable local copy even if tab capacity prevents merge.
-      localStorage.setItem("operon-agent-conflict-backup", JSON.stringify(local));
+      localStorage.setItem("operonsi-agent-conflict-backup", JSON.stringify(local));
       const recovered = recoverWorkspace(this.acknowledged, local, remote.workspace);
       const state = await api.agent<AgentState>(`/sessions/${remote.id}/sync`, {workspace: recovered, expected_revision: remote.revision});
       this.state = state;

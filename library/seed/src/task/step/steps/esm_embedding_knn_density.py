@@ -34,7 +34,7 @@ def density_scores(data: np.ndarray, *, k: int = 5) -> tuple[np.ndarray, np.ndar
 
 
 class EsmEmbeddingKnnDensityStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "esm_embedding_knn_density.EsmEmbeddingKnnDensityStep.parameters.json"
 
     definition = {

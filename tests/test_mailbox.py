@@ -1,4 +1,4 @@
-"""Tests for the Operon 6.0.0 mailbox and receipt kernel."""
+"""Tests for the OperonSI 6.0.0 mailbox and receipt kernel."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from operon.mailbox import CONSOLE_TRUNCATION_MARKER, Mailbox, MailboxError, redact
+from operonsi.mailbox import CONSOLE_TRUNCATION_MARKER, Mailbox, MailboxError, redact
 
 
 ACCOUNT = {"account": "alice", "role": "user"}

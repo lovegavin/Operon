@@ -277,20 +277,4 @@ def test_annotation_tables(name, axis, case, isolated_runtime, record_property):
                  "higher ranks, arbitrary encoder formats or acceptance.",
                  expected=expected, observed=actual, errors=errors, deviation=len(errors), conclusion=state)
     record_property("source_annotation", json.dumps(proof, sort_keys=True, ensure_ascii=False, allow_nan=False))
-    # Keep the reference verdict separate from reproducing a specific archived defect.
-    if case in ("collision", "label_encoder"):
-        message = "has unlabeled positions" if case == "collision" else "column '001'"
-        assert state == "discrepancy" and actual["exception"] == "ValidationError"
-        assert message in actual["reason"] and actual["inputs_after"] == before
-    elif case in ("source_encoder", "encoded_field", "encoded_only", "encoded_and_other"):
-        archived = deepcopy(expected)
-        if name == "attach_info":
-            del archived["form"]["info"]["encoders"][axis]
-        else:
-            codes = archived["inputs_after"][0]["info"]["encoders"]
-            del codes[axis][params["field"]]
-            if not codes[axis]:
-                del codes[axis]
-        assert state == "discrepancy" and len(errors) == 1 and actual == archived
-    else:
-        assert state == ("rejected" if invalid else "pass") and not errors
+    assert state == ("rejected" if invalid else "pass") and not errors, errors

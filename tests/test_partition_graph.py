@@ -10,9 +10,9 @@ import sys
 
 import pytest
 
-from operon import analysis
-from operon.capsules import exchange, frozen, interpreter, validation
-from operon.libraries import install_library, list_libraries, uninstall_library
+from operonsi import analysis
+from operonsi.capsules import exchange, frozen, interpreter, validation
+from operonsi.libraries import install_library, list_libraries, uninstall_library
 from scripts import build_partition_library as partition
 from test_analysis_surfaces import analysts
 from test_official_form_formats import _node, official, workspace
@@ -32,7 +32,7 @@ def graph(group, key="object_id"):
                         columns="cluster", info_columns=key), id=side) for side in sources]
     writers, outputs = [], {}
     for name in sorted(operators):
-        binding = dict(library_id="operon-partition", library_version="1.0.0", operator_id="partition." + name)
+        binding = dict(library_id="operonsi-partition", library_version=partition.LIBRARY["version"], operator_id="partition." + name)
         nodes.append(dict(id=name, operator=binding, inputs=dict(left="left.form", right="right.form"),
                           params=dict(sample_key=key)))
         writers.append(dict(_node("to_csv", name + ".form"), id="write_" + name))
@@ -90,7 +90,7 @@ def save(ws, folder, row, g, graph_bytes, *, inputs=None):
     if inputs is None:
         inputs = raw()
     folder.mkdir(parents=True)
-    files = ws.export_capsule(row["capsule_id"], row["run_id"], format="operon")["files"]
+    files = ws.export_capsule(row["capsule_id"], row["run_id"], format="operonsi")["files"]
     filename = g["graph_id"] + ".opgraph"
     items = {filename: graph_bytes, exchange.NAME: exchange.decode(files[exchange.NAME]["content"]),
              "record.json": files["record.json"]["content"].encode()}
@@ -122,7 +122,7 @@ def test_frozen_partitions_remain_independent(workspace, partition_wheel, tmp_pa
     saved, _, pairs = frozen.verify(plan, check_operators=interpreter.check_trusted)
     assert saved == g and len(pairs) == 6
     for name in g["outputs"]:
-        key = ("operon-partition", "1.0.0", "partition." + name)
+        key = ("operonsi-partition", installed["version"], "partition." + name)
         prefix = frozen._operator_dir(key)
         doc_text = plan["files"][prefix + "/operator.md"]
         assert all(k in doc_text for k in ("sample_key", "info.missing_code", "info.encoders"))
@@ -137,7 +137,7 @@ def test_frozen_partitions_remain_independent(workspace, partition_wheel, tmp_pa
     row = workspace.run(cap, retain_forms=True)
     checks = verify_run(row, g)
     assert path.read_bytes() == original
-    folder = Path(os.getenv("OPERON_PARTITION_OUT", tmp_path / "out")) / group
+    folder = Path(os.getenv("OPERONSI_PARTITION_OUT", tmp_path / "out")) / group
     proof = dict(save(workspace, folder, row, g, doc["document"].encode()), system=sys.platform, acceptance=False,
                  checks=checks, failed=failed["run_id"], wheel=_hash(partition_wheel))
     _write(folder / "failed.json", failed)
@@ -145,9 +145,9 @@ def test_frozen_partitions_remain_independent(workspace, partition_wheel, tmp_pa
     record_property("partition_graph", json.dumps(proof, allow_nan=False))
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_PARTITION_PEER"), reason="Requires the opposite system's frozen capsule")
+@pytest.mark.skipif(not os.getenv("OPERONSI_PARTITION_PEER"), reason="Requires the opposite system's frozen capsule")
 def test_opposite_system_recomputes_from_inputs(tmp_path, record_property, group):
-    peer = Path(os.environ["OPERON_PARTITION_PEER"]) / group
+    peer = Path(os.environ["OPERONSI_PARTITION_PEER"]) / group
     g = graph(group)
     graph_file = peer / (g["graph_id"] + ".opgraph")
     ws = analysis.Workspace(tmp_path / "receiver", {"username": "bob", "created_at": "test"})
@@ -171,7 +171,7 @@ def test_opposite_system_recomputes_from_inputs(tmp_path, record_property, group
     assert report["reused_steps"] == report["reference_reused_steps"] == 0 and not report["remote"]
     assert replay == dict(original, run_id=replay["run_id"]) and replay["run_id"] != original["run_id"]
     # Preserve the verified sender graph. Exporting a new graph would require installed libraries.
-    folder = Path(os.environ["OPERON_PARTITION_REPLAY"]) / group
+    folder = Path(os.environ["OPERONSI_PARTITION_REPLAY"]) / group
     proof = dict(save(ws, folder, replay, g, graph_file.read_bytes()), system=sys.platform,
                  checks=checks, comparison=report, original_sha256=before, acceptance=False)
     assert proof["plan_sha256"] == meta["plan_sha256"]

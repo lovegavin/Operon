@@ -13,7 +13,7 @@ from ._stats20_common import scalar_form
 
 
 class BartlettSphericityStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Test whether a correlation matrix differs from the identity."""
     parameters_file = 'bartlett_sphericity.BartlettSphericityStep.parameters.json'
     definition = {
@@ -71,7 +71,7 @@ class BartlettSphericityStep(Step):
         out = scalar_form(
             [statistic, float(df), p_value, float(n), float(p_variables)],
             ["chisq", "df", "p", "n", "n_variables"],
-            "bartlett_sphericity",
+            "bartlett_sphericity", dtype=np.float64,
         )
         out.info.update(
             {

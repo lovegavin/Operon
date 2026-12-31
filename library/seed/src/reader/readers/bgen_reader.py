@@ -48,7 +48,7 @@ from src.reader.readers._labels import unique_labels
 
 class BgenReader(Reader):
     """Reader for .bgen files."""
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'bgen_reader.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -107,7 +107,7 @@ class BgenReader(Reader):
         # bgen-reader constructs a ``.metadata2.mmm`` cache next to the input
         # by default.  Inputs are read-only for a reader, so build the cache in
         # the process scratch directory instead and drop it afterwards.
-        cache_dir = tempfile.mkdtemp(prefix="operon-bgen-")
+        cache_dir = tempfile.mkdtemp(prefix="operonsi-bgen-")
         metadata_path = Path(cache_dir) / (path.stem + ".metadata2.mmm")
         try:
             with open_bgen(

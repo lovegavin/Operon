@@ -41,7 +41,7 @@ def _text(form: Form, field_dim: str, name: str) -> list[str]:
 
 
 class StructureSurfaceHydrophobicityStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_surface_hydrophobicity.StructureSurfaceHydrophobicityStep.parameters.json"
 
     definition = {

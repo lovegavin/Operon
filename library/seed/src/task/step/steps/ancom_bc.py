@@ -24,7 +24,7 @@ _CORRECTIONS = ("fdr", "bonferroni", "holm", "hommel", "fdr_by")
 
 
 class AncomBcStep(Step):
-    provider = 'operon-microbiome'
+    provider = 'operonsi-microbiome'
     parameters_file = 'ancom_bc.AncomBcStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

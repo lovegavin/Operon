@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from operon.environment_install import _ensure_free_space, _pip_progress_environment
+from operonsi.environment_install import _ensure_free_space, _pip_progress_environment
 
 
 def _library(tmp_path: Path) -> tuple[Path, Path]:

@@ -1,6 +1,9 @@
 """Deming regression for two measurement methods."""
 from __future__ import annotations
 
+import numpy as np
+
+from src.core import StepError
 from src.task.context import Context
 from src.task.step.base import Step
 from src.task.step.steps._stats20_common import scalar_form
@@ -11,7 +14,7 @@ _NAMES = ["slope", "intercept", "n"]
 
 
 class DemingRegressionStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'deming_regression.DemingRegressionStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -55,9 +58,12 @@ class DemingRegressionStep(Step):
             ctx.step_params.get("method_b", "method_b"),
             "deming_regression",
         )
-        error_ratio = float(ctx.step_params.get("error_ratio", 1.0))
+        error_ratio = ctx.step_params.get("error_ratio", 1.0)
+        if isinstance(error_ratio, bool) or not isinstance(error_ratio, (int, float)):
+            raise StepError("deming_regression: error_ratio must be positive and numeric")
+        error_ratio = float(error_ratio)
         slope, intercept, n = deming(x, y, error_ratio)
-        form = scalar_form([slope, intercept, float(n)], _NAMES, "deming_regression")
+        form = scalar_form([slope, intercept, float(n)], _NAMES, "deming_regression", dtype=np.float64)
         form.info.update({"method": "Deming", "error_ratio": error_ratio, "ci_method": "none", "n": n})
         ctx[ctx.step_params.get("output", self.name)] = form
         self._export = {

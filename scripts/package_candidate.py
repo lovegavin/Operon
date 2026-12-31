@@ -31,7 +31,7 @@ def package_candidate(root, setup, output, *, label, evidence=(), instructions=N
         raise ValueError('Candidate archive already exists; use a new filename')
     required = ('scripts/verify_release_agent.md', 'examples/workflows/script_pipeline/workflow.yaml')
     if not instructions:
-        required += ('docs/OPERON_3_TEST_ACCEPTANCE.md', 'docs/OPERON_3_TEST_INSTRUCTIONS_ZH.md')
+        required += ('docs/OPERONSI_3_TEST_ACCEPTANCE.md', 'docs/OPERONSI_3_TEST_INSTRUCTIONS_ZH.md')
     for relative in required:
         if not _acceptance(root, relative).is_file():
             raise ValueError('Missing acceptance material: ' + relative)
@@ -41,10 +41,10 @@ def package_candidate(root, setup, output, *, label, evidence=(), instructions=N
     version = tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))['project']['version']
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='candidate-', dir=output.parent) as temporary:
-        bundle = Path(temporary) / f'Operon-{version}-{label}-test'
+        bundle = Path(temporary) / f'OperonSI-{version}-{label}-test'
         bundle.mkdir()
-        shutil.copy2(setup, bundle / 'Operon_Setup.exe')
-        shutil.copy2(setup.with_suffix('.exe.sha256'), bundle / 'Operon_Setup.exe.sha256')
+        shutil.copy2(setup, bundle / 'OperonSI_Setup.exe')
+        shutil.copy2(setup.with_suffix('.exe.sha256'), bundle / 'OperonSI_Setup.exe.sha256')
         shutil.copytree(root / 'docs', bundle / 'docs')
         shutil.copytree(root / 'examples', bundle / 'examples',
                         ignore=shutil.ignore_patterns('__pycache__', '*.pyc', 'build', 'dist', '*.egg-info'))
@@ -56,20 +56,20 @@ def package_candidate(root, setup, output, *, label, evidence=(), instructions=N
         if helper.is_file():
             (bundle / 'scripts/acceptance').mkdir()
             shutil.copy2(helper, bundle / 'scripts/acceptance' / helper.name)
-        instruction_path = Path(instructions).resolve() if instructions else _acceptance(root, 'docs/OPERON_3_TEST_INSTRUCTIONS_ZH.md')
+        instruction_path = Path(instructions).resolve() if instructions else _acceptance(root, 'docs/OPERONSI_3_TEST_INSTRUCTIONS_ZH.md')
         instruction_text = instruction_path.read_text(encoding='utf-8')
         if instructions and version not in instruction_text:
             raise ValueError('Candidate instructions must identify the actual application version')
-        instruction_text = instruction_text.replace('同包 `OPERON_3_TEST_ACCEPTANCE.md`', '同包 `docs/OPERON_3_TEST_ACCEPTANCE.md`')
+        instruction_text = instruction_text.replace('同包 `OPERONSI_3_TEST_ACCEPTANCE.md`', '同包 `docs/OPERONSI_3_TEST_ACCEPTANCE.md`')
         if not instructions:
-            for name in ('OPERON_3_TEST_ACCEPTANCE.md', 'OPERON_3_TEST_INSTRUCTIONS_ZH.md'):
+            for name in ('OPERONSI_3_TEST_ACCEPTANCE.md', 'OPERONSI_3_TEST_INSTRUCTIONS_ZH.md'):
                 source = _acceptance(root, 'docs/' + name)
                 if source.is_file() and source.parent.name == 'archive':
                     shutil.copy2(source, bundle / 'docs' / name)
         (bundle / 'FORWARD_TO_TESTER.txt').write_text(instruction_text, encoding='utf-8')
         (bundle / 'START_HERE.txt').write_text(
-            f'Operon {version} {label} test candidate\n\n'
-            'Extract this entire archive. Check SHA256SUMS.txt before double-clicking Operon_Setup.exe.\n'
+            f'OperonSI {version} {label} test candidate\n\n'
+            'Extract this entire archive. Check SHA256SUMS.txt before double-clicking OperonSI_Setup.exe.\n'
             'Forward FORWARD_TO_TESTER.txt to the test-machine chat. Do not transfer only Setup.\n'
             'Use a new test directory and preserve all previous programs, profiles and evidence.\n'
             'This is a candidate. Interactive acceptance is required; do not publish.\n', encoding='utf-8')

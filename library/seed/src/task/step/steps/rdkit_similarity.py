@@ -26,7 +26,7 @@ def similarity_function(metric: str):
 class RdkitSimilarityStep(Step):
     """Symmetric similarity matrix across a molecule set."""
 
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'rdkit_similarity.RdkitSimilarityStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

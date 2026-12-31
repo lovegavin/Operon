@@ -11,7 +11,7 @@ from ._stats20_common import distance
 
 
 class PcoaStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Principal coordinates from a symmetric distance matrix."""
     parameters_file = 'pcoa.PcoaStep.parameters.json'
     definition = {

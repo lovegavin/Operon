@@ -29,7 +29,7 @@ def _header_lines(samples: list[str]) -> list[str]:
     lines = [
         "##fileformat=VCFv4.2",
         "##fileDate=20261008",
-        "##source=operon-demo-generator",
+        "##source=operonsi-demo-generator",
         "##reference=GRCh38",
         "##assembly=GRCh38",
         "##phasing=partial",

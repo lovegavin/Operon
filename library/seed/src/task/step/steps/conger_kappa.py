@@ -15,7 +15,7 @@ from src.task.step.steps._agreement68_common import (
 
 
 class CongerKappaStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'conger_kappa.CongerKappaStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

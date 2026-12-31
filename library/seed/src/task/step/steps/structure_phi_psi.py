@@ -115,7 +115,7 @@ def _finite_range(values: np.ndarray) -> list[float] | None:
 class StructurePhiPsiStep(Step):
     """Per-residue backbone dihedrals and coarse Ramachandran classes."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_phi_psi.StructurePhiPsiStep.parameters.json"
 
     definition = {

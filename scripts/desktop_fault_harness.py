@@ -11,11 +11,11 @@ profile).
 Faults are injected through two test-only environment variables implemented in
 `installer/InstallEngine.cs`:
 
-* ``OPERON_SETUP_FAULT=after-prepare``  -> exit 97 after the old installation is
+* ``OPERONSI_SETUP_FAULT=after-prepare``  -> exit 97 after the old installation is
   prepared, before any new version tree is staged.
-* ``OPERON_SETUP_FAULT=before-current`` -> exit 98 after the new version tree is
+* ``OPERONSI_SETUP_FAULT=before-current`` -> exit 98 after the new version tree is
   promoted but before ``current`` is switched.
-* ``OPERON_SETUP_FAULT_PROFILE=rename`` -> rename the reused profile directory
+* ``OPERONSI_SETUP_FAULT_PROFILE=rename`` -> rename the reused profile directory
   once identity reuse has been decided.
 
 Exit codes: 0 all selected scenarios passed, 1 failure, 2 skipped (not Windows
@@ -35,7 +35,7 @@ import tempfile
 import time
 from pathlib import Path
 
-INSTALLER_NAMES = ("Operon Studio Setup.exe", "Operon_Setup.exe", "OperonSetup.exe")
+INSTALLER_NAMES = ("OperonSI Studio Setup.exe", "OperonSI_Setup.exe", "OperonSISetup.exe")
 
 
 def find_installer(explicit: str | None) -> Path | None:
@@ -75,9 +75,9 @@ def run_installer(installer: Path, root: Path, payload: Path | None, *, fault: s
         command.append("--force")
     env = dict(os.environ)
     if fault:
-        env["OPERON_SETUP_FAULT"] = fault
+        env["OPERONSI_SETUP_FAULT"] = fault
     if fault_profile:
-        env["OPERON_SETUP_FAULT_PROFILE"] = "rename"
+        env["OPERONSI_SETUP_FAULT_PROFILE"] = "rename"
     return subprocess.run(command, capture_output=True, text=True, env=env, timeout=timeout)
 
 
@@ -122,7 +122,7 @@ def seed_install(installer: Path, root: Path, payload: Path | None) -> dict:
 
 
 def scenario_f1(installer: Path, payload: Path | None, work: Path) -> list[str]:
-    root = work / "Operon"
+    root = work / "OperonSI"
     seed_install(installer, root, payload)
     before_current = current_tree(root)
     before_versions = version_dirs(root)
@@ -140,7 +140,7 @@ def scenario_f1(installer: Path, payload: Path | None, work: Path) -> list[str]:
 
 
 def scenario_f2(installer: Path, payload: Path | None, work: Path) -> list[str]:
-    root = work / "Operon"
+    root = work / "OperonSI"
     seed_install(installer, root, payload)
     result = run_installer(installer, root, payload, fault="before-current")
     problems = []
@@ -158,15 +158,15 @@ def scenario_f2(installer: Path, payload: Path | None, work: Path) -> list[str]:
 
 
 def scenario_f2b(installer: Path, payload: Path | None, work: Path) -> list[str]:
-    app = work / "Operon"
+    app = work / "OperonSI"
     legacy_version = "versions/5.12.67-stock"
     tree = app / legacy_version
     tree.mkdir(parents=True)
-    (tree / "Operon Studio.exe").write_bytes(b"MZ stock host placeholder")
+    (tree / "OperonSI Studio.exe").write_bytes(b"MZ stock host placeholder")
     (tree / "mods").mkdir()
     (app / "current").symlink_to(tree, target_is_directory=True) if hasattr(os, "symlink") else None
     (app / "installation.json").write_text(json.dumps({
-        "schema": "operon-install/2", "version": "5.12.67", "current": legacy_version,
+        "schema": "operonsi-install/2", "version": "5.12.67", "current": legacy_version,
     }), encoding="utf-8")
     workspace = app / "workspace"
     workspace.mkdir()
@@ -195,7 +195,7 @@ def scenario_f2b(installer: Path, payload: Path | None, work: Path) -> list[str]
 
 
 def scenario_f3(installer: Path, payload: Path | None, work: Path) -> list[str]:
-    root = work / "Operon"
+    root = work / "OperonSI"
     seed_install(installer, root, payload)
     profile_before = receipt(root).get("profile_dir") or receipt(root).get("profile")
     result = run_installer(installer, root, payload, fault_profile=True)
@@ -250,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
     if installer is None:
         print("SKIP desktop fault harness: published installer not found (build dist/ first)")
         return 2
-    work = Path(args.workroot) if args.workroot else Path(tempfile.mkdtemp(prefix="operon-fault-"))
+    work = Path(args.workroot) if args.workroot else Path(tempfile.mkdtemp(prefix="operonsi-fault-"))
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)

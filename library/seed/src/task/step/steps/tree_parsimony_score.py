@@ -1,4 +1,4 @@
-"""Operon operator tree_parsimony_score."""
+"""OperonSI operator tree_parsimony_score."""
 from src.core import Form
 from src.task.step.base import Step
 from ._tree_common import parse_newick, tips_path, path_lengths, descendants, numeric_column, result_form

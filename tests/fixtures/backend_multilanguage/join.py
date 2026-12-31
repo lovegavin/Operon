@@ -5,7 +5,7 @@ import json
 import math
 import os
 
-from operon.bytecode import io_path
+from operonsi.bytecode import io_path
 
 
 parser = argparse.ArgumentParser()
@@ -13,10 +13,10 @@ parser.add_argument("--in-main", required=True)
 parser.add_argument("--in-branch", required=True)
 parser.add_argument("--out-report", required=True)
 args = parser.parse_args()
-params = json.loads(io_path(os.environ["OPERON_PARAMETERS_FILE"]).read_text(encoding="utf-8"))
+params = json.loads(io_path(os.environ["OPERONSI_PARAMETERS_FILE"]).read_text(encoding="utf-8"))
 assert set(params) == {"bias"}
 assert type(params["bias"]) in (int, float) and math.isfinite(params["bias"])
-assert int(os.environ["OPERON_MEMORY_BYTES"]) > 0
+assert int(os.environ["OPERONSI_MEMORY_BYTES"]) > 0
 
 
 def values(path):

@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from operon import analysis, command_catalog, entry, mcp_server, root_cli
-from operon.bytecode import io_path
+from operonsi import analysis, command_catalog, entry, mcp_server, root_cli
+from operonsi.bytecode import io_path
 from test_analysis_queue import snapshot
 from test_analysis_surfaces import analysts, provisioned
 from test_analysis_sync_recovery import directory_link
@@ -29,7 +29,7 @@ def _make(alice):
 
 @pytest.mark.usefixtures("provisioned")
 def test_writer_export_selects_one_verified_final_port(analysts, tmp_path, record_property):
-    from operon.libraries import install_library, uninstall_library
+    from operonsi.libraries import install_library, uninstall_library
     from scripts.build_official_library import LIBRARY, build
     from test_official_form_formats import _node
 
@@ -259,7 +259,7 @@ def test_recheck_artifact_names_types_and_bytes_before_writing(analysts, tmp_pat
 @pytest.mark.parametrize('case', ['flush', 'late-winner', 'replace-first', 'edit-first'])
 @pytest.mark.usefixtures("provisioned")
 def test_mid_save_error_rolls_back_only_this_invocations_own_files(analysts, tmp_path, monkeypatch, case):
-    from operon import analysis_export
+    from operonsi import analysis_export
 
     alice, _ = analysts
     ids = _make(alice)
@@ -280,7 +280,7 @@ def test_mid_save_error_rolls_back_only_this_invocations_own_files(analysts, tmp
             (directory / 'report.txt').write_bytes(b'another user')
         return info
 
-    from operon import analysis_files
+    from operonsi import analysis_files
     original = analysis_files._lstat
 
     def interrupt_read(path, parent):
@@ -310,7 +310,7 @@ def test_concurrent_different_exports_never_mix_sets(analysts, tmp_path):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
-    from operon.analysis_export import save_export
+    from operonsi.analysis_export import save_export
 
     alice, _ = analysts
     records = [_args(alice.cli('group', csv=CSV.replace(',9', f',{i}'), group='地区', value='净额'))
@@ -350,7 +350,7 @@ def test_partial_matching_set_is_never_mixed_with_other_files(analysts, tmp_path
 
 @pytest.mark.usefixtures("provisioned")
 def test_output_parent_is_pinned_during_save(analysts, tmp_path, monkeypatch):
-    from operon import analysis_export
+    from operonsi import analysis_export
 
     alice, _ = analysts
     ids = _make(alice)
@@ -394,7 +394,7 @@ def test_concurrent_cli_processes_save_one_whole_export(analysts, tmp_path):
              for i in range(4)]
     _login(tmp_path, 'alice', 'alice-Test-12345')
     dest = tmp_path / '同名导出'
-    args = [sys.executable, '-B', '-m', 'operon.entry', '--json', '--root', str(tmp_path),
+    args = [sys.executable, '-B', '-m', 'operonsi.entry', '--json', '--root', str(tmp_path),
             'analysis', 'export', '--output-dir', str(dest)]
     clients = [subprocess.Popen([*args, '--capsule', c['capsule'], '--run', c['run']],
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE) for c in cases]
@@ -413,7 +413,7 @@ def test_concurrent_cli_processes_save_one_whole_export(analysts, tmp_path):
 # Stop after a real exclusive publication and before CLI output. The process
 # is killed by its parent, so Python context manager cleanup cannot run.
 _PAUSE_EXPORT = """
-from operon import analysis_export, analysis_files, entry
+from operonsi import analysis_export, analysis_files, entry
 from pathlib import Path
 import os, sys, time
 
@@ -494,7 +494,7 @@ def resume_delivery(app, marker, directory, stage, args, reference):
     visible = names[:names.index(stage) + 1]
     saved = {p: row for p, row in snapshot(directory).items() if p.name in reference['files']}
     assert set(saved) == {Path(name) for name in visible}
-    assert len(list(directory.glob('.operon-*.tmp'))) == len(names) - len(visible)
+    assert len(list(directory.glob('.operonsi-*.tmp'))) == len(names) - len(visible)
     for name, (_, content) in saved.items():
         assert content == reference['files'][name.name]['content'].encode('utf-8')
     summary = app.call(*args)
@@ -542,7 +542,7 @@ def test_interrupted_export_resumes_only_its_own_verified_bytes(analysts, tmp_pa
     assert Path(stage) in unfinished
     order = ('outputs.json',) if special else ('chart.svg', 'report.txt')
     assert set(unfinished) == {Path(s) for s in order[:order.index(stage) + 1]}
-    proc = subprocess.run([sys.executable, '-B', '-m', 'operon.entry', *args], capture_output=True, timeout=20)
+    proc = subprocess.run([sys.executable, '-B', '-m', 'operonsi.entry', *args], capture_output=True, timeout=20)
     assert proc.returncode == 0, proc.stderr
     hashes = verify_saved(json.loads(proc.stdout), folder, expected)
     assert set(p.name for p in folder.iterdir()) == {'my notes', *hashes}
@@ -566,7 +566,7 @@ def test_retry_after_a_flushed_staging_file_or_interrupted_link(analysts, tmp_pa
     expected = alice.cli('export', **ids)
     folder = tmp_path / '早期恢复'
     _crash_export(tmp_path, ids, folder, stage)
-    pending = list(folder.glob('.operon-*.tmp'))
+    pending = list(folder.glob('.operonsi-*.tmp'))
     if stage == 'linked':
         assert len(pending) == 2 and (folder / 'chart.svg').stat().st_nlink == 2
     else:
@@ -586,7 +586,7 @@ def test_wrong_run_directory_or_modified_staging_never_adopted(analysts, tmp_pat
     _login(tmp_path, 'alice', 'alice-Test-12345')
     folder = tmp_path / '恢复边界'
     _crash_export(tmp_path, ids, folder, 'chart.svg')
-    pending, = folder.glob('.operon-*-report.txt.tmp')
+    pending, = folder.glob('.operonsi-*-report.txt.tmp')
     foreign = tmp_path / 'foreign'
     foreign.mkdir()
     if case == 'different-run':
@@ -688,7 +688,7 @@ def test_other_client_cannot_take_the_live_writers_staging_files(analysts, tmp_p
 
 @pytest.mark.usefixtures("provisioned")
 def test_recheck_prior_staging_bytes_before_publication(analysts, tmp_path, monkeypatch):
-    from operon import analysis_export
+    from operonsi import analysis_export
     from test_root_targets_visibility import _login
 
     alice, _ = analysts

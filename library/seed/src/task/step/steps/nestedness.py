@@ -25,7 +25,7 @@ def _paired(counts, fill, matrix, row_axis):
 
 
 class NestednessStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "nestedness.NestednessStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

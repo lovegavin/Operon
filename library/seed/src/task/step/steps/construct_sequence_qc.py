@@ -98,7 +98,7 @@ def _framework_identity(sequence, template, anchors):
 
 
 class ConstructSequenceQcStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'construct_sequence_qc.ConstructSequenceQcStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

@@ -10,13 +10,13 @@ import zipfile
 
 import pytest
 
-import operon
-from operon import libraries
-from operon.library_install import (
+import operonsi
+from operonsi import libraries
+from operonsi.library_install import (
     LibraryFormatError, _conflicts, _wheel_modules, inspect_library, install_library, libraries_view,
 )
-from operon.plugins import PluginManager
-from operon_sdk.declarations import declaration_hash
+from operonsi.plugins import PluginManager
+from operonsi_sdk.declarations import declaration_hash
 from library_fixtures import counting_wheel
 from test_fixed_library_package import make_package
 
@@ -74,7 +74,7 @@ def _library(directory: Path, *, name: str, module: str, operator: str,
             "Summary: branch test\nRequires-Python: >=3.10\n"
         ).encode("utf-8"),
         f"{info}/WHEEL": b"Wheel-Version: 1.0\nGenerator: tests\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
-        f"{info}/operon.json": json.dumps(
+        f"{info}/operonsi.json": json.dumps(
             {"protocol_version": 1, "name": package, "version": version, "descriptors": [descriptor]},
             indent=2,
         ).encode("utf-8"),
@@ -88,11 +88,11 @@ def _library(directory: Path, *, name: str, module: str, operator: str,
     wheel = _zip(wheel_files)
     wheel_name = f"{package.replace('-', '_')}-{version}-py3-none-any.whl"
     document = {
-        "format": "operon.library",
+        "format": "operonsi.library",
         "library_version": library_version,
         "bundle_format": 1,
         "operator_protocol": {"version": 1, "revision": "1.0"},
-        "minimum_application": operon.__version__,
+        "minimum_application": operonsi.__version__,
         "builder": {"name": "tests", "version": "1.0.0"},
         "packages": [{
             "name": package,
@@ -110,7 +110,7 @@ def _library(directory: Path, *, name: str, module: str, operator: str,
     entries["SHA256SUMS"] = "".join(
         f"{hashlib.sha256(content).hexdigest()}  {entry}\n" for entry, content in entries.items()
     ).encode("utf-8")
-    target = directory / f"operon-library-{library_version}-{name}.operon-library.zip"
+    target = directory / f"operonsi-library-{library_version}-{name}.operon-library.zip"
     target.write_bytes(_zip(entries))
     return target
 
@@ -154,12 +154,12 @@ def _inspect_historical_archive(path):
 
 
 @pytest.mark.parametrize(("module", "operator", "package", "expected"), [
-    ("beta_step", "alpha_scale", "operon-beta", {("identifier", "alpha_scale")}),
-    ("alpha_step", "beta_scale", "operon-alpha", {("package", "operon-alpha"), ("module", "alpha_step")}),
-    ("beta_step", "beta_scale", "operon-beta", set()),
+    ("beta_step", "alpha_scale", "operonsi-beta", {("identifier", "alpha_scale")}),
+    ("alpha_step", "beta_scale", "operonsi-alpha", {("package", "operonsi-alpha"), ("module", "alpha_step")}),
+    ("beta_step", "beta_scale", "operonsi-beta", set()),
 ])
 def test_historical_zip_conflicts_are_inspectable_without_install(tmp_path, module, operator, package, expected):
-    base = _library(tmp_path, name="one", module="alpha_step", operator="alpha_scale", package="operon-alpha")
+    base = _library(tmp_path, name="one", module="alpha_step", operator="alpha_scale", package="operonsi-alpha")
     other = _library(tmp_path, name="two", module=module, operator=operator, package=package)
     manager = PluginManager(tmp_path / "data")
     installed = {"main": dict(_inspect_historical_archive(base), library_name="main", library_version="0.0.0")}

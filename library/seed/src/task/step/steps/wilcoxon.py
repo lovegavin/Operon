@@ -10,11 +10,11 @@ from scipy import stats
 from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
-from ._matrix_common import grouped
+from ._matrix_common import alternative, observed_feature, observed_groups
 
 
 class WilcoxonStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'wilcoxon.WilcoxonStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -65,7 +65,7 @@ class WilcoxonStep(Step):
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         group_dim = ctx.step_params.get("group_dim", "sample")
         group_label = ctx.step_params["group_label"]
-        columns, features, groups = grouped(
+        columns, features, groups = observed_groups(
             data, meta, sample_dim, feature_dim, group_dim, group_label
         )
         if len(groups) != 2:
@@ -74,9 +74,9 @@ class WilcoxonStep(Step):
             raise StepError("wilcoxon requires equal paired group sizes")
         rows = []
         for i in range(len(features)):
-            values = [col[:, i] for col in columns]
+            values = observed_feature(columns, i, paired=True)
             try:
-                statistic, pvalue = stats.wilcoxon(values[0], values[1], zero_method=ctx.step_params.get("zero_method", "wilcox"), alternative=ctx.step_params.get("alternative", "two-sided"))
+                statistic, pvalue = stats.wilcoxon(values[0], values[1], zero_method=ctx.step_params.get("zero_method", "wilcox"), alternative=alternative(ctx.step_params))
             except ValueError:
                 statistic, pvalue = float("nan"), float("nan")
             rows.append([float(statistic), float(pvalue)])

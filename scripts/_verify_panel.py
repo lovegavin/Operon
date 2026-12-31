@@ -1,4 +1,4 @@
-"""Compact status panel for the Operon-verify 5.12.23 backend (port 49612)."""
+"""Compact status panel for the OperonSI-verify 5.12.23 backend (port 49612)."""
 import json
 import sys
 import urllib.request

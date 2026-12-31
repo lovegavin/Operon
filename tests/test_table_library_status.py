@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from operon import analysis
+from operonsi import analysis
 from scripts import portable_tables
 from scripts.build_windows_setup import build_table_wheel
 from test_analysis_surfaces import analysts
@@ -71,7 +71,7 @@ def test_filter_does_not_hide_library_state_and_updates_do_not_need_a_restart(ta
 
 
 def test_detect_portable_only_with_bundled_launchers(tables, tmp_path, monkeypatch):
-    prefix = tmp_path / 'Operon' / 'python'
+    prefix = tmp_path / 'OperonSI' / 'python'
     prefix.mkdir(parents=True)
     monkeypatch.setattr(sys, 'prefix', str(prefix))
     (prefix.parent / 'tables.py').touch()

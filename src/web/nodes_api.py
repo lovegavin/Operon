@@ -1,7 +1,7 @@
 """Desktop endpoint: compute-node inventory and free capacity."""
 from fastapi import HTTPException, Request
 
-from operon import nodes
+from operonsi import nodes
 
 
 def mount_nodes(app, service):

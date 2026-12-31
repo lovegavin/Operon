@@ -20,7 +20,7 @@ from scripts import build_portable, build_portable_wheel
 def test_rebuilt_archive_preserves_real_files_and_has_no_temporary_launchers(tmp_path, windows):
     archives = []
     for i in (1, 2):
-        root = tmp_path / ("scratch" * i) / "Operon"
+        root = tmp_path / ("scratch" * i) / "OperonSI"
         scripts = root / ("python/Scripts" if windows else "python/bin")
         site = root / ("python/Lib" if windows else "python/lib/python3.12") / "site-packages"
         scripts.mkdir(parents=True)
@@ -79,13 +79,16 @@ def test_linux_resolution_uses_target_libc_even_on_newer_builder():
         assert build_portable._wheel_platforms(platform) == []
 
 
-def test_portable_runtime_uses_native_scratch_and_archive_uses_destination(tmp_path, monkeypatch):
+@pytest.mark.parametrize("include_table_data", [False, True])
+def test_portable_runtime_uses_native_scratch_and_archive_uses_destination(tmp_path, monkeypatch, include_table_data):
     scratch = tmp_path / "native"
     scratch.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(scratch))
     out = tmp_path / "mounted" / "release"
-    wheel = tmp_path / "operon_studio-1.0.0-py3-none-any.whl"
+    wheel = tmp_path / "operonsi_studio-1.0.0-py3-none-any.whl"
     wheel.write_bytes(b"test wheel")
+    local = tmp_path / "operonsi_table_library-1.4.2-py3-none-any.whl"
+    local.write_bytes(b"private test fixture")
     runtime = tmp_path / "runtime.tar.gz"
     exe = "python/python.exe" if os.name == "nt" else "python/bin/python3"
     with tarfile.open(runtime, "w:gz") as bundle:
@@ -113,17 +116,25 @@ def test_portable_runtime_uses_native_scratch_and_archive_uses_destination(tmp_p
     monkeypatch.setattr(subprocess, "run", check)
     original = Path.replace
     monkeypatch.setattr(Path, "replace", replace)
-    report = build_portable.build(runtime, build_portable.digest(runtime), wheel, out)
+    report = build_portable.build(runtime, build_portable.digest(runtime), wheel, out,
+                                  include_table_data=include_table_data)
     archive = Path(report["archive"])
-    assert seen and not list(scratch.iterdir()) and list(out.iterdir()) == [archive]
+    expected = {archive}
+    if include_table_data:
+        expected.add(out / "m49-regions.csv")
+        assert report["table_data"]["sha256"] == build_portable.digest(out / "m49-regions.csv")
+    else:
+        assert "table_data" not in report
+    assert "table_library" not in report and local.read_bytes() == b"private test fixture"
+    assert seen and not list(scratch.iterdir()) and set(out.iterdir()) == expected
     assert build_portable.digest(archive) == report["sha256"]
     if os.name == "nt":
         with zipfile.ZipFile(archive) as bundle:
-            assert bundle.read("Operon/" + exe) == b"x"
-            assert bundle.getinfo("Operon/" + exe).date_time[0] == 1980
+            assert bundle.read("OperonSI/" + exe) == b"x"
+            assert bundle.getinfo("OperonSI/" + exe).date_time[0] == 1980
     else:
         with tarfile.open(archive) as bundle:
-            assert bundle.extractfile("Operon/" + exe).read() == b"x"
+            assert bundle.extractfile("OperonSI/" + exe).read() == b"x"
 
     def fail(command, **opts):
         raise subprocess.CalledProcessError(1, command)
@@ -131,7 +142,7 @@ def test_portable_runtime_uses_native_scratch_and_archive_uses_destination(tmp_p
     monkeypatch.setattr(subprocess, "run", fail)
     with pytest.raises(subprocess.CalledProcessError):
         build_portable.build(runtime, build_portable.digest(runtime), wheel, out)
-    assert not list(scratch.iterdir()) and list(out.iterdir()) == [archive]
+    assert not list(scratch.iterdir()) and set(out.iterdir()) == expected
     assert build_portable.digest(archive) == report["sha256"]
 
 
@@ -139,10 +150,10 @@ def test_portable_runtime_uses_native_scratch_and_archive_uses_destination(tmp_p
 def stamped(tmp_path_factory):
     pytest.importorskip("build")
     out = tmp_path_factory.mktemp("portable-wheel")
-    source = build_portable_wheel.ROOT / "operon/__build__.py"
+    source = build_portable_wheel.ROOT / "operonsi/__build__.py"
     before = source.read_bytes() if source.exists() else None
     result = subprocess.run([sys.executable, "-B", "scripts/build_portable_wheel.py", "--build", "37", "--out", out],
-                            cwd=build_portable_wheel.ROOT, env=dict(os.environ, OPERON_BUILD="123"),
+                            cwd=build_portable_wheel.ROOT, env=dict(os.environ, OPERONSI_BUILD="123"),
                             capture_output=True, check=True, timeout=150)
     assert (source.read_bytes() if source.exists() else None) == before
     report = json.loads(result.stdout)
@@ -153,18 +164,18 @@ def stamped(tmp_path_factory):
 
 def test_shared_wheel_supplies_studio_build_without_environment(stamped, tmp_path, record_property):
     with zipfile.ZipFile(stamped) as archive:
-        assert archive.read("operon/__build__.py") == b"BUILD = 37\n"
+        assert archive.read("operonsi/__build__.py") == b"BUILD = 37\n"
         record, = (p for p in archive.namelist() if p.endswith(".dist-info/RECORD"))
-        assert b"operon/__build__.py,sha256=" in archive.read(record)
+        assert b"operonsi/__build__.py,sha256=" in archive.read(record)
         assert not any(p.startswith(("library/", ".git/", "tests/")) for p in archive.namelist())
         archive.extractall(tmp_path)
-    env = {k: v for k, v in os.environ.items() if k not in ("OPERON_BUILD", "PYTHONPATH")}
+    env = {k: v for k, v in os.environ.items() if k not in ("OPERONSI_BUILD", "PYTHONPATH")}
     probe = """
 import json
 from pathlib import Path
-import operon
+import operonsi
 from src.web.v0.status import product
-assert Path(operon.__file__).resolve().is_relative_to(Path.cwd())
+assert Path(operonsi.__file__).resolve().is_relative_to(Path.cwd())
 print(json.dumps(product()))
 """
     product = json.loads(subprocess.check_output([sys.executable, "-B", "-c", probe],
@@ -175,21 +186,21 @@ print(json.dumps(product()))
 
 def test_check_reads_installed_module_in_zip_and_tar(stamped, tmp_path):
     with zipfile.ZipFile(stamped) as wheel:
-        stamp = wheel.read("operon/__build__.py")
+        stamp = wheel.read("operonsi/__build__.py")
     windows = tmp_path / "windows.zip"
     linux = tmp_path / "linux.tar.gz"
-    module = "site-packages/operon/__build__.py"
+    module = "site-packages/operonsi/__build__.py"
     with zipfile.ZipFile(windows, "w") as bundle:
-        bundle.writestr("Operon/python/Lib/" + module, stamp)
+        bundle.writestr("OperonSI/python/Lib/" + module, stamp)
     with tarfile.open(linux, "w:gz") as bundle:
-        info = tarfile.TarInfo("Operon/python/lib/python3.12/" + module)
+        info = tarfile.TarInfo("OperonSI/python/lib/python3.12/" + module)
         info.size = len(stamp)
         bundle.addfile(info, io.BytesIO(stamp))
     result = subprocess.check_output([sys.executable, "-B", "scripts/build_portable_wheel.py", "--build", "37",
                                       "--check", stamped, windows, linux], cwd=build_portable_wheel.ROOT, timeout=30)
     assert json.loads(result) == {"build": 37, "verified": {
-        str(stamped): "operon/__build__.py", str(windows): "Operon/python/Lib/" + module,
-        str(linux): "Operon/python/lib/python3.12/" + module}}
+        str(stamped): "operonsi/__build__.py", str(windows): "OperonSI/python/Lib/" + module,
+        str(linux): "OperonSI/python/lib/python3.12/" + module}}
     for path in (stamped, windows, linux):
         with pytest.raises(ValueError, match="build mismatch"):
             build_portable.verify_build(path, 38)
@@ -203,9 +214,9 @@ def test_only_positive_explicit_builds(tmp_path, bad):
 
 
 def test_missing_build_rejected_only_when_requested(tmp_path):
-    app = tmp_path / "operon_studio-1.0.0-py3-none-any.whl"
+    app = tmp_path / "operonsi_studio-1.0.0-py3-none-any.whl"
     with zipfile.ZipFile(app, "w") as wheel:
-        wheel.writestr("operon/version.py", "BUILD = 37")
+        wheel.writestr("operonsi/version.py", "BUILD = 37")
     runtime = tmp_path / "bad.tar.gz"
     runtime.write_bytes(b"invalid")
     args = (runtime, "0" * 64, app, tmp_path / "out")
@@ -217,19 +228,19 @@ def test_missing_build_rejected_only_when_requested(tmp_path):
 
 
 def test_studio_wheel_defaults_to_product_version(tmp_path):
-    from operon.version import PRODUCT, release_stamp
+    from operonsi.version import PRODUCT, release_stamp
 
     out = tmp_path / "version"
     command = [sys.executable, "-B", "scripts/build_portable_wheel.py"]
     result = subprocess.run([*command, "--out", out], cwd=build_portable_wheel.ROOT,
-                            env=dict(os.environ, OPERON_BUILD="123"), check=True,
+                            env=dict(os.environ, OPERONSI_BUILD="123"), check=True,
                             capture_output=True, text=True, timeout=150)
     report = json.loads(result.stdout)
     wheel = Path(report["wheel"])
-    assert wheel.name == f"operon_studio-{PRODUCT}-py3-none-any.whl"
+    assert wheel.name == f"operonsi_studio-{PRODUCT}-py3-none-any.whl"
     assert report["build"] == release_stamp(PRODUCT)
     data = subprocess.check_output([*command, "--check", wheel], cwd=build_portable_wheel.ROOT)
-    assert json.loads(data)["verified"] == {str(wheel): "operon/__build__.py"}
+    assert json.loads(data)["verified"] == {str(wheel): "operonsi/__build__.py"}
     assert release_stamp("1.0.99") < release_stamp("1.1.0") < release_stamp("2.0.0")
     for invalid in ("01.0.1", "1.65536.0", "1.0.-1", "1.0.1.2"):
         with pytest.raises(ValueError):

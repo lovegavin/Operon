@@ -57,7 +57,7 @@ def group_counts(molecule, patterns) -> list[int]:
 
 
 class RdkitFunctionalGroupCountsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "rdkit_functional_group_counts.RdkitFunctionalGroupCountsStep.parameters.json"
 
     definition: dict[str, Any] = {

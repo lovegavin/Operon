@@ -15,7 +15,7 @@ def _norm(text) -> str:
 
 
 class MzdataReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'mzdata_reader.MzdataReader.parameters.json'
     definition = {
         'protocol_revision': '1.0',

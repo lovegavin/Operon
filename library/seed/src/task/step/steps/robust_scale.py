@@ -4,12 +4,14 @@ from __future__ import annotations
 import numpy as np
 
 from src.core import Form, StepError
+from src.core.forms.metadata import project_metadata
 from src.task.context import Context
 from src.task.step.base import Step
+from ._matrix_common import numeric_values
 
 
 class RobustScaleStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'robust_scale.RobustScaleStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -46,7 +48,7 @@ class RobustScaleStep(Step):
 
     def run(self, ctx: Context, inputs) -> None:
         form = inputs[0]
-        data = np.asarray(form.data, dtype=np.float64)
+        data = numeric_values(form)
         if data.ndim != 2:
             raise StepError(f"expected a 2D form, got ndim={data.ndim}")
         sample_dim = ctx.step_params.get("sample_dim", "sample")
@@ -59,17 +61,21 @@ class RobustScaleStep(Step):
         if dim not in form.dims:
             raise StepError(f"dim {dim!r} not in {form.dims}")
         axis = form.dims.index(dim)
+        if (np.isfinite(data).sum(axis=axis) < 1).any():
+            raise StepError("insufficient observed entries along the requested dimension")
         med = np.nanmedian(data, axis=axis, keepdims=True)
         q1 = np.nanpercentile(data, 25, axis=axis, keepdims=True)
         q3 = np.nanpercentile(data, 75, axis=axis, keepdims=True)
         scale = q3 - q1
         scale = np.where(np.isfinite(scale) & (scale > 0), scale, 1.0)
-        out = np.where(np.isfinite(data), (data - med) / scale, 0.0)
+        out = (data - med) / scale
+        info, axis_info = project_metadata(form, derived=True)
+        info.update(missing_code=np.nan, transform="robust_scale")
         ctx[ctx.step_params.get("output", self.name)] = Form(
             data=np.asarray(out, dtype=np.float32),
             dims=list(form.dims),
             labels={name: dict(values) for name, values in form.labels.items()},
-            info={"missing_code": np.nan, "transform": "robust_scale"},
+            info=info, axis_info=axis_info,
         )
         self._export = {
             "dim": dim,

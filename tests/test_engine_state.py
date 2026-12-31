@@ -7,13 +7,13 @@ import threading
 
 import pytest
 
-from operon.engine.contracts import (
+from operonsi.engine.contracts import (
     AttemptState, InfeasibleResourcesError, PoolSpec, ResourceRequest, RunState, StaleRevisionError,
     UnavailableStateError,
 )
-from operon.engine.events import EventStream
-from operon.engine.resources import PoolResources
-from operon.engine.state import StateStore
+from operonsi.engine.events import EventStream
+from operonsi.engine.resources import PoolResources
+from operonsi.engine.state import StateStore
 
 
 def spec(**values):

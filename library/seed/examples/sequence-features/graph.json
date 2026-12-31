@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "sequence_features",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/sequence_features",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/sequence_features",
     "nodes": [
       {
         "id": "seqs",
@@ -34,7 +34,7 @@
         "id": "sequence_stats_1",
         "kind": "operator",
         "operator": "sequence_stats",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "sequence_stats",
         "position": {
@@ -55,7 +55,7 @@
         "id": "describe_2",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {
@@ -70,7 +70,7 @@
         "id": "find_orfs_3",
         "kind": "operator",
         "operator": "find_orfs",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "find_orfs",
         "position": {
@@ -90,7 +90,7 @@
         "id": "describe_4",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {
@@ -105,7 +105,7 @@
         "id": "motif_scan_5",
         "kind": "operator",
         "operator": "motif_scan",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "motif_scan",
         "position": {
@@ -128,7 +128,7 @@
         "id": "describe_6",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {
@@ -143,7 +143,7 @@
         "id": "histogram_7",
         "kind": "operator",
         "operator": "histogram",
-        "library": "operon-plots",
+        "library": "operonsi-plots",
         "library_version": "1.0.0",
         "title": "直方图",
         "position": {
@@ -169,7 +169,7 @@
         "id": "histogram_8",
         "kind": "operator",
         "operator": "histogram",
-        "library": "operon-plots",
+        "library": "operonsi-plots",
         "library_version": "1.0.0",
         "title": "直方图",
         "position": {
@@ -195,7 +195,7 @@
         "id": "histogram_9",
         "kind": "operator",
         "operator": "histogram",
-        "library": "operon-plots",
+        "library": "operonsi-plots",
         "library_version": "1.0.0",
         "title": "直方图",
         "position": {

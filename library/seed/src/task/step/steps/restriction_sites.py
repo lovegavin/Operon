@@ -18,7 +18,7 @@ _DEFAULT_ENZYMES = {
 
 
 class RestrictionSitesStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'restriction_sites.RestrictionSitesStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

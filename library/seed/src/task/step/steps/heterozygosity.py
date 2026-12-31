@@ -21,7 +21,7 @@ from ._popgen_common import prepare_genotypes
 
 
 class HeterozygosityStep(Step):
-    provider = 'operon-genetics'
+    provider = 'operonsi-genetics'
     parameters_file = 'heterozygosity.HeterozygosityStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

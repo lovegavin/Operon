@@ -5,9 +5,9 @@ import json
 
 import pytest
 
-from operon import analysis
-from operon.capsules import interpreter
-from operon.libraries import install_library
+from operonsi import analysis
+from operonsi.capsules import interpreter
+from operonsi.libraries import install_library
 from runtime_assets import install as install_runtime
 from scripts.build_official_library import build
 from historical_capsule import current_two_writers, prior_form_pair, without_port_digests
@@ -50,7 +50,7 @@ def test_selection_binds_confirmation_pending_runs_and_request_id(transport):
     assert default == out.transfer(adapter, 'review', **dest, retain_forms=False)
     assert 'retain_forms' not in default and default['pending_runs'] == [request['run_id']]
     assert default['confirmation'] == analysis._digest(
-        [out.workspace.base.name, capsule, 'lab', target, peer.access['quota']['limits'], 0])
+        [out.workspace.base.name, capsule, 'lab', target])
     assert out.prepare(capsule, target, 'pending', retain_forms=False) == request['run_id']
     audit = out.transfer(adapter, 'review', **dest, retain_forms=True)
     assert audit['retain_forms'] is True and 'pending_runs' not in audit
@@ -122,7 +122,6 @@ def test_early_failure_keeps_remote_audit_choice_and_rejects_flag_changes(pair, 
         assert peer.execute(request)['state'] == 'failed'
         assert peer.request_assets(request) == dict(
             request=request, asset_plan_sha256=plan['manifest']['asset-plan.json'], submitted=True)
-        assert peer.usage()['usage']['recorded_steps'] == 0
     else:
         analysis._publish(peer.directory / 'jobs' / child / 'claim.json', {'action': 'execute'})
         assert peer.status(request)['state'] == 'failed'
@@ -154,7 +153,7 @@ def test_audited_resume_requires_complete_forms_on_both_roots(pair, tmp_path, mo
         return original(*args)
 
     def stop(*args):
-        if args[1][0]['operator_id'] == 'operon-seed.to_csv':
+        if args[1][0]['operator_id'] == 'operonsi-seed.to_csv':
             raise ValueError('interrupted writer')
         return track(*args)
 
@@ -165,7 +164,7 @@ def test_audited_resume_requires_complete_forms_on_both_roots(pair, tmp_path, mo
         calls.clear()
         monkeypatch.setattr(interpreter, '_run', stop)
         assert peer.execute(request)['state'] == 'failed'
-        assert calls == ['operon-seed.read_table', 'operon-seed.impute']
+        assert calls == ['operonsi-seed.read_table', 'operonsi-seed.impute']
         previous = peer.fetch(request)
         failed = previous['envelope']['record']
         assert ('form' in failed['steps'][0]['outputs']) is mode
@@ -183,7 +182,7 @@ def test_audited_resume_requires_complete_forms_on_both_roots(pair, tmp_path, mo
         calls.clear()
         monkeypatch.setattr(interpreter, '_run', track)
         assert peer.execute(resumed)['state'] == 'succeeded'
-        assert calls == ['operon-seed.to_csv']
+        assert calls == ['operonsi-seed.to_csv']
         result = out.collect(child, peer.target, peer.fetch(resumed))
         assert result['reused_steps'] == 2 and result['resume_from'] == parent
         assert peer.fetch(request) == previous
@@ -195,7 +194,6 @@ def test_audited_resume_requires_complete_forms_on_both_roots(pair, tmp_path, mo
         observed.append(dict(run=child, parent=parent, retain_forms=mode, executed=list(calls),
                              reused=result['reused_steps'], result_sha256=result['result_sha256']))
     assert observed[0]['result_sha256'] == observed[1]['result_sha256']
-    assert peer.usage()['usage']['recorded_steps'] == 8
     record_property('delegated_form_resume', json.dumps(observed))
 
 
@@ -206,7 +204,7 @@ def test_remote_forms_across_tls_cli_http_mcp(restart_case, tmp_path, record_pro
     cap = alice.mcp('build', revision=revision, inputs=json.dumps(_INPUTS))['capsule_id']
     observed = []
     with _receiver(peer) as (_, _, port):
-        dest = _connect(tmp_path, peer, accounts, port, runs=3, steps=9)
+        dest = _connect(tmp_path, peer, accounts, port)
         review = alice.http('review', **dest, capsule=cap)
         first = alice.cli('delegate', **dest, capsule=cap, request_id='unavailable',
                           confirmation=review['confirmation'])['run_id']
@@ -250,7 +248,7 @@ def test_remote_forms_across_tls_cli_http_mcp(restart_case, tmp_path, record_pro
     assert observed[0]['result_sha256'] == observed[1]['result_sha256']
     assert [s['ports'] for s in observed[0]['steps']] == [s['ports'] for s in observed[1]['steps']]
     assert (peer / 'steps').read_text().splitlines() == [
-        'operon-seed.read_table', 'operon-seed.impute', 'operon-seed.to_csv'] * 2
+        'operonsi-seed.read_table', 'operonsi-seed.impute', 'operonsi-seed.to_csv'] * 2
     assert blocked.read_bytes() == before and not list((incoming / 'cache').glob('*'))
     assert not list(incoming.parent.glob('.rt-*'))
     record_property('delegated_form_tls', json.dumps(dict(capsule=cap, revision=revision, records=observed,
@@ -259,7 +257,7 @@ def test_remote_forms_across_tls_cli_http_mcp(restart_case, tmp_path, record_pro
 
 @pytest.mark.parametrize("case", ["collect", "result", "fetch", "pending", "resume"])
 def test_current_delegation_rejects_prior_record_shape(pair, case, record_property):
-    from operon.analysis_delegation import Outbox
+    from operonsi.analysis_delegation import Outbox
 
     out, peer, _ = pair
     ws = out.workspace
@@ -296,7 +294,6 @@ def test_current_delegation_rejects_prior_record_shape(pair, case, record_proper
         remote.write_bytes(analysis._encode(envelope))
         check("integrity_error", peer.fetch, request)
         check("integrity_error", peer.status, request)
-        check("integrity_error", peer.usage)
     elif case == "pending":
         remote.unlink()
         job = peer.directory / "jobs" / run

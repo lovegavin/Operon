@@ -15,7 +15,7 @@ pytest.importorskip("pdbfixer")
 from src.core.errors import StepError
 from src.task.step.steps import interface_alanine_scan as module
 
-FIXTURE = "/home/gavin/Operon/tests/fixtures/vhh_1mel.pdb"
+FIXTURE = "/home/gavin/OperonSI/tests/fixtures/vhh_1mel.pdb"
 
 
 def _complex_text(tmp_path):
@@ -96,7 +96,7 @@ def test_real_alanine_scan(tmp_path, monkeypatch):
 
     import sys
 
-    monkeypatch.setenv("OPERON_ENV_OPENMM81", sys.executable)
+    monkeypatch.setenv("OPERONSI_ENV_OPENMM81", sys.executable)
     path = tmp_path / "complex.pdb"
     path.write_text(_complex_text(tmp_path))
     form = read_source(str(path), ["atom", "field"], {"atom": "auto", "field": "builtin"})

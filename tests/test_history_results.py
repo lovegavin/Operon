@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 import numpy as np
 
-from operon.remote.server import RemoteService
+from operonsi.remote.server import RemoteService
 from src.web.api import create_app
 from src.web.service import Settings
 
@@ -43,7 +43,7 @@ def _history(service):
 
 
 def test_remote_history_previews_reports_figures_downloads_and_reconnect(tmp_path, monkeypatch, record_property):
-    monkeypatch.setenv('OPERON_ADMISSION_DIR', str(tmp_path/'remote-admission'))
+    monkeypatch.setenv('OPERONSI_ADMISSION_DIR', str(tmp_path/'remote-admission'))
     remote = RemoteService(tmp_path/'server', input_roots=[tmp_path/'server'])
     app = create_app(Settings(tmp_path/'desktop', tmp_path/'desktop'/'s', ROOT/'frontend/dist',
                               testing=True, code_root=ROOT, admission_dir=tmp_path/'local-admission'))

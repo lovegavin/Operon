@@ -12,7 +12,7 @@ from ._sequence_common import encode_sequences
 
 
 class MsaTrimStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "msa_trim.parameters.json"
     definition = {
         'protocol_revision': '1.0',

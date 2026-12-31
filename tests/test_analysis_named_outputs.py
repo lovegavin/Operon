@@ -9,8 +9,8 @@ from xml.etree import ElementTree
 import httpx
 import pytest
 
-from operon import analysis, analysis_delegation, analysis_queue, mcp_server
-from operon.accounts import Accounts
+from operonsi import analysis, analysis_delegation, analysis_queue, mcp_server
+from operonsi.accounts import Accounts
 from test_analysis_http_mcp import gateway
 from test_analysis_surfaces import analysts, provisioned
 from runtime_assets import install
@@ -39,7 +39,7 @@ def _json(value):
 
 
 def _node(name, operator, inputs, **params):
-    ref = {'library_id': 'tables', 'library_version': '1.4.1', 'operator_id': operator}
+    ref = {'library_id': 'tables', 'library_version': '1.4.2', 'operator_id': operator}
     return {'id': name, 'operator': ref, 'inputs': inputs, 'params': params}
 
 
@@ -167,8 +167,8 @@ def test_grouped_aliases_preserve_every_name_and_deliver_each_file_once(
 
 @pytest.mark.parametrize('named', [False, True])
 def test_grouped_aliases_cannot_hide_another_writer(tmp_path, named):
-    from operon.libraries import install_library
-    from operon.workspace_actions import perform
+    from operonsi.libraries import install_library
+    from operonsi.workspace_actions import perform
     from scripts.build_official_library import build
     from test_official_form_formats import _node as seed_node
 
@@ -354,7 +354,7 @@ def test_codex_named_outputs_from_two_inputs_and_read_only_reconnect(gateway, tm
     owner.post('/api/mcp-service', json={'key_id': issued['key_id']}).raise_for_status()
     cli('mcp-token', 'revoke', initial)
     assert owner.post('/mcp', headers=config['headers'], json={}).status_code == 401
-    readonly = issued['mcp_config']['mcpServers']['operon']
+    readonly = issued['mcp_config']['mcpServers']['operonsi']
     with _codex(readonly, tmp_path / '只读接续') as (tools, call):
         assert set(tools) == {'analysis__list', 'analysis__result', 'analysis__export'}
         assert _payload(call('list')) == history
@@ -553,7 +553,8 @@ def test_standard_export_points_to_the_group_feeding_both_files(analysts, record
         assert read('result', **ids) == record
         assert read('export', **ids) == bundle
     assert bob.mcp('list', **columns) == dict(columns, matches=[])
-    assert alice.mcp('show', revision=revision)['graph'] == graph
+    assert alice.mcp('show', revision=revision)['graph'] == dict(
+        graph, inputs={key: {'type': 'text'} for key in inputs})
     assert alice.cli('list') == history
     steps = {step['id']: step['outputs'] for step in record['steps']}
     assert steps['a']['groups'] == [dict(group='A', count=1, sum=4, mean=4)]
@@ -819,7 +820,7 @@ def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path,
     record_property('native_group_precision', _json(dict(
         synthetic=True, model_judgement=False, acceptance=False, sessions=sessions, analysis_input_csv=raw,
         failures=failures, grouped=grouped, export=bundle, observations=observations, history_unchanged=True)))
-    assert grouped['operator'] == {'library_id': 'tables', 'library_version': '1.4.1', 'operator_id': 'table.group'}
+    assert grouped['operator'] == {'library_id': 'tables', 'library_version': '1.4.2', 'operator_id': 'table.group'}
     assert set(observations) == set('ABCFG')
     assert not any(any(row['differs'].values()) for row in observations.values())
     assert observations['F']['width'] == '230.000' and observations['F']['recorded']['mean'] == '0.5'
@@ -828,4 +829,4 @@ def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path,
     description = sessions['@results']['analysis__result']
     assert '精确' in description and '输入原文' in description and '零宽' in description
     hint = sessions['@analysis']['analysis__group']
-    assert all(term in hint for term in ('tables', '1.4.1', '浮点', '十进制', '下溢'))
+    assert all(term in hint for term in ('tables', '1.4.2', '浮点', '十进制', '下溢'))

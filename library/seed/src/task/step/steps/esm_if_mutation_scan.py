@@ -98,7 +98,7 @@ def mutation_rows(
 class EsmIfMutationScanStep(Step):
     """Score all single-residue substitutions of a backbone chain with ESM-IF1."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "esm_if_mutation_scan.EsmIfMutationScanStep.parameters.json"
 
     definition = {

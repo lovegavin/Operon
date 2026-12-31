@@ -103,7 +103,7 @@ def _pin_scratch(workdir: Path) -> None:
     scratch = workdir / "scratch"
     for name in ("TEMP", "TMP", "PIP_CACHE_DIR", "XDG_CACHE_HOME",
                  "UV_CACHE_DIR", "MAMBA_ROOT_PREFIX", "PYTHONPYCACHEPREFIX",
-                 "USERPROFILE", "LOCALAPPDATA", "OPERON_SETUP_WORK"):
+                 "USERPROFILE", "LOCALAPPDATA", "OPERONSI_SETUP_WORK"):
         target = scratch / name.lower().replace("_", "-")
         target.mkdir(parents=True, exist_ok=True)
         os.environ[name] = str(target)
@@ -137,7 +137,7 @@ def preflight(python: str) -> None:
     """
 
     steps = [
-        ("compileall", [python, "-m", "compileall", "-q", "operon", "src", "scripts"]),
+        ("compileall", [python, "-m", "compileall", "-q", "operonsi", "src", "scripts"]),
         ("collect_only", [python, "-m", "pytest", "--collect-only", "-q", "tests"]),
     ]
     for name, command in steps:
@@ -179,7 +179,7 @@ def main() -> int:
     report = {"application_version": expected, "artifacts": {}, "steps": [], "passed": False}
     default_parent = ROOT.parent / "workspace" / "tmp"
     default_parent.mkdir(parents=True, exist_ok=True)
-    workdir = (args.workdir or Path(tempfile.mkdtemp(prefix="operon-gate-", dir=str(default_parent)))).resolve()
+    workdir = (args.workdir or Path(tempfile.mkdtemp(prefix="operonsi-gate-", dir=str(default_parent)))).resolve()
     workdir.mkdir(parents=True, exist_ok=True)
     _pin_scratch(workdir)
     if args.tag:
@@ -200,7 +200,7 @@ def main() -> int:
         if not report["steps"][-1]["ok"]:
             return report_end(args, report)
         names = [entry["name"] for entry in verification.get("assets", [])]
-        setup_name = next((name for name in names if name.startswith("Operon-Setup-")), None)
+        setup_name = next((name for name in names if name.startswith("OperonSI-Setup-")), None)
         payload_name = next((name for name in names if "Windows-x64" in name or name.endswith(".zip")), None)
         if setup_name is None or payload_name is None:
             raise SystemExit(f"published release is missing the setup/payload pair: {names}")
@@ -264,8 +264,8 @@ def main() -> int:
                                 "--port", str(args.port)], stdin=subprocess.PIPE, stdout=handle,
                                stderr=subprocess.STDOUT,
                                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1",
-                                    "OPERON_ADMISSION_DIR": str(workdir / "admission"),
-                                     **( {"OPERON_ENV_CORE": str(args.core_python)} if args.core_python else {} )})
+                                    "OPERONSI_ADMISSION_DIR": str(workdir / "admission"),
+                                     **( {"OPERONSI_ENV_CORE": str(args.core_python)} if args.core_python else {} )})
     try:
         token = wait_http(args.port, 300, root)
         status, health = request(token, args.port, "GET", "/health")
@@ -299,7 +299,7 @@ def main() -> int:
         environment_ready = False
         if args.core_python:
             report["steps"].append({"name": "environment_prepare", "ok": True, "skipped": True,
-                                    "override": "OPERON_ENV_CORE", "path": str(args.core_python)})
+                                    "override": "OPERONSI_ENV_CORE", "path": str(args.core_python)})
             environment_ready = True
 
         def _core_ready():

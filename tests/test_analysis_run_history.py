@@ -5,16 +5,15 @@ import json
 
 import pytest
 
-from operon import analysis, mcp_server
-from operon.accounts import Accounts
-from operon.analysis import Workspace
-from operon.analysis_queue import work_once
-from operon.capsules import frozen, interpreter
-from test_analysis_checkpoints import _fail_at, _parent, _replace_record
-from test_analysis_delegation import pair
+from operonsi import analysis, mcp_server
+from operonsi.accounts import Accounts
+from operonsi.analysis import Workspace
+from operonsi.analysis_queue import work_once
+from operonsi.capsules import frozen, interpreter
+from test_analysis_checkpoints import _fail_at, _parent, _received_history, _replace_record
 from test_analysis_http_mcp import connect, gateway
 from test_analysis_queue import build, failure, local, snapshot, stored
-from test_analysis_surfaces import analysts, provisioned
+from test_analysis_surfaces import _group, analysts, provisioned
 from test_frozen import repack
 
 
@@ -32,7 +31,7 @@ def _rows(*rows):
 @pytest.mark.usefixtures("provisioned")
 def test_history_across_surfaces_selects_explicit_source_only(analysts, monkeypatch, record_property):
     alice, bob = analysts
-    first = alice.cli('group', csv='dept,sales\nprivate,3\nwest,2\n', group='dept', value='sales')
+    first = _group(alice.cli, csv='dept,sales\nprivate,3\nwest,2\n', group='dept', value='sales')
     capsule = first['capsule_id']
     failures = []
     for number in (1, 2, 3):
@@ -139,7 +138,9 @@ def test_queue_index_and_other_accounts_do_not_supply_a_checkpoint(local, monkey
         run = queue.submit(capsule, 'queued')['run_id']
         assert work_once(accounts)
     assert ws.list(capsule=capsule)['runs'] == [_failed(run, 1)]
-    other = Workspace(accounts.data_root, {**user, 'created_at': 'other incarnation'})
+    stale = Workspace(accounts.data_root, {**user, 'created_at': 'other incarnation'})
+    failure('permission_denied', build, stale)
+    other = Workspace(accounts.data_root, accounts.create('bob')['account'])
     assert build(other) == capsule
     assert not other.list(capsule=capsule)['runs']
     path = other.capsules / capsule / 'runs' / (run + '.json')
@@ -156,21 +157,14 @@ def test_queue_index_and_other_accounts_do_not_supply_a_checkpoint(local, monkey
     failure('integrity_error', ws.run, capsule, None, run)
 
 
-def test_remote_checkpoint_requires_intact_original_receipt(pair, monkeypatch, record_property):
-    out, peer, (request, plan) = pair
+def test_remote_checkpoint_requires_intact_original_receipt(local, monkeypatch, record_property):
+    ws, request, path = _received_history(local, monkeypatch)
     run, capsule = request['run_id'], request['capsule_id']
-    with monkeypatch.context() as patch:
-        _fail_at(patch, 2)
-        peer.submit(request, plan)
-        assert peer.execute(request)['state'] == 'failed'
-        failure('step_failed', out.collect, run, peer.target, peer.fetch(request))
-    ws = out.workspace
     before = snapshot(ws.base)
     original = ws.list(capsule=capsule)
     assert original['runs'] == [_failed(run, 1, remote=True)]
     assert snapshot(ws.base) == before
     failure('resume_unavailable', ws.run, capsule, None, run)
-    path = out.directory / (run + '.json')
     for altered in (dict(request, target=dict(request['target'], binding='other')),
                     dict(request, capsule_id='cap_' + '1' * 64),
                     dict(request, run_id='run_' + '0' * 32), None):
@@ -185,7 +179,7 @@ def test_remote_checkpoint_requires_intact_original_receipt(pair, monkeypatch, r
 @pytest.mark.parametrize('gateway', [('analysis.list,analysis.result', False)], indirect=True)
 @pytest.mark.usefixtures("provisioned")
 def test_live_history_needs_result_permission_and_reads_no_other_account(gateway, tmp_path, monkeypatch):
-    config, owner, _, _ = gateway
+    config, client, _, _ = gateway
     accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
     ws = Workspace(accounts.data_root, accounts._peer_account('alice'))
     capsule = build(ws)
@@ -193,11 +187,10 @@ def test_live_history_needs_result_permission_and_reads_no_other_account(gateway
     expected = ws.list(capsule=capsule)
     assert expected['runs'] == [_failed(prior, 1)]
     request = {'command': 'analysis.list', 'args': {'capsule': capsule}}
-    assert owner.post('/api/execute', json=request).json()['error']['code'] == 'not_found'
-
-    login = owner.post('/api/auth/login', json={'account': 'alice', 'password': 'Alice-Test-12345'})
-    headers = {'Authorization': 'Bearer ' + login.json()['token']}
-    assert owner.post('/api/execute', headers=headers, json=request).json()['result'] == expected
+    login = client.post('/api/auth/login', json={'account': 'owner', 'password': 'Owner-Test-12345'})
+    headers = {'Authorization': 'Bearer ' + login.raise_for_status().json()['token']}
+    assert client.post('/api/execute', headers=headers, json=request).json()['error']['code'] == 'not_found'
+    assert client.post('/api/execute', json=request).json()['result'] == expected
 
     async def inspect():
         async with connect(config) as (session, call):
@@ -226,8 +219,11 @@ def test_archived_plan_and_pre_checkpoint_failure_are_read_only(local, monkeypat
     record = stored(ws, capsule, prior)
     source = ws.capsules / capsule
     files = analysis._read(source / 'plan.json')['files']
-    del files[frozen.ASSET_PLAN]
+    del files[frozen.REQUIREMENTS]
+    files = {key: value for key, value in files.items() if not key.endswith('/build.json')}
     archive = repack(files)
+    graph, _, operators = frozen.inspect_history(archive)
+    assert frozen.historical(archive, graph, operators)
     old = archive['capsule_id']
     target = ws.capsules / old
     (target / 'runs').mkdir(parents=True)

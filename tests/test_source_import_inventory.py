@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import sys
 
-from operon.capsules import interpreter, python_runtime
+from operonsi.capsules import interpreter, python_runtime
 from runtime_assets import install
 from scripts.build_official_library import SEED
 from scripts.build_operator_runtime import SHA256, runtime_declaration
@@ -88,7 +88,7 @@ def test_compare_source_import_lists_to_probed_runtime(tmp_path, record_property
                   protocol_validations=0, totals=totals, summary=summary, entries=rows,
                   limitations="Lexical references may be conditional or unused. Import lists do not determine distributions.")
     payload = json.dumps(report, sort_keys=True, ensure_ascii=False, allow_nan=False).encode()
-    if filename := os.getenv("OPERON_SOURCE_IMPORT_REVIEW"):
+    if filename := os.getenv("OPERONSI_SOURCE_IMPORT_REVIEW"):
         with Path(filename).open("xb") as stream:
             stream.write(payload)
     record_property("source_imports", json.dumps(dict(summary=summary, totals=totals, sha256=sha256(payload).hexdigest())))

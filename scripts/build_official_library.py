@@ -14,16 +14,16 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
-from operon.assets.official import check_plan
-from operon.capsules import documentation, validation
-from operon.capsules.sources import check_imports
-from operon.libraries.manifest import operator_declaration, operator_entries, parse_manifest
+from operonsi.assets.official import check_plan
+from operonsi.capsules import documentation, validation
+from operonsi.capsules.sources import check_imports
+from operonsi.libraries.manifest import operator_declaration, operator_entries, parse_manifest
 from scripts.build_operator_runtime import runtime_declaration
-from operon.libraries.package import build_library_wheel, canonical_json_bytes, read_library_wheel
+from operonsi.libraries.package import build_library_wheel, canonical_json_bytes, read_library_wheel
 
 SEED = ROOT / "library/seed"
 SOURCES = ROOT / "library/official"
-LIBRARY = {"name": "operon-seed", "version": "2.7.1"}
+LIBRARY = {"name": "operonsi-seed", "version": "2.7.1"}
 INDEX = "catalog/original.json"
 READERS = {"read_table": ("CsvReader", "TsvReader", "JsonTableReader")}
 EXTRA = {"read_table": "Read numeric Form · CSV / TSV / JSON", "to_csv": "Export Form to CSV"}

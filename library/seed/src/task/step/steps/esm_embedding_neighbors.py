@@ -59,7 +59,7 @@ def neighbor_indices(similarity: np.ndarray, k: int) -> np.ndarray:
 
 
 class EsmEmbeddingNeighborsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "esm_embedding_neighbors.EsmEmbeddingNeighborsStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

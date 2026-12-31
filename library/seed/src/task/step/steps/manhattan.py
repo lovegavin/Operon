@@ -42,7 +42,7 @@ class ManhattanStep(Step):
         point_size  : marker size (default 6)
         alpha       : marker transparency (default 0.85)
     """
-    provider = 'operon-plots'
+    provider = 'operonsi-plots'
     parameters_file = 'manhattan.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -136,6 +136,12 @@ class ManhattanStep(Step):
             [str(v) for v in chrom_raw], dtype=object
         )
 
+        if ((p < 0) | (p > 1)).any():
+            raise StepError("manhattan: invalid probability")
+        if threshold is not None and not 0 < threshold <= 1:
+            raise StepError("manhattan: threshold must be in (0, 1]")
+        if ((pos < 0) | (np.isfinite(pos) & (pos != np.floor(pos)))).any():
+            raise StepError("manhattan: expected nonnegative integer positions")
         valid = (
             np.isfinite(pos)
             & np.isfinite(p)
@@ -149,7 +155,7 @@ class ManhattanStep(Step):
             raise StepError("manhattan: no finite variants to plot")
 
         chrom = chrom[valid]
-        pos = pos[valid].astype(np.int64)
+        pos = pos[valid]
         neglogp = -np.log10(p[valid])
 
         # Order chromosomes in a natural sort order: numeric if all
@@ -166,9 +172,9 @@ class ManhattanStep(Step):
             size = int(mask.sum())
             # Sort positions within chromosome.
             idx = np.where(mask)[0]
-            order = np.argsort(pos[idx])
+            order = np.argsort(pos[idx], kind="stable")
             cum_x[idx[order]] = np.arange(size) + cum
-            ticks.append(cum + size / 2)
+            ticks.append(cum + (size - 1) / 2)
             tick_labels.append(str(c))
             cum += size
 

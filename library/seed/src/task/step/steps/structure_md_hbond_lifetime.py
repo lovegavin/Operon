@@ -97,7 +97,7 @@ def lifetime_rows(
 
 
 class StructureMdHbondLifetimeStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_md_hbond_lifetime.StructureMdHbondLifetimeStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

@@ -79,7 +79,7 @@ _FAM_COLUMNS = ["FID", "IID", "PID", "MID", "SEX", "PHENO"]
 
 class Plink1Reader(Reader):
     """Reader for PLINK 1.x .bed / .bim / .fam triplets."""
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'plink1_reader.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -190,7 +190,7 @@ class Plink1Reader(Reader):
 
 class Plink2Reader(Reader):
     """Reader for PLINK 2.x .pgen / .pvar / .psam triplets."""
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'plink2_reader.parameters.json'
     definition = {
         'protocol_revision': '1.0',

@@ -28,7 +28,7 @@ def _text(value):
 
 
 class LoomReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """Reader for .loom files."""
     parameters_file = 'loom_reader.LoomReader.parameters.json'
     definition = {

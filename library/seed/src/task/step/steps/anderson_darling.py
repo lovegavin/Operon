@@ -13,7 +13,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class AndersonDarlingStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Anderson-Darling composite normality test.
 
     Uses the mean and sample standard deviation estimated from the data, as

@@ -4,15 +4,14 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
-from pathlib import Path
 from threading import Barrier
 
 import pytest
 from fastapi.testclient import TestClient
 
-from operon import analysis, mcp_server
-from operon.accounts import DEPLOY_ASSETS, Accounts, AccountsError
-from operon.assets import AssetError, local_files
+from operonsi import analysis, mcp_server
+from operonsi.accounts import DEPLOY_ASSETS, Accounts, AccountsError
+from operonsi.assets import AssetError, local_files
 from src.web.v0 import create_app
 
 
@@ -20,99 +19,97 @@ from src.web.v0 import create_app
 def site(tmp_path):
     data = tmp_path / "data"
     accounts = Accounts(data, tmp_path / "secrets")
-    accounts.create("owner", "owner")
+    accounts.mint_bootstrap_token()
+    owner = accounts.bootstrap("chief")["account"]
     with TestClient(create_app(tmp_path)) as client:
         def register(username="alice"):
-            account = accounts.create(username, "admin", password="FileTest-12345")["account"]
+            accounts.create(username, password="FileTest-12345")
+            account = accounts.set_role(owner, username, "admin")
             auth = client.post("/api/auth/login", json={"account": username, "password": "FileTest-12345"})
             return account, {"Authorization": "Bearer " + auth.raise_for_status().json()["token"]}
 
         yield accounts, client, register
 
 
+def upload(client, headers, name, value, directory="~/data"):
+    return client.post("/api/workspace/upload", headers=headers, params={"directory":directory, "name":name},
+                       content=value)
+
+
+def download(client, headers, path):
+    return client.get("/api/workspace/download", headers=headers, params={"path":path})
+
+
 def test_recreated_account_has_its_own_staging_and_file_selection(site):
     accounts, client, register = site
     old, auth = register()
-    data = accounts.data_root
-    body = {"name": "asset.json", "document": {"private": "old"}}
-    first = client.post("/api/plans", headers=auth, json=body).raise_for_status().json()
-    old_path = Path(first["path"])
-    before = old_path.read_bytes()
-    workspace = analysis.Workspace(data, old)
-    source = old_path.parent.parent / "地区.csv"
-    source.write_bytes((Path(__file__).parents[1] / "assets/tables/m49-regions.csv").read_bytes())
-    requirements = workspace._requirements(None)
-    mapping = {hashlib.sha256(source.read_bytes()).hexdigest(): source.name}
-    original = local_files.link_plan(data, "alice", requirements, mapping, created_at=old["created_at"])
-    accounts.delete("alice")
+    source = "地区.json"
+    before = b'{"private":"old"}'
+    first = upload(client, auth, source, before).raise_for_status().json()
+    assert first["path"] == "~/data/" + source
+    old_path = accounts.workspace_directory(accounts.data_root, "alice", created_at=old["created_at"]) / "data" / source
+    workspace = analysis.Workspace(accounts.data_root, old)
+    accounts.delete("alice", actor=accounts.list(only="chief")[0], created_at=old["created_at"])
     current, headers = register()
-    assert client.get("/api/plans", headers=auth).status_code == 401
-    assert client.get("/api/plans", headers=headers).json()["plans"] == []
-    assert client.get("/api/plans/asset.json", headers=headers).status_code == 404
-    assert client.delete("/api/plans/asset.json", headers=headers).status_code == 404
-    second = client.post("/api/plans", headers=headers, json={**body, "document": {"new": True}})
-    path = Path(second.raise_for_status().json()["path"])
-    assert path != old_path and json.loads(path.read_bytes()) == {"new": True}
+    assert download(client, auth, first["path"]).status_code == 401
+    assert download(client, headers, first["path"]).status_code == 404
+    second = upload(client, headers, source, b'{"new":true}').raise_for_status().json()
+    path = accounts.workspace_directory(accounts.data_root, "alice", created_at=current["created_at"]) / "data" / source
+    assert second["path"] == first["path"] and path != old_path
+    assert json.loads(path.read_bytes()) == {"new":True}
     assert old_path.read_bytes() == before
-    updated = analysis.Workspace(data, current)
     with pytest.raises(analysis.AnalysisError):
-        updated.link(json.dumps(mapping))
+        workspace.link("{}")
     with pytest.raises(AssetError):
-        local_files.link(data, "alice", requirements, original)
-    with pytest.raises(AssetError):
-        local_files.link_plan(data, "alice", requirements, mapping, created_at=old["created_at"])
-    new_source = path.parent.parent / source.name
-    new_source.write_bytes(source.read_bytes())
-    with pytest.raises(analysis.AnalysisError):
-        workspace.link(json.dumps(mapping))
-    assert not (data / "assets/blobs").exists()
-    row, = updated.link(json.dumps(mapping))["files"]
-    blob = data / "assets/blobs" / row["sha256"]
-    assert blob.samefile(new_source) and not blob.samefile(source)
-    accounts.delete("alice")
-    _, third = register()
-    assert client.get("/api/plans", headers=third).json()["plans"] == []
-    assert path.is_file() and old_path.read_bytes() == before
+        local_files.link_plan(accounts.data_root, "alice", None, {}, created_at=current["created_at"])
+    assert not (accounts.data_root / "assets/blobs").exists()
+    for name in ("plan.json", "renamed.csv"):
+        response = upload(client, headers, name, b'{"schema":"asset-plan","entries":[]}')
+        assert response.status_code == 403
+        assert not (path.parent / name).exists()
+    assert upload(client, headers, "plan.json", b"{}", "@root/asset-plans").status_code == 403
+    assert client.post("/api/plans", headers=headers, json={"name":"asset.json", "document":{}}).status_code in (404, 405)
+    assert client.post("/api/asset-plans/save", headers=headers, json={"upload":True}).status_code in (404, 405)
 
 
 def test_concurrent_material_upload_exposes_one_complete_document(site):
-    _, client, register = site
-    _, headers = register()
+    accounts, client, register = site
+    user, headers = register()
     start = Barrier(4)
 
-    def upload(i):
-        body = {"name": "review.json", "document": {"table": str(i) * 16384}}
+    def put(i):
+        value = json.dumps({"table":str(i) * 16384}).encode()
         start.wait(timeout=10)
-        response = client.post("/api/plans", headers=headers, json=body)
-        return response.status_code, response.json(), body["document"]
+        response = upload(client, headers, "review.json", value)
+        return response.status_code, response.json(), value
 
     with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(upload, range(4)))
+        results = list(pool.map(put, range(4)))
     assert sorted(code for code, _, _ in results) == [201, 409, 409, 409]
     (receipt, expected), = [(res, doc) for code, res, doc in results if code == 201]
-    path = Path(receipt["path"])
+    path = accounts.workspace_directory(accounts.data_root, "alice", created_at=user["created_at"]) / "data/review.json"
     assert list(path.parent.iterdir()) == [path]
     assert hashlib.sha256(path.read_bytes()).hexdigest() == receipt["sha256"]
-    assert client.get("/api/plans/review.json", headers=headers).json()["document"] == expected
+    assert download(client, headers, receipt["path"]).raise_for_status().content == expected
 
 
 def test_case_distinct_names_and_nonregular_files_are_isolated(site):
-    _, client, register = site
-    _, lower = register()
+    accounts, client, register = site
+    user, lower = register()
     _, mixed = register("Alice")
-    body = {"name": "table.json", "document": {"data": "private"}}
-    first = client.post("/api/plans", headers=lower, json=body).raise_for_status().json()
-    assert not client.get("/api/plans", headers=mixed).json()["plans"]
-    path = Path(first["path"])
+    value = b'{"data":"private"}'
+    first = upload(client, lower, "table.json", value).raise_for_status().json()
+    assert download(client, mixed, first["path"]).status_code == 404
+    path = accounts.workspace_directory(accounts.data_root, "alice", created_at=user["created_at"]) / "data/table.json"
     alias = path.with_name("linked.json")
     os.link(path, alias)
-    assert client.get("/api/plans/linked.json", headers=lower).status_code == 404
-    assert client.delete("/api/plans/linked.json", headers=lower).status_code == 404
-    assert not client.get("/api/plans", headers=lower).json()["plans"]
+    assert download(client, lower, "~/data/linked.json").status_code == 403
+    assert download(client, lower, first["path"]).status_code == 403
+    denied = client.post("/api/workspace/files", params={"action":"delete","path":"~/data/linked.json"}, headers=lower)
+    assert denied.status_code == 403
     alias.unlink()
-    assert client.get("/api/plans/table.json", headers=lower).json()["document"] == body["document"]
-    refused = client.post("/api/plans", headers=lower, json={**body, "name": "COM1.json"})
-    assert refused.status_code == 400
+    assert download(client, lower, first["path"]).content == value
+    assert upload(client, lower, "COM1.json", value).status_code == 400
 
 
 def test_deployment_approval_is_single_use_local_and_account_bound(site):
@@ -138,7 +135,12 @@ def test_deployment_approval_is_single_use_local_and_account_bound(site):
     reject = mcp_server.dispatch_tool(accounts.data_root.parent, key, DEPLOY_ASSETS,
                                       {"plan": "unused.json", "ticket": ticket})
     assert mcp_server.payload_is_error(reject, command_id=DEPLOY_ASSETS)
-    assert "ticket_binding_mismatch" in str(reject) and ticket not in str(reject)
+    assert reject["error"]["code"] == "tool_unknown" and ticket not in str(reject)
+    # An old purpose-bound ticket cannot authorize its replacement either.
+    denied = mcp_server.dispatch_tool(accounts.data_root.parent, key, "asset.deploy",
+                                     {"plan_id": "0" * 64, "content_sha256": "1" * 64, "ticket": ticket})
+    assert mcp_server.payload_is_error(denied, command_id="asset.deploy")
+    assert ticket not in str(denied)
     start = Barrier(6)
 
     def consume(_):

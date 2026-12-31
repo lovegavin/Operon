@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from operon.assets import fetch
+from operonsi.assets import fetch
 
 
 class _Response:
@@ -81,7 +81,7 @@ def test_download_chunk_resumes_within_subrange(tmp_path, monkeypatch):
     client = _RangeClient(payload)
     finished: list[int] = []
     progress: list[tuple[int, int]] = []
-    monkeypatch.setenv("OPERON_FETCH_SUBRANGES", "2")  # 2 sub-ranges of 8 MiB
+    monkeypatch.setenv("OPERONSI_FETCH_SUBRANGES", "2")  # 2 sub-ranges of 8 MiB
 
     fetch._download_chunk(_item(target), target, 0, 0, total - 1, client=client,
                           total=total, live={}, on_progress=None,
@@ -99,7 +99,7 @@ def test_download_chunk_skips_completed_subranges(tmp_path, monkeypatch):
     target = tmp_path / "db.tar.gz"
     client = _RangeClient(payload)
     finished: list[int] = []
-    monkeypatch.setenv("OPERON_FETCH_SUBRANGES", "2")
+    monkeypatch.setenv("OPERONSI_FETCH_SUBRANGES", "2")
 
     fetch._download_chunk(_item(target), target, 0, 0, total - 1, client=client,
                           total=total, live={}, on_progress=None,
@@ -189,7 +189,7 @@ def test_fetch_assets_retries_completed_ledger_when_target_is_short(tmp_path, mo
     monkeypatch.setattr(fetch, "_download_chunk", fake_download)
     monkeypatch.setattr(fetch.shutil, "disk_usage",
                         lambda _: type("Disk", (), {"free": 10**15, "total": 10**15, "used": 0})())
-    monkeypatch.delenv("OPERON_FETCH_SKIP_HOSTS", raising=False)
+    monkeypatch.delenv("OPERONSI_FETCH_SKIP_HOSTS", raising=False)
     plan = {"plan_id": "p-" + "0" * 64,
             "entries": [{"id": entry_id, "sources": [
                 {"url": "https://mirror.example.invalid/payload.bin", "path": name,
@@ -206,7 +206,7 @@ def _chunk_failure(tmp_path, monkeypatch, payload: bytes, status: int,
                    response_headers: dict[str, str] | None) -> fetch.AssetError:
     total = 1024 * 1024
     target = tmp_path / "invalid-range.bin"
-    monkeypatch.setenv("OPERON_FETCH_SUBRANGES", "1")
+    monkeypatch.setenv("OPERONSI_FETCH_SUBRANGES", "1")
     monkeypatch.setattr(fetch.time, "sleep", lambda _seconds: None)
 
     class Client:
@@ -286,8 +286,8 @@ def test_sparse_probe_rejects_non_sparse_filesystem(tmp_path, monkeypatch):
 
 
 def test_host_skip_list_and_match(monkeypatch):
-    from operon.assets import fetch as mod
-    monkeypatch.setenv("OPERON_FETCH_SKIP_HOSTS", "ftp.ebi.ac.uk, ftp.uniprot.org")
+    from operonsi.assets import fetch as mod
+    monkeypatch.setenv("OPERONSI_FETCH_SKIP_HOSTS", "ftp.ebi.ac.uk, ftp.uniprot.org")
     hosts = mod._host_skip_list()
     assert hosts == ["ftp.ebi.ac.uk", "ftp.uniprot.org"]
     assert mod._host_skipped("https://ftp.ebi.ac.uk/pub/x", hosts)
@@ -296,8 +296,8 @@ def test_host_skip_list_and_match(monkeypatch):
 
 
 def test_host_skip_list_empty(monkeypatch):
-    from operon.assets import fetch as mod
-    monkeypatch.delenv("OPERON_FETCH_SKIP_HOSTS", raising=False)
+    from operonsi.assets import fetch as mod
+    monkeypatch.delenv("OPERONSI_FETCH_SKIP_HOSTS", raising=False)
     assert mod._host_skip_list() == []
 
 
@@ -325,7 +325,7 @@ def test_assembly_failure_after_all_chunks_is_reported(tmp_path, monkeypatch):
     monkeypatch.setattr(fetch, "_assemble", fail_assemble)
     monkeypatch.setattr(fetch.shutil, "disk_usage",
                         lambda _: type("Disk", (), {"free": 10**15, "total": 10**15, "used": 0})())
-    monkeypatch.delenv("OPERON_FETCH_SKIP_HOSTS", raising=False)
+    monkeypatch.delenv("OPERONSI_FETCH_SKIP_HOSTS", raising=False)
     plan = {"plan_id": "p-" + "0" * 64,
             "entries": [{"id": entry_id, "sources": [
                 {"url": "https://mirror.example.invalid/payload.bin", "path": name,

@@ -1,5 +1,5 @@
 {
-  "format": "operon.task",
+  "format": "operonsi.task",
   "id": "final",
   "version": "1.0.0",
   "title": "final panel",

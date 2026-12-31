@@ -36,7 +36,7 @@ def _repo_path(value: str) -> Path:
     if not path.is_dir():
         raise StepError(
             "ligandmpnn_design: ligandmpnn_path is required; point it at a LigandMPNN checkout, "
-            "set OPERON_LIGANDMPNN_PATH, or install the ligandmpnn resource"
+            "set OPERONSI_LIGANDMPNN_PATH, or install the ligandmpnn resource"
         )
     return path
 
@@ -132,7 +132,7 @@ def _parse_bias(value: str) -> str:
 
 
 class LigandMpnnDesignStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "ligandmpnn_design.LigandMpnnDesignStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',
@@ -237,7 +237,7 @@ class LigandMpnnDesignStep(Step):
 
         python = _python(str(params.get("python_executable", "")))
         output = str(params.get("output", "output"))
-        out_dir = Path(tempfile.mkdtemp(prefix="operon-ligandmpnn-"))
+        out_dir = Path(tempfile.mkdtemp(prefix="operonsi-ligandmpnn-"))
         environment = dict(os.environ)
         if device == "cpu":
             environment["CUDA_VISIBLE_DEVICES"] = ""

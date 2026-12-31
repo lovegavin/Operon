@@ -4,11 +4,11 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from operon import installation
+from operonsi import installation
 
 
 def _app(tmp_path):
-    app = tmp_path / "Operon Studio"
+    app = tmp_path / "OperonSI Studio"
     version = app / "versions" / "6.0.0-abc"
     version.mkdir(parents=True)
     (app / "data").mkdir()

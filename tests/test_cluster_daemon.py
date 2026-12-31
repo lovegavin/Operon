@@ -7,9 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.cluster import daemon
-from operon.cluster.daemon import ControllerSettings, ConfiguredPlanner, TransportLeases
-from operon.contracts.base import sha256_hex
+from operonsi.cluster import daemon
+from operonsi.cluster.daemon import ControllerSettings, ConfiguredPlanner, TransportLeases
+from operonsi.contracts.base import sha256_hex
 from test_cluster_invocation import source_plan, binding
 
 
@@ -19,7 +19,7 @@ def configuration():
             'host_identity': 'pool-fixture', 'target': {'os': 'linux', 'arch': 'x86_64'},
             'ssh': {'host': 'fixture.invalid', 'username': 'alice',
                 'host_key': {'type': 'ssh-ed25519', 'base64': 'fixture'},
-                'app_dir': '/opt/operon', 'workspace': '/work/alice'}}]}
+                'app_dir': '/opt/operonsi', 'workspace': '/work/alice'}}]}
 
 
 def test_configuration_rejects_inline_secret_and_alias_capacity():
@@ -35,13 +35,13 @@ def test_configuration_rejects_inline_secret_and_alias_capacity():
 
 def test_secret_environment_provider_is_explicit_and_required(monkeypatch):
     raw = configuration()
-    raw['nodes'][0]['ssh'].update(auth='password', password_environment='OPERON_TEST_CLUSTER_SECRET')
+    raw['nodes'][0]['ssh'].update(auth='password', password_environment='OPERONSI_TEST_CLUSTER_SECRET')
     settings = ControllerSettings.model_validate(raw).nodes[0].ssh
-    monkeypatch.delenv('OPERON_TEST_CLUSTER_SECRET', raising=False)
+    monkeypatch.delenv('OPERONSI_TEST_CLUSTER_SECRET', raising=False)
     with pytest.raises(Exception) as failure:
         TransportLeases._secrets(settings)
     assert failure.value.code == 'secret_unavailable'
-    monkeypatch.setenv('OPERON_TEST_CLUSTER_SECRET', 'fixture-secret')
+    monkeypatch.setenv('OPERONSI_TEST_CLUSTER_SECRET', 'fixture-secret')
     assert TransportLeases._secrets(settings) == {'password': 'fixture-secret'}
 
 
@@ -110,7 +110,7 @@ def test_dependent_template_waits_for_current_run_producer_identities(tmp_path):
     planner = ConfiguredPlanner(ControllerSettings.model_validate(raw), directory=tmp_path)
     planner.validate(object())
     value = json.loads(planner.templates[(source.plan_id, 'unit', 'node')].payload_json)
-    assert value['format'] == 'operon.cluster-consumer-template'
+    assert value['format'] == 'operonsi.cluster-consumer-template'
     assert value['source_plan']['plan_id'] == source.plan_id
     assert value['binding']['inputs'] == {} and 'producers' not in value
     assert value['target_host_identity'] == 'pool-fixture'

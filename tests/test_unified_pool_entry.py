@@ -1,9 +1,9 @@
 """Ordinary workspace history remains accessible after the admission change."""
 import pytest
 
-from operon.application import Application
-from operon.documents import CommandError
-from operon.pool_service import PoolControlServer, PoolService
+from operonsi.application import Application
+from operonsi.documents import CommandError
+from operonsi.pool_service import PoolControlServer, PoolService
 from src.web.operator_catalog import catalog_from_descriptors
 from src.web.service import Settings
 from test_pool_service import _historical_job, graph_for
@@ -17,7 +17,7 @@ def test_application_task_entry_uses_pool_and_has_no_local_allocator(tmp_path, m
     code = tmp_path / 'code'
     code.mkdir()
     gate = tmp_path / 'environment-gate.json'
-    monkeypatch.setenv('OPERON_ENVIRONMENT_GATE', str(gate))
+    monkeypatch.setenv('OPERONSI_ENVIRONMENT_GATE', str(gate))
     pool = PoolService(root=tmp_path / 'pool', admission_dir=tmp_path / 'admission',
                        workspaces=[{'root': workspace, 'principal': 'alice'}],
                        code_root=code, capacity_bytes=256 * MIB, cpu_threads=4,

@@ -12,7 +12,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class AgostinoTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'agostino_test.AgostinoTestStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -72,15 +72,14 @@ class AgostinoTestStep(Step):
         w = np.sqrt(w2)
         delta = 1.0 / np.sqrt(np.log(w))
         alpha = np.sqrt(2.0 / (w * w - 1.0))
-        z = delta * np.log(yn / alpha + np.sqrt((yn / alpha) ** 2 + 1.0))
+        z = delta * np.arcsinh(yn / alpha)
         z = float(z)
-        upper = float(stats.norm.sf(z))
         if alternative == "less":
-            p_value = upper
+            p_value = float(stats.norm.cdf(z))
         elif alternative == "greater":
-            p_value = 1.0 - upper
+            p_value = float(stats.norm.sf(z))
         else:
-            p_value = min(1.0, 2.0 * min(upper, 1.0 - upper))
+            p_value = float(2 * stats.norm.sf(abs(z)))
         ctx[ctx.step_params.get("output", self.name)] = make_form(
             np.asarray([[skewness, z, p_value, n]], dtype=np.float64),
             ["test", "value"],

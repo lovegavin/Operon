@@ -58,7 +58,7 @@ from src.task.step.steps._plot_helpers import save_figure, setup_style, figure_r
 
 class BarplotStep(Step):
     """Stacked bar plot of a matrix along one axis."""
-    provider = 'operon-microbiome'
+    provider = 'operonsi-microbiome'
     parameters_file = 'barplot.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -208,6 +208,8 @@ class BarplotStep(Step):
         selected_matrix = matrix[selected_idx, :]
 
         if other_idx.size:
+            if other_label in selected_names:
+                raise StepError("barplot: other_label conflicts with a selected feature")
             other_block = matrix[other_idx, :].sum(axis=0)
             selected_matrix = np.vstack(
                 [selected_matrix, other_block.reshape(1, -1)]

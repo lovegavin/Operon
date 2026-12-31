@@ -11,7 +11,7 @@ STATISTICS = ("n_called", "obs_het", "exp_het", "alt_freq", "hwe_p")
 
 
 class VcfHardyWeinbergStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     """Wigginton exact HWE test plus observed/expected heterozygote counts."""
 
     definition = {

@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from operon.capsules import frozen, interpreter, validation
+from operonsi.capsules import frozen, interpreter, validation
 from scripts.build_operator_runtime import runtime_declaration
 from test_studio_analysis_live import live_studio, studio_chrome
 from test_studio_canvas_capsule_live import runtime
@@ -15,38 +15,21 @@ from test_studio_canvas_validation_live import DRIVER, _alice
 from test_studio_operator_catalog_live import official_library, tables
 
 
-PICKER = DRIVER + r"""
-  const button = () => control('[data-choose-columns]');
-  const note = () => control('[data-columns-note]').textContent;
-  const dialog = () => control('dialog.table-columns[open]');
-  const fields = () => [...dialog().querySelectorAll('tbody select')];
-  const action = key => dialog().querySelector('[data-' + key + ']');
+READER = DRIVER + r"""
   const editor = () => control('[data-params-json]');
   const params = () => JSON.parse(editor().value);
-  const apply = () => {
-    check(enabled(action('apply')), 'applicable choices');
-    action('apply').click();
-    check(!dialog(), 'return to graph');
+  const read = async (text = original, suffix = '.csv') => {
+    op('operonsi-seed.read_table').click();
+    check(!raw().value && !port('text') && !control('[data-input-text],[data-choose-columns]'),
+      'reader only exposes a file path');
+    await bindFixture('text', text, suffix);
+    check(raw().title.startsWith('SHA-256 ') && !param('format').value, 'binding has no implicit layout');
   };
-  const open = () => {
-    check(enabled(button()), 'column picker available ' + note());
-    button().click();
-    check(dialog()?.matches(':modal'), 'column dialog ' + note());
-    check(dialog().scrollWidth <= dialog().clientWidth + 1, 'no horizontal scrolling');
-    return fields();
-  };
-  const read = () => {
-    op('operon-seed.read_table').click();
-    check(button().disabled && note().includes('连接'), 'unbound reader');
-    edit(port('text'), 'input.csv1', 'change');
-    check(button().disabled && note().includes('CSV'), 'no default layout');
-  };
-  const upload = (file) => {
-    const picker = control('[data-input-file]'), transfer = new win.DataTransfer();
-    transfer.items.add(file);
-    picker.files = transfer.files;
-    picker.dispatchEvent(new win.Event('change', {bubbles:true}));
-    return picker;
+  const writeParams = values => {
+    const advanced = control('.canvas-advanced');
+    if (!advanced.open) advanced.querySelector('summary').click();
+    edit(editor(), JSON.stringify(values));
+    editor().dispatchEvent(new win.Event('change', {bubbles:true}));
   };
 """
 
@@ -76,45 +59,38 @@ def _case(layout):
 
 
 def _select(layout):
-    return PICKER + 'const data = ' + json.dumps(_case(layout)) + r""";
-  const picker = upload(new win.File([data.text], 'local-only.txt'));
-  await wait('file retained', () => !picker.isConnected && raw().value.startsWith('\ufeff'));
-  read();
-  for (const [key, value] of Object.entries(data.params)) edit(param(key), value);
-  const zh = button().textContent.trim();
-  check(zh.includes('选择列') && c('inspector').innerText.includes('大整数') &&
-    c('inspector').innerText.includes('数值测量列') && c('inspector').innerText.includes('文本注释列'), 'Chinese guidance');
-  await workspacePage('profile');
+    source = _case(layout)
+    labels = source["labels"]
+    source["params_after"] = dict(source["params"], columns=_record([labels[i] for i in (2, 4)])[:-2],
+                                  info_columns=_record([labels[i] for i in (0, 1, 3)])[:-2])
+    return READER + 'const data = ' + json.dumps(source) + r""";
+  await read(data.text, data.params.format.startsWith('tsv') ? '.tsv' : '.csv');
+  writeParams(data.params);
+  const zh = c('inspector').innerText;
+  check(zh.includes('大整数') && zh.includes('数值测量列') && zh.includes('文本注释列'), 'Chinese labels');
+  await workspacePage('preferences');
   edit(q('#lang'), 'en', 'change');
+  let releaseCatalog;
+  const fetchBeforeReturn = win.fetch;
+  win.fetch = async (url, init) => {
+    const reply = await fetchBeforeReturn.call(win, url, init);
+    if (url === '/api/execute' && JSON.parse(init.body).command === 'analysis.discover')
+      await new Promise(resolve => { releaseCatalog = resolve; });
+    return reply;
+  };
   await workspacePage('canvas');
-  await wait('English guidance', () => enabled(op('operon-seed.read_table')) && enabled(button()) &&
+  await wait('catalog refresh', () => releaseCatalog);
+  check(!enabled(editor()) && !enabled(c('save')), 'no stale edits during catalog refresh');
+  win.fetch = fetchBeforeReturn;
+  releaseCatalog();
+  await wait('English guidance', () => enabled(op('operonsi-seed.read_table')) &&
     c('inspector').innerText.includes('large integers'));
-  const en = button().textContent.trim();
-  check(en.includes('Choose columns') && param('representation').value === '' &&
-    c('inspector').innerText.includes('Numeric columns') && c('inspector').innerText.includes('Text annotations'),
-    'English labels and no implicit counts');
+  const en = c('inspector').innerText;
+  check(!param('representation').value && en.includes('Numeric columns') &&
+    en.includes('Text annotations'), 'English labels and no implicit counts');
   const savedBefore = await saveGraph();
   const before = editor().value;
-  const choices = open();
-  check(choices.length === 6 && choices.every(el => !el.value) && action('apply').disabled,
-    'no classification from column names or values');
-  check(choices[0].options[2].text === 'Text annotation' &&
-    win.getComputedStyle(dialog().querySelector('tbody th')).textTransform === 'none',
-    'translated choices keep case-sensitive names');
-  const sample = [...dialog().querySelectorAll('tbody td:nth-child(2)')].map(cell => cell.textContent);
-  check(sample[0] === '001' && sample[2] === '9007199254740993' && sample[5] === '<i>omit</i>' &&
-    !dialog().querySelector('b, i'), 'literal preview');
-  check(choices[5].options[2].disabled === (data.labels[5] === 'missing_code'), 'Form-wide annotation name');
-  edit(choices[0], 'info', 'change');
-  dialog().dispatchEvent(new win.KeyboardEvent('keydown', {key:'z', ctrlKey:true, bubbles:true}));
-  action('cancel').click();
-  check(!dialog() && editor().value === before && revision() === savedBefore, 'cancel preserves revision');
-  const roles = open();
-  for (const i of [0,1,3]) edit(roles[i], 'info', 'change');
-  edit(roles[5], 'skip', 'change');
-  action('fill').click();
-  check(roles.map(o => o.value).join() === 'info,info,numeric,info,numeric,skip', 'remaining measurements');
-  apply();
+  writeParams(data.params_after);
   const selected = editor().value;
   check(!revision() && !Object.hasOwn(params(), 'representation') && !builds.length && saves.length === 1,
     'one local edit without sending the input');
@@ -136,13 +112,11 @@ def _select(layout):
     check(editor().value === selected, 'undo manual edit');
   }
   const saved = await saveGraph();
-  open();
-  apply();
-  check(revision() === saved && editor().value === selected, 'no-op does not rewrite a revision');
+  check(await saveGraph() === saved && editor().value === selected, 'resaving preserves the revision');
   const capsule = await build();
-  check(!JSON.stringify(saves).includes('9007199254740993') && !JSON.stringify(builds).includes('local-only') &&
-    JSON.parse(builds[0].inputs).csv1 === data.text, 'file stays local until build, exact frozen bytes');
-  await observe({savedBefore, saved, capsule, zh, en, sample, selected:params()});
+  check(!JSON.stringify(saves).includes('9007199254740993') && builds.length === 1 &&
+    builds[0].binding_sha256 && !builds[0].inputs && !Object.keys(builds[0].files).length, 'bound files only');
+  await observe({savedBefore, saved, capsule, selected:params()});
 """
 
 
@@ -159,8 +133,8 @@ def test_column_selection_and_replay(runtime, official_library, live_studio, lay
     features = [labels[i] for i in (2, 4)]
     params = dict(source['params'], info_columns=_record(info)[:-2], columns=_record(features)[:-2])
     assert seen['selected'] == params
-    with _alice(live_studio[3]) as api:
-        binding = dict(library_id='operon-seed', library_version='2.7.1', operator_id='operon-seed.read_table')
+    with _alice(live_studio[3], tmp_path) as api:
+        binding = dict(library_id='operonsi-seed', library_version='2.7.1', operator_id='operonsi-seed.read_table')
         details, = api('discover', **binding)['operator_descriptions']
         assert binding.items() <= details.items()
         help_text = details['parameter_help']
@@ -177,7 +151,7 @@ def test_column_selection_and_replay(runtime, official_library, live_studio, lay
     interpreter.verify_record(record, graph, operators)
     assert result['run_id'] == record['run_id'] and record['status'] == 'succeeded'
     assert record['revision'] == seen['saved'] and record['capsule_id'] == seen['capsule']
-    assert record['retain_forms'] and record['result'] == {} and raw == {'csv1': source['text']}
+    assert record['retain_forms'] and record['result'] == {} and raw == {'source1': source['text']}
     (meta, _), = operators.values()
     assert runtime_declaration().items() <= meta.items()
     assert graph['nodes'][0]['params'] == params
@@ -194,43 +168,31 @@ def test_column_selection_and_replay(runtime, official_library, live_studio, lay
         expected=expected, hints=help_text, seen=seen, record=record)).decode())
 
 
-MANUAL = PICKER + r"""
-  edit(raw(), 'id,a,b,c,team,name\n001,2,3,4,G,X\n');
-  read();
+MANUAL = READER + r"""
+  await read('id,a,b,c,team,name\n001,2,3,4,G,X\n');
   edit(param('format'), 'csv_header');
   edit(param('columns'), ' "b", a ');
   edit(param('info_columns'), 'team, id');
   edit(param('representation'), 'counts');
   const initial = editor().value, saved = await saveGraph();
-  const existing = open();
-  check(existing.map(el => el.value).join() === 'info,numeric,numeric,skip,info,skip', 'manual roles');
-  apply();
   check(editor().value === initial && revision() === saved, 'keep manual quoting and order');
-  const changed = open();
-  edit(changed[3], 'numeric', 'change');
-  edit(changed[5], 'info', 'change');
-  apply();
-  check(params().columns === 'b,a,c' && params().info_columns === 'team,id,name' &&
-    params().representation === 'counts', 'append only new columns and retain count confirmation');
+  edit(param('columns'), 'b,a,c');
+  edit(param('info_columns'), 'team,id,name');
+  check(params().representation === 'counts', 'retain explicit count confirmation');
   const keep = editor().value;
-  for (const choice of open()) edit(choice, 'skip', 'change');
-  check(action('apply').disabled && dialog().innerText.includes('至少'), 'require a measurement');
-  edit(fields()[4], 'numeric', 'change');
-  apply();
-  check(params().columns === 'team' && !Object.hasOwn(params(), 'info_columns'), 'unset empty annotations');
+  control('[data-unset="info_columns"]').click();
+  check(!Object.hasOwn(params(), 'info_columns'), 'unset annotations');
   menuAction('undo');
   node('n1').click();
   check(editor().value === keep, 'undo unset');
   control('.canvas-advanced summary').click();
   edit(editor(), '{"columns":');
   editor().dispatchEvent(new win.Event('change', {bubbles:true}));
-  check(button().disabled && note().includes('JSON') && c('save').disabled, 'lock during JSON editing');
-  button().click();
-  check(!dialog() && editor().value === '{"columns":', 'draft preserved');
+  check(param('columns').disabled && c('save').disabled && editor().value === '{"columns":', 'draft preserved');
   control('[data-discard-params]').click();
-  check(editor().value === keep && enabled(button()), 'discard resets controls');
+  check(editor().value === keep && enabled(param('columns')), 'discard resets controls');
   edit(param('format'), 'json');
-  check(button().disabled && note().includes('JSON') && enabled(param('info_columns')), 'manual JSON mode');
+  check(c('save').disabled && !raw().validity.valid && enabled(param('info_columns')), 'CSV conflicts with JSON');
   edit(param('format'), 'csv_header');
   const savedAfter = await saveGraph(), capsule = await build();
   await observe({saved, savedAfter, capsule});
@@ -238,10 +200,10 @@ MANUAL = PICKER + r"""
 
 
 @pytest.mark.parametrize('live_studio', [MANUAL], indirect=True, ids=['manual-order'])
-def test_manual_order_and_json_draft(runtime, official_library, live_studio, record_property):
+def test_manual_order_and_json_draft(runtime, official_library, live_studio, tmp_path, record_property):
     seen = live_studio[0].get(timeout=50)
     assert 'capsule' in seen, seen
-    with _alice(live_studio[3]) as api:
+    with _alice(live_studio[3], tmp_path) as api:
         previous, = api('show', revision=seen['saved'])['graph']['nodes']
         assert previous['params']['columns'] == ' "b", a ' and previous['params']['info_columns'] == 'team, id'
         record = api('run', capsule=seen['capsule'], retain_forms=True)
@@ -253,110 +215,69 @@ def test_manual_order_and_json_draft(runtime, official_library, live_studio, rec
     record_property('manual_order', validation.canonical(dict(seen=seen, record=record, acceptance=False)).decode())
 
 
-INVALID = PICKER + r"""
-  read();
+INVALID = READER + r"""
+  await read();
   edit(param('format'), 'csv_header');
-  const rejected = [];
-  function reject(key, reason) {
-    const before = editor().value;
-    check(enabled(button()), 'editable before ' + key);
-    button().click();
-    check(!dialog() && note().includes(reason) && before === editor().value &&
-      enabled(param('columns')) && enabled(param('info_columns')), 'reject ' + key + ' — ' + note());
-    rejected.push(key);
+  edit(param('columns'), 'x');
+  edit(param('info_columns'), 'id');
+  const before = editor().value, path = raw().value, rejected = [];
+  for (const invalid of ['x.tsv', 'x.json', 'x.mtx', 'a.txt', 'no-extension', 'table.csv.zip']) {
+    edit(raw(), invalid);
+    check(!raw().validity.valid && c('build').disabled && c('save').disabled && editor().value === before,
+      'reject mismatched extension ' + invalid);
+    raw().dispatchEvent(new win.KeyboardEvent('keydown', {key:'Escape',bubbles:true}));
+    check(raw().value === path && raw().validity.valid && !c('save').disabled, 'restore original binding');
+    rejected.push(invalid);
   }
-  for (const [key, value, reason] of [
-    ['duplicate', 'id,id\n1,2', '唯一'], ['empty', 'id,\n1,2', '非空'],
-    ['spaces', 'id, x\n1,2', '空白'], ['unclosed', '"id,x\n1,2', '闭合'],
-    ['trailing', '"id"x,y\n1,2', '分隔符'], ['header-only', 'id,x\n', '数据'],
-    ['length', 'id,x\n1,2,3\n', '列数'], ['blank-row', 'x\n\n1', '空行'],
-    ['long', 'a'.repeat(513) + '\n1', '过长'], ['wide', 'x,'.repeat(256) + 'y\n1', '256']
-  ]) {
-    node('input.csv1').click();
-    edit(raw(), value);
-    node('n1').click();
-    reject(key, reason);
-  }
-  node('input.csv1').click();
-  edit(raw(), 'id,missing_code,x\n001,NA,2\n');
-  node('n1').click();
   check(!enabled(param('column_names')), 'hide unused names for a header');
   edit(param('format'), 'csv_no_header');
-  edit(param('column_names'), 'id,code,x');
+  edit(param('column_names'), 'id,x');
   edit(param('format'), 'csv_header');
   check(enabled(param('column_names')), 'allow stale names to be unset');
-  reject('names-with-header', 'column_names');
-  edit(param('format'), 'tsv_no_header');
-  reject('wrong-separator', '列数');
   control('[data-unset="column_names"]').click();
-  edit(param('format'), 'csv_header');
-  for (const [key, value] of [['missing','not_found'], ['repeat','x,x'], ['empty-selection',''],
-      ['extra-record','id\nx'], ['quote','"x']]) {
-    edit(param('columns'), value);
-    reject(key, key === 'quote' ? '闭合' : key === 'empty-selection' || key === 'extra-record' ? '列表' : '列名');
-  }
-  edit(param('columns'), 'x');
-  edit(param('info_columns'), 'x');
-  reject('overlap', '重复');
-  edit(param('info_columns'), 'missing_code');
-  reject('reserved', '冲突');
-  edit(param('info_columns'), 'id');
-  const choices = open();
-  check(choices[1].options[2].disabled && !choices[1].options[1].disabled, 'reserved only for annotations');
-  action('cancel').click();
-  check(!saves.length && !builds.length, 'nothing sent');
+  check(!enabled(param('column_names')) && !saves.length && !builds.length, 'no file contents sent');
   await observe({rejected, params:params()});
 """
 
 
 @pytest.mark.parametrize('live_studio', [INVALID], indirect=True, ids=['invalid'])
-def test_unavailable_previews_preserve_parameters(official_library, live_studio, record_property):
+def test_invalid_file_names_preserve_parameters(official_library, live_studio, record_property):
     seen = live_studio[0].get(timeout=50)
-    assert 'rejected' in seen and len(set(seen['rejected'])) == 19, seen
+    assert 'rejected' in seen and len(set(seen['rejected'])) == 6, seen
     assert seen['params'] == dict(format='csv_header', columns='x', info_columns='id')
-    record_property('manual_fallback', json.dumps(seen))
+    record_property('invalid_paths', json.dumps(seen))
 
 
-SWITCH = PICKER + r"""
-  addInput();
-  let release;
-  const file = new win.File(['late'], 'slow.csv');
-  file.arrayBuffer = () => new Promise(done => { release = done; });
-  upload(file);
-  read();
+SWITCH = READER + r"""
+  await read();
   edit(param('format'), 'csv_header');
-  edit(port('text'), 'input.csv2', 'change');
-  check(button().disabled && note().includes('读取'), 'pending connected file');
-  release(new TextEncoder().encode('id,x\n001,3\n').buffer);
-  await wait('new input arrives while inspecting reader', () => enabled(button()));
-  const second = open();
-  check(second.map(choice => choice.getAttribute('aria-label')).join() === 'id,x', 'second input names');
-  edit(second[0], 'info', 'change');
-  edit(second[1], 'numeric', 'change');
-  apply();
-  edit(port('text'), 'input.csv1', 'change');
-  button().click();
-  check(!dialog() && note().includes('缺失') && params().columns === 'x', 'switch leaves manual choices intact');
-  control('[data-unset="columns"]').click();
-  control('[data-unset="info_columns"]').click();
-  const first = open();
-  check(first.map(choice => choice.getAttribute('aria-label')).join() === '门店,金额', 'use connected file only');
-  edit(first[0], 'info', 'change');
-  edit(first[1], 'numeric', 'change');
-  action('cancel').click();
-  edit(port('text'), '', 'change');
-  check(!dialog() && button().disabled && note().includes('连接'), 'disconnect');
-  node('input.csv1').click();
-  edit(raw(), '');
+  edit(param('columns'), 'z');
+  edit(param('info_columns'), 'private');
+  const previous = raw().value, config = editor().value;
+  await observe({lease:'server'});
+  await selectServer(control('[data-server-input]'), 'columns.csv');
+  check(raw().value === 'columns.csv' && !control('[data-input-text]') && !c('inspector').innerText.includes('001,2'),
+    'select without reading contents in browser');
+  check(editor().value === config && !node('input.source2'), 'reuse existing edge');
+  menuAction('undo');
   node('n1').click();
-  edit(port('text'), 'input.csv1', 'change');
-  check(button().disabled && note().includes('文件'), 'empty input');
-  op('table.group').click();
-  check(!button() && !dialog(), 'other readers use their own controls');
+  check(raw().value === previous && editor().value === config, 'undo file change');
+  menuAction('redo');
+  node('n1').click();
+  check(raw().value === 'columns.csv' && editor().value === config, 'redo file change');
+  await bindPath('', 'text');
+  check(!raw().value && c('build').disabled, 'unbound readers cannot build');
   await observe({saves, builds});
 """
 
 
 @pytest.mark.parametrize('live_studio', [SWITCH], indirect=True, ids=['switch'])
-def test_column_preview_follows_connected_input(official_library, live_studio):
-    assert live_studio[0].get(timeout=45) == dict(saves=[], builds=[])
+def test_column_parameters_follow_connected_input(official_library, live_studio, tmp_path):
+    from operonsi.analysis import Workspace
+    from test_analysis_files import put
+    observed, resume, accounts, _ = live_studio
+    assert observed.get(timeout=45) == {'lease': 'server'}
+    ws = Workspace(accounts.data_root, accounts._peer_account('alice'), root=tmp_path)
+    put(ws, 'columns.csv', b'private,z\n001,2\n')
+    resume.set()
+    assert observed.get(timeout=45) == dict(saves=[], builds=[])

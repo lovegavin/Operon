@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace Operon.Desktop;
+namespace OperonSI.Desktop;
 
 // The installer normally rewrites shortcuts during an upgrade. If a version
 // directory was removed manually, the old .lnk can still point at the deleted
@@ -19,9 +19,9 @@ internal static class ShortcutRepair
             "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar");
         var links = new[]
         {
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Operon Studio.lnk"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Operon", "Operon Studio.lnk"),
-            Path.Combine(pinned, "Operon Studio.lnk"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "OperonSI Studio.lnk"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "OperonSI", "OperonSI Studio.lnk"),
+            Path.Combine(pinned, "OperonSI Studio.lnk"),
         };
         foreach (var link in links)
         {
@@ -51,7 +51,7 @@ internal static class ShortcutRepair
                 shortcut.Arguments = "--profile-dir \"" + profile + "\"";
                 shortcut.WorkingDirectory = Path.GetDirectoryName(executable) ?? root;
                 shortcut.IconLocation = executable + ",0";
-                shortcut.Description = "Operon Studio";
+                shortcut.Description = "OperonSI Studio";
                 shortcut.Save();
             }
             finally { Marshal.FinalReleaseComObject(shortcut); }

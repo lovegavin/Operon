@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from operon.environment_install import _pip_install_plan
+from operonsi.environment_install import _pip_install_plan
 
 
 ESMFOLD = {

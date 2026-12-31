@@ -69,16 +69,16 @@ def main(argv=None) -> int:
         notes.append(json.dumps(entry, ensure_ascii=False))
         print(json.dumps(entry, ensure_ascii=False))
 
-    for leftover in (r"C:\OperonTrial\cli-done.txt",):
+    for leftover in (r"C:\OperonSITrial\cli-done.txt",):
         Path(leftover).unlink(missing_ok=True)
     console = subprocess.Popen(
-        ["cmd.exe", "/c", "start", "Operon CLI trial", "powershell.exe", "-NoExit", "-ExecutionPolicy", "Bypass",
+        ["cmd.exe", "/c", "start", "OperonSI CLI trial", "powershell.exe", "-NoExit", "-ExecutionPolicy", "Bypass",
          "-File", str(ROOT / "scripts" / "demo_cli.ps1")],
         cwd=str(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     note("demo-console-started")
 
-    done = Path(r"C:\OperonTrial\cli-done.txt")
+    done = Path(r"C:\OperonSITrial\cli-done.txt")
     deadline = time.time() + 600
     while time.time() < deadline and not done.is_file():
         time.sleep(2)
@@ -86,7 +86,7 @@ def main(argv=None) -> int:
     note("demo-finished", ok=demo_ok)
     time.sleep(3)
 
-    generated = Path(r"C:\OperonTrial\cli-evidence")
+    generated = Path(r"C:\OperonSITrial\cli-evidence")
     if generated.is_dir():
         target = evidence / "transcript"
         if target.exists():
@@ -112,8 +112,8 @@ def main(argv=None) -> int:
         f"- finished_at: {now()}",
         f"- demo console: scripts/demo_cli.ps1 (clean installs + CLI walkthrough)",
         "- driver code archived under code/ (demo + recorder + installer)",
-        f"- Windows root: C:\\OperonTrial\\root-40-cli",
-        f"- Linux root: ~/operon-40-cli (ssh -p 2222 gavin@localhost)",
+        f"- Windows root: C:\\OperonSITrial\\root-40-cli",
+        f"- Linux root: ~/operonsi-40-cli (ssh -p 2222 gavin@localhost)",
         f"- recording: {summary.get('frames')} frames, {summary.get('duration_seconds')}s, gif sha256 {summary.get('gif_sha256')}",
         "",
         "## Steps",

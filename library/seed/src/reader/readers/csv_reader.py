@@ -18,8 +18,7 @@ Label rules accepted:
                       independent of ``columns``.
     {name: pos, ...}  explicit mapping
 
-A missing dim entry defaults to ``auto``. Duplicate labels are
-disambiguated by appending ``#<position>``.
+See docs/protocol/operator.md for label and annotation checks.
 
 Column selection
 ----------------
@@ -49,18 +48,18 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 
 from src.core import Form, ReaderError
 from src.core.numeric import compact_numeric
 from src.reader.base import Reader
+from src.reader.readers._delimited import numeric_values, read_fields, row_labels
 from src.reader.readers._encoder import get_encoder
 from src.reader.readers._labels import unique_labels
 
 
 class CsvReader(Reader):
     """Reader for .csv files."""
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'csv_reader.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -151,7 +150,7 @@ class CsvReader(Reader):
                     f"non-empty string, got {info_key!r}"
                 )
 
-        df = pd.read_csv(path, header=0 if has_header else None, sep=sep)
+        df = read_fields(path, sep, has_header)
         if df.shape[0] == 0:
             raise ReaderError(
                 f"CSV reader: file has zero data rows: {path}"
@@ -213,10 +212,7 @@ class CsvReader(Reader):
                             f"(file has {df.shape[1]} columns)"
                         )
                     label_cols_to_drop.add(k)
-                    values = df.iloc[:, k].astype(str).tolist()
-                    extracted[row_dim] = unique_labels(
-                        values, row_dim, "csv"
-                    )
+                    extracted[row_dim] = row_labels(df.iloc[:, k].tolist())
                 elif dim_name == row_dim:
                     extracted[row_dim] = {
                         str(k): int(v) for k, v in rule.items()
@@ -247,6 +243,8 @@ class CsvReader(Reader):
                     f"consumed as a label column; cannot also declare "
                     f"it as an info column"
                 )
+            if info_key in {"missing_code", "encoders"}:
+                raise ReaderError(f"Conflicting annotation name {info_key!r}")
             if info_key in info_extracted:
                 raise ReaderError(
                     f"CSV reader: info field '{info_key}' is declared "
@@ -290,13 +288,8 @@ class CsvReader(Reader):
         cols_data = []
         for old_idx in keep:
             col = df.iloc[:, old_idx]
-            numeric = True
-            try:
-                values = col.to_numpy(dtype=np.float64)
-            except (ValueError, TypeError):
-                numeric = False
-
-            if numeric:
+            values = numeric_values(col)
+            if values is not None:
                 cols_data.append(values)
                 continue
 

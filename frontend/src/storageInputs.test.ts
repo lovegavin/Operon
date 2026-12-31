@@ -17,7 +17,7 @@ describe('saved configured file selections', () => {
     const source = selectStorageInput(previous, ref, catalog);
     expect(source.path).toBe('storage://data%20%231/%E8%B5%84%E6%96%99/100%25%20%23.csv');
     expect(source.path).toBe(storageInputPath(ref));
-    expect(source.storage_ref).toEqual({...ref, format: 'operon.storage-input', schema_version: 1});
+    expect(source.storage_ref).toEqual({...ref, format: 'operonsi.storage-input', schema_version: 1});
     expect(source.location).toBeUndefined();
     expect(source.args).toEqual({delimiter: ','});
     expect(source.dims).toEqual(previous.dims);

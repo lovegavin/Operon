@@ -13,10 +13,10 @@ import pytest
 from asset_payloads import install_zips, pinned_zip
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from operon.assets.canonical import canonical_bytes
-from operon.assets.errors import AssetError
-from operon.assets.manifest import Keyring, verify_manifest
-from operon.assets.plan import (
+from operonsi.assets.canonical import canonical_bytes
+from operonsi.assets.errors import AssetError
+from operonsi.assets.manifest import Keyring, verify_manifest
+from operonsi.assets.plan import (
     STATUS_MISMATCH,
     STATUS_MISSING,
     STATUS_READY,
@@ -245,7 +245,7 @@ def test_legacy_catalog_consistency_flags_drift():
 # Operator-authored plans (one asset plan, authored next to the operator)
 # ---------------------------------------------------------------------------
 def _author_plan(operator="pkg.demo", asset_id="weights-a", version="1.0.0", digest=None):
-    from operon.assets.plan import build_operator_plan
+    from operonsi.assets.plan import build_operator_plan
 
     sha = digest or _sha(f"{operator}:{asset_id}")
     return build_operator_plan(operator, [{
@@ -256,10 +256,10 @@ def _author_plan(operator="pkg.demo", asset_id="weights-a", version="1.0.0", dig
 
 
 def test_operator_plan_carries_urls_and_prepares_without_manifest(tmp_path):
-    from operon.assets.plan import prepare_authored_plan
-    from operon.assets.store import AssetStore
+    from operonsi.assets.plan import prepare_authored_plan
+    from operonsi.assets.store import AssetStore
 
-    from operon.assets.plan import build_operator_plan
+    from operonsi.assets.plan import build_operator_plan
 
     plan = build_operator_plan("pkg.demo", [pinned_zip(_author_plan()["entries"][0])])
     assert validate_plan(plan)["source"] == {"type": "operator", "operator": "pkg.demo"}
@@ -283,7 +283,7 @@ def test_operator_plan_carries_urls_and_prepares_without_manifest(tmp_path):
 
 
 def test_operator_plan_rejects_non_http_addresses():
-    from operon.assets.plan import build_operator_plan
+    from operonsi.assets.plan import build_operator_plan
 
     with pytest.raises(AssetError) as caught:
         build_operator_plan("pkg.demo", [{
@@ -295,7 +295,7 @@ def test_operator_plan_rejects_non_http_addresses():
 
 
 def test_import_operator_plans_from_capsule(tmp_path):
-    from operon.assets.plan import import_operator_plans
+    from operonsi.assets.plan import import_operator_plans
 
     capsule = tmp_path / "capsule"
     for operator, asset_id in (("pkg.one", "weights-a"), ("pkg.two", "weights-b")):
@@ -310,7 +310,7 @@ def test_import_operator_plans_from_capsule(tmp_path):
 
 
 def test_import_operator_plans_rejects_conflicting_checksums(tmp_path):
-    from operon.assets.plan import import_operator_plans
+    from operonsi.assets.plan import import_operator_plans
 
     capsule = tmp_path / "capsule"
     first = capsule / "operators" / "pkg.one" / "asset-plan.json"
@@ -360,7 +360,7 @@ def test_list_plans_ignores_non_plan_json_files(tmp_path):
 
 
 def test_prepare_requires_verified_indexed_artifacts(tmp_path):
-    from operon.assets.store import AssetStore
+    from operonsi.assets.store import AssetStore
 
     manifest, _ = _manifest([pinned_zip(e) for e in _entries()])
     plan = _plan(manifest)
@@ -464,7 +464,7 @@ def test_check_legacy_catalog_requires_a_document():
 
 
 def test_host_platform_returns_only_manifest_tags(monkeypatch):
-    from operon.assets import plan as plan_module
+    from operonsi.assets import plan as plan_module
 
     monkeypatch.setattr(plan_module.platform, "machine", lambda: "AMD64")
     monkeypatch.setattr(plan_module.sys, "platform", "win32")
@@ -483,7 +483,7 @@ def test_host_platform_returns_only_manifest_tags(monkeypatch):
 
 
 def test_verification_report_degrades_unregistered_hash():
-    from operon.assets.plan import verification_report
+    from operonsi.assets.plan import verification_report
 
     plan = _author_plan()  # single entry "weights-a", hash present
     plan["entries"][0]["sha256"] = "a" * 64
@@ -499,7 +499,7 @@ def test_verification_report_degrades_unregistered_hash():
 
 
 def test_verification_report_ready_when_registry_matches():
-    from operon.assets.plan import verification_report
+    from operonsi.assets.plan import verification_report
 
     digest = "c" * 64
     plan = _author_plan(digest=digest)
@@ -509,7 +509,7 @@ def test_verification_report_ready_when_registry_matches():
 
 
 def test_sources_read_legacy_type_alias_and_write_kind():
-    from operon.assets.plan import build_operator_plan
+    from operonsi.assets.plan import build_operator_plan
 
     base = dict(_author_plan()["entries"][0])
     base["sources"] = [{"type": "http", "url": "https://example.invalid/a.zip", "sha256": "d" * 64}]
@@ -527,7 +527,7 @@ def test_sources_read_legacy_type_alias_and_write_kind():
 
 
 def test_sources_kind_and_type_must_agree_and_mode_is_checked():
-    from operon.assets.plan import AssetError, build_operator_plan
+    from operonsi.assets.plan import AssetError, build_operator_plan
 
     base = dict(_author_plan()["entries"][0])
     base["sources"] = [
@@ -547,8 +547,8 @@ def test_sources_kind_and_type_must_agree_and_mode_is_checked():
 
 
 def test_operator_plan_allows_unresolved_sha_and_size(tmp_path):
-    from operon.assets.install import install_plan
-    from operon.assets.plan import build_operator_plan, verification_report
+    from operonsi.assets.install import install_plan
+    from operonsi.assets.plan import build_operator_plan, verification_report
 
     entry = {
         "id": "weights.demo", "version": "1", "kind": "resource",

@@ -80,23 +80,22 @@ def _parse_ascii(text: str) -> tuple[np.ndarray, np.ndarray, str]:
 
 
 def _merge(vertices: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    keys = np.round(vertices, 9)
     lookup: dict[tuple, int] = {}
     unique_rows = []
     indices = []
-    for row in keys:
+    for row in vertices:
         key = (float(row[0]), float(row[1]), float(row[2]))
         position = lookup.get(key)
         if position is None:
             position = len(unique_rows)
             lookup[key] = position
-            unique_rows.append((float(row[0]), float(row[1]), float(row[2])))
+            unique_rows.append(key)
         indices.append(position)
     return np.asarray(unique_rows, dtype=np.float64), np.asarray(indices, dtype=np.int64)
 
 
 class StlReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """Parse a binary or ASCII STL mesh into an element x field table."""
     parameters_file = 'stl_reader.StlReader.parameters.json'
     definition = {
@@ -141,8 +140,10 @@ class StlReader(Reader):
             raise ReaderError(f"STL reader: cannot read {path}: {exc}") from exc
         if not raw:
             raise ReaderError("STL reader: file is empty")
-        merge_vertices = bool(args.get("merge_vertices", True))
-        max_faces = int(args.get("max_faces") or 1000000)
+        merge_vertices = args.get("merge_vertices", True)
+        max_faces = args.get("max_faces", 1000000)
+        if type(max_faces) is not int or max_faces < 1 or not isinstance(merge_vertices, bool):
+            raise ReaderError("STL reader: expected boolean merge_vertices and positive integer max_faces")
         count = _binary_count(raw)
         if count is not None:
             if count > max_faces:
@@ -166,10 +167,12 @@ class StlReader(Reader):
             fmt = "ascii"
         if faces.shape[0] == 0:
             raise ReaderError("STL reader: no facets found")
+        if not np.isfinite(vertices).all():
+            raise ReaderError("STL reader: non-finite vertex coordinates")
         if merge_vertices:
             unique, indices = _merge(vertices)
         else:
-            unique = np.round(vertices, 9)
+            unique = vertices
             indices = np.arange(vertices.shape[0], dtype=np.int64)
         faces = indices[faces.reshape(-1)].reshape(-1, 3)
         n_vertices = unique.shape[0]

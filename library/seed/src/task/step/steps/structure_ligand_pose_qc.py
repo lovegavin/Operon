@@ -97,7 +97,7 @@ def run_posebusters(protein_text: str, ligand_text: str, *, config: str = "dock"
 
 
 class StructureLigandPoseQcStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_ligand_pose_qc.StructureLigandPoseQcStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

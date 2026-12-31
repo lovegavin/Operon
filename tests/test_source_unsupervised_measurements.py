@@ -1,6 +1,7 @@
 """Direct comparisons for original numeric wrappers, scoped by docs/protocol/operator.md."""
 
 from copy import deepcopy
+import csv
 from importlib import import_module
 from importlib.metadata import version
 from inspect import signature
@@ -73,6 +74,18 @@ def _fixture(name, case):
             rows[i][j] = np.nan
     if case == "single":
         keys, rows = keys[:1], rows[:1]
+    if case == "iris":
+        from field_observations import BASE
+
+        spec = json.loads((BASE / "expected.json").read_bytes())["iris"]
+        path = BASE / spec["file"]
+        assert _sha(path) == spec["sha256"]
+        with path.open(encoding="ascii", newline="") as stream:
+            records = [row for row in csv.reader(stream) if row]
+        assert len(records) == 150 and all(len(row) == 5 for row in records)
+        rows = [list(map(float, row[:4])) for row in records]
+        keys = [f"iris-{i:03d}" for i in range(len(records))]
+        features = spec["fields"][:4]
     form = _matrix(rows, keys, "feature", features, case == "transposed")
     _, prefix, settings = METHODS[name]
     options = dict(settings)
@@ -103,6 +116,9 @@ def _direct_inputs(name, rows, options):
     kwargs = dict(options)
     if name == "mds":
         kwargs.update(n_init=1, max_iter=300)
+        if "metric_mds" in signature(constructor).parameters:
+            kwargs["metric_mds"] = kwargs.pop("metric")
+            kwargs["metric"] = "euclidean"
     if name == "tsne":
         kwargs["init"] = "pca"
     if name == "quantile_transform":
@@ -144,6 +160,7 @@ def _cluster(name, fitted, x, options):
         if name == "optics":
             unreachable = np.isinf(fitted.reachability_)
             summary.update(options, max_eps=None, cluster_method="xi", infinite_reachability=int(unreachable.sum()),
+                           infinite_core_distances=int(np.isinf(fitted.core_distances_).sum()),
                            ordering=fitted.ordering_.tolist())
             reach = np.where(unreachable, np.nan, fitted.reachability_)
             values = np.column_stack((labels, reach, fitted.core_distances_))
@@ -186,7 +203,7 @@ def _predict(name, model, x, options, case, keys, features):
 
 
 @pytest.mark.parametrize("name", METHODS)
-@pytest.mark.parametrize("case", CASES)
+@pytest.mark.parametrize("case", (*CASES, "iris"))
 def test_original_numeric_wrappers_against_direct_calls(name, case, record_property):
     step, proof = _source(name)
     form, rows, keys, features, params, options = _fixture(name, case)
@@ -197,20 +214,17 @@ def test_original_numeric_wrappers_against_direct_calls(name, case, record_prope
                   limitations="Synthetic numeric matrix. The wrapper drops the sample annotation. "
                               "The nonempty columns use the full column mean for NaN. "
                               "Coordinates and label numbers are compared only within a given environment.")
+    if case == "iris":
+        from field_observations import BASE
+
+        spec = json.loads((BASE / "expected.json").read_bytes())["iris"]
+        config.update(provenance=dict(source="UCI Iris, Bezdek", sha256=spec["sha256"], doi=spec["doi"],
+                                      units=spec["units"], selection="all four measurements, 150 rows in file order"),
+                      limitations="Direct wrapper comparison only. Labels and coordinates apply to this fit. "
+                                  "No assessment of species recovery. Sample annotation is dropped.")
     ctx = _Context(**deepcopy(params))
     model = constructor(**kwargs)
-    try:
-        expected, summary = _predict(name, model, x, options, case, keys, features)
-    except ValueError as direct:
-        # Some releases assign the boolean setting to metric_mds and use metric for a distance.
-        if name != "mds" or "metric_mds" not in signature(constructor).parameters or "'metric'" not in str(direct):
-            raise
-        with pytest.raises(ValueError, match="metric") as observed:
-            step.run(ctx, [form])
-        assert str(direct) == str(observed.value) and not ctx and _snapshot(form) == before
-        _record(record_property, proof, **config, conclusion="incompatible",
-                reference_error=str(direct), observed_error=str(observed.value))
-        return
+    expected, summary = _predict(name, model, x, options, case, keys, features)
     step.run(ctx, [form])
     assert list(ctx) == ["measured"] and before == _snapshot(form)
     output = _snapshot(ctx["measured"])
@@ -243,7 +257,7 @@ def test_original_numeric_wrappers_require_axes_and_multiple_samples(name, recor
 
 
 def test_original_bounded_optics_distinguishes_infinite_core_and_missing_reachability(record_property):
-    """Record the original representation separately from the finite comparisons."""
+    """Check both radius-limited distance columns and their separate summary counts."""
     from sklearn.cluster import OPTICS
 
     form, rows, keys, _, params, options = _fixture("optics", "ordered")
@@ -264,22 +278,18 @@ def test_original_bounded_optics_distinguishes_infinite_core_and_missing_reachab
     flags = np.isposinf(expected)
     assert 0 < flags[:, 1].sum() < len(keys) and 0 < flags[:, 2].sum() < len(keys)
     assert np.array_equal(np.isnan(result.data[:, 1]), flags[:, 1])
-    assert np.array_equal(np.isposinf(result.data[:, 2]), flags[:, 2])
+    assert np.array_equal(np.isnan(result.data), flags)
+    assert step.export(ctx)["infinite_core_distances"] == flags[:, 2].sum()
+    assert step.export(ctx)["infinite_reachability"] == flags[:, 1].sum()
     error = float(np.max(np.abs(expected[~flags] - result.data[~flags])))
     assert error <= FORM_ATOL
-    with pytest.raises(ValueError, match="Out of range"):
-        json.dumps(output, allow_nan=False)
-
-    def encode_nonfinite(values):
-        return [[None if np.isnan(x) else "+inf" if np.isposinf(x) else float(x) for x in r] for r in values]
-
-    output["data"] = encode_nonfinite(result.data)
-    _record(record_property, proof, case="bounded_radius", conclusion="nonfinite_output",
+    json.dumps(output, allow_nan=False)
+    _record(record_property, proof, case="bounded_radius", conclusion="matched",
             inputs=[before], parameters=params, reference="sklearn.cluster.OPTICS", reference_options=options,
-            expected=encode_nonfinite(expected), output=output, observed_metrics=step.export(ctx),
-            metric="max_abs_finite_cells", deviation=error, tolerance=FORM_ATOL,
+            expected=np.where(flags, None, expected).tolist(), output=output, observed_metrics=step.export(ctx),
+            metric="max_abs_finite_cells_and_exact_null_locations", deviation=error, tolerance=FORM_ATOL,
             missing_reachability=[k for k, flag in zip(keys, flags[:, 1], strict=True) if flag],
             infinite_core=[k for k, flag in zip(keys, flags[:, 2], strict=True) if flag],
-            strict_json_serializable=False, nonfinite_encoding={"positive_infinity": "+inf", "missing": None},
-            limitations="One bounded-radius example. The source replaces infinite reachability with NaN "
-                        "and leaves infinite core distances in its Form.")
+            strict_json_serializable=True,
+            limitations="Unreachable distances and missing cells both serialize to null. "
+                        "Separate counts remain in the summary for this bounded-radius example.")

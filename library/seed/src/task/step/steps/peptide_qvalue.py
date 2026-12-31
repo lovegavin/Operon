@@ -11,7 +11,7 @@ from ._ext_common import labels_in_order, make_form
 
 
 class PeptideQvalueStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'peptide_qvalue.PeptideQvalueStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

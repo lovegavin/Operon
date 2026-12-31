@@ -2,7 +2,7 @@
 
 import pytest
 
-from operon.libraries import fetch_library_assets, fetch_status, verify_library_assets
+from operonsi.libraries import fetch_library_assets, fetch_status, verify_library_assets
 from test_asset_install_cli import local_mirror
 from test_library_supply_routes import _installed
 from test_library_transfers import _serve

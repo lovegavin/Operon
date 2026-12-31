@@ -1,7 +1,7 @@
 param(
   [string]$DownloadsUrl = 'http://127.0.0.1:8765/downloads',
-  [string]$Work = 'C:\OperonTrial',
-  [string]$SshKey = "$env:USERPROFILE\.ssh\operon_trial",
+  [string]$Work = 'C:\OperonSITrial',
+  [string]$SshKey = "$env:USERPROFILE\.ssh\operonsi_trial",
   [int]$SshPort = 2222,
   [Parameter(Mandatory = $true)]
   [ValidateRange(1, [int]::MaxValue)]
@@ -16,9 +16,9 @@ function Step($text) {
   Start-Sleep -Seconds 2
 }
 function Show($text) { Write-Host $text; Start-Sleep -Seconds 1 }
-function OperonRun([string]$StdinFile, [string[]]$Arguments) {
-  $out = Join-Path $Work ("operon-{0}.out" -f [guid]::NewGuid().ToString('N').Substring(0,8))
-  $argv = @('/c', "`"$root\bin\operon.cmd`"") + $Arguments
+function OperonSIRun([string]$StdinFile, [string[]]$Arguments) {
+  $out = Join-Path $Work ("operonsi-{0}.out" -f [guid]::NewGuid().ToString('N').Substring(0,8))
+  $argv = @('/c', "`"$root\bin\operonsi.cmd`"") + $Arguments
   $proc = Start-Process -FilePath cmd.exe -ArgumentList $argv -RedirectStandardInput $StdinFile -RedirectStandardOutput $out -NoNewWindow -Wait -PassThru
   $text = Get-Content -LiteralPath $out -Raw
   Remove-Item -LiteralPath $out -Force
@@ -30,7 +30,7 @@ $listing = Invoke-RestMethod -Uri 'http://127.0.0.1:8765/api/downloads'
 $listing.files | ForEach-Object { Show ("{0}  {1} bytes  sha256={2}" -f $_.name, $_.bytes, $_.sha256) }
 
 Step '2/6 download Windows and Linux packages from the trial page'
-$dir = Join-Path $env:TEMP "operon-trial-$Build"
+$dir = Join-Path $env:TEMP "operonsi-trial-$Build"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $win = $listing.files | Where-Object { $_.platform -eq 'windows' } | Select-Object -First 1
 $lin = $listing.files | Where-Object { $_.platform -eq 'linux' } | Select-Object -First 1
@@ -52,11 +52,11 @@ Expand-Archive -LiteralPath $winPath -DestinationPath $pkg -Force
 Push-Location $pkg
 python "$pkg\scripts\install_server.py" install --install-root $root --source $winPath
 Pop-Location
-& "$root\bin\operon.cmd" version --json
+& "$root\bin\operonsi.cmd" version --json
 Show ("clean Windows root: {0}" -f $root)
 
 Step '4b/6 create the first owner account (recorded bootstrap)'
-$bootstrap = & "$root\bin\operon.cmd" account bootstrap --user admin --token-file "$root\data\root\bootstrap-token" 2>&1
+$bootstrap = & "$root\bin\operonsi.cmd" account bootstrap --user admin --token-file "$root\data\root\bootstrap-token" 2>&1
 $bootstrap | ForEach-Object { Write-Host $_ }
 $match = ($bootstrap | Select-String -Pattern 'One-time password:\s*(\S+)').Matches
 if ($match.Count -gt 0) {
@@ -65,7 +65,7 @@ if ($match.Count -gt 0) {
 }
 
 Step '4c/6 install the operator library from the shipped wheel (Windows)'
-$wheelName = 'operon_library-operon-seed-1.0.0-py3-none-any.whl'
+$wheelName = 'operonsi_library-operonsi-seed-1.0.0-py3-none-any.whl'
 $wheel = Join-Path $Work $wheelName
 $releaseWheel = Join-Path $ReleaseDir $wheelName
 if (-not (Test-Path -LiteralPath $releaseWheel -PathType Leaf)) { throw "Operator library wheel not found: $releaseWheel" }
@@ -75,13 +75,13 @@ $pwFile = Join-Path $Work 'pw.tmp'
 Set-Content -LiteralPath $pwFile -Value $pw -NoNewline
 $empty = Join-Path $Work 'empty.tmp'
 Set-Content -LiteralPath $empty -Value '' -NoNewline
-$login = OperonRun $pwFile @('login', '--user', 'admin', '--password-stdin', '--json')
+$login = OperonSIRun $pwFile @('login', '--user', 'admin', '--password-stdin', '--json')
 Show ("login rc={0} logged_in={1}" -f $login.rc, (($login.text | ConvertFrom-Json).logged_in))
-$issued = OperonRun $pwFile @('elevated', 'issue', '--purpose', 'library-installer.install', '--password-stdin', '--json')
+$issued = OperonSIRun $pwFile @('elevated', 'issue', '--purpose', 'library-installer.install', '--password-stdin', '--json')
 $ticket = ($issued.text | ConvertFrom-Json).token
-$install = OperonRun $empty @('--ticket', $ticket, '--json', 'library-installer', 'install', '--file', $wheel)
+$install = OperonSIRun $empty @('--ticket', $ticket, '--json', 'library-installer', 'install', '--file', $wheel)
 $doc = $install.text | ConvertFrom-Json
-$ops = OperonRun $empty @('--json', 'operator', 'list')
+$ops = OperonSIRun $empty @('--json', 'operator', 'list')
 $opCount = @(($ops.text | ConvertFrom-Json).operators).Count
 Show ("Windows library {0} {1} digest={2}; operators={3}" -f $doc.name, $doc.version, $doc.digest, $opCount)
 Remove-Item -LiteralPath $pwFile, $empty -Force
@@ -89,11 +89,11 @@ Remove-Item -LiteralPath $pwFile, $empty -Force
 Step '4d/6 install the same library on the Linux server (from scratch)'
 & scp -i $SshKey -P $SshPort -o StrictHostKeyChecking=no -o BatchMode=yes $wheel "gavin@localhost:/tmp/$wheelName"
 & scp -i $SshKey -P $SshPort -o StrictHostKeyChecking=no -o BatchMode=yes (Join-Path $PSScriptRoot 'install_seed_library.sh') "gavin@localhost:/tmp/install_seed_library.sh"
-& ssh -i $SshKey -p $SshPort -o StrictHostKeyChecking=no -o BatchMode=yes gavin@localhost "for i in 1 2 3 4 5; do [ -f /tmp/install_seed_library.sh ] && [ -f /tmp/$wheelName ] && break; sleep 1; done; bash /tmp/install_seed_library.sh ~/operon-$Build /tmp/$wheelName"
+& ssh -i $SshKey -p $SshPort -o StrictHostKeyChecking=no -o BatchMode=yes gavin@localhost "for i in 1 2 3 4 5; do [ -f /tmp/install_seed_library.sh ] && [ -f /tmp/$wheelName ] && break; sleep 1; done; bash /tmp/install_seed_library.sh ~/operonsi-$Build /tmp/$wheelName"
 
 Step '4e/6 SSH to the Linux server and install the Linux package'
 & scp -i $SshKey -P $SshPort -o StrictHostKeyChecking=no -o BatchMode=yes $linPath "gavin@localhost:/tmp/$($lin.name)"
-& ssh -i $SshKey -p $SshPort -o StrictHostKeyChecking=no -o BatchMode=yes gavin@localhost "rm -rf ~/operon-pkg-$Build ~/operon-$Build && mkdir -p ~/operon-pkg-$Build && tar xzf /tmp/$($lin.name) -C ~/operon-pkg-$Build --strip-components=1 && sh ~/operon-pkg-$Build/install.sh ~/operon-$Build && ~/operon-$Build/bin/operon version --json"
+& ssh -i $SshKey -p $SshPort -o StrictHostKeyChecking=no -o BatchMode=yes gavin@localhost "rm -rf ~/operonsi-pkg-$Build ~/operonsi-$Build && mkdir -p ~/operonsi-pkg-$Build && tar xzf /tmp/$($lin.name) -C ~/operonsi-pkg-$Build --strip-components=1 && sh ~/operonsi-pkg-$Build/install.sh ~/operonsi-$Build && ~/operonsi-$Build/bin/operonsi version --json"
 
 Step '5/6 start the installed Studio (Windows)'
 $rel = Join-Path $root "releases\$Build"

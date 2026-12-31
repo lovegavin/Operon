@@ -6,12 +6,12 @@ from threading import Event
 
 import pytest
 
-from operon import analysis, command_tasks
-from operon.accounts import Accounts
-from operon.analysis_queue import LocalQueue, work_once
-from operon.assets import plan as selections
-from operon.capsules import interpreter
-from operon.libraries import deploy_assets
+from operonsi import analysis, command_tasks
+from operonsi.accounts import Accounts
+from operonsi.analysis_queue import LocalQueue, work_once
+from operonsi.assets import plan as selections
+from operonsi.capsules import interpreter
+from operonsi.libraries import deploy_assets
 from test_analysis_delegation import pair
 
 

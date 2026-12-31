@@ -35,7 +35,7 @@ def contact_statistics(
 class InterfaceHotspotsStep(Step):
     """Rank interface residues by contact density and buried area."""
 
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'interface_hotspots.InterfaceHotspotsStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

@@ -109,7 +109,7 @@ def find_hits(sequence: str, expression: str) -> list[int]:
 class PrositeScanStep(Step):
     """Scan protein sequences for PROSITE-like patterns."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "prosite_scan.PrositeScanStep.parameters.json"
 
     definition = {

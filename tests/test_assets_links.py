@@ -6,8 +6,8 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from operon.assets.errors import AssetError
-from operon.assets.materialize import _materialize_link
+from operonsi.assets.errors import AssetError
+from operonsi.assets.materialize import _materialize_link
 
 
 def _digest(data: bytes) -> str:

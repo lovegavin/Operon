@@ -12,4 +12,4 @@ def test_missing_ssh_input_environment_explains_profile_recovery():
     assert unavailable_input("local") == "Input environment is unavailable: local"
     message = unavailable_input("fcfaf7ce647d400c829ea493e65ae4fd")
     assert "fcfaf7ce647d400c829ea493e65ae4fd" in message
-    assert "operon remote-status" in message
+    assert "operonsi remote-status" in message

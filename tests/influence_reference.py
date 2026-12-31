@@ -1,4 +1,4 @@
-"""Outside-Operon leave-one-out measurements for docs/protocol/operator.md."""
+"""Outside-OperonSI leave-one-out measurements for docs/protocol/operator.md."""
 
 from hashlib import sha256
 import json

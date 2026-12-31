@@ -7,9 +7,10 @@ import time
 
 import pytest
 
-from operon.accounts import Accounts
-from operon.analysis import Workspace, _graph_catalog, _publish
-from operon.capsules.exchange import unpack
+from operonsi.accounts import Accounts
+from operonsi.analysis import Workspace, _encode, _graph_catalog, _group_graph, _publish
+from operonsi.capsules import exchange, frozen
+from operonsi.capsules.exchange import unpack
 from historical_capsule import seed_250_plan
 from test_official_form_formats import _node
 from test_studio_analysis_live import live_studio, studio_chrome
@@ -32,7 +33,7 @@ FILES = r"""
     const field = c('transfer-file');
     return field?.type === 'file' && !locked(field) && (visible(field) || [...field.labels].some(visible));
   };
-  const mime = 'application/vnd.operon.capsule', prefix = 'data:' + mime + ';base64,';
+  const mime = 'application/vnd.operonsi.capsule', prefix = 'data:' + mime + ';base64,';
   const fromBase64 = data => Uint8Array.from(atob(data), ch => ch.charCodeAt(0));
   function drop(target, ...files) {
     const data = new win.DataTransfer();
@@ -42,14 +43,18 @@ FILES = r"""
       check(!target.dispatchEvent(event), 'prevent default file handling for ' + type);
     }
   }
-  function selectFile(content, filename) {
+  function selectFile(content, filename, rejected = false) {
     const field = c('transfer-file'), data = new win.DataTransfer();
     check(canPick(), 'enabled file input with visible picker');
     const type = filename.endsWith('.opcapsule') ? 'application/zip' : 'application/json';
     data.items.add(new win.File([content], filename, {type}));
     field.files = data.files;
     field.dispatchEvent(new win.Event('change', {bubbles:true}));
-    check(!c('review-note').textContent && visible(c('read-file')), 'new file is ready; old notice cleared');
+    if (rejected) {
+      check(c('review-note').textContent.includes('.opcapsule') && c('read-file').disabled, 'wrong file type blocked');
+    } else {
+      check(!c('review-note').textContent && visible(c('read-file')), 'new file is ready; old notice cleared');
+    }
   }
 """
 
@@ -61,18 +66,18 @@ PACKAGED_NOTES = CANVAS + r"""
     if (url === '/api/execute') commands.push(JSON.parse(init.body).command);
     return api(url, init);
   };
-  edit(raw(), 'spot,value\n001,7\n');
   function reader(source) {
-    op('operon-seed.read_table').click();
-    edit(port('text'), source, 'change');
+    op('operonsi-seed.read_table').click();
+    if (!node(source)) enterText('text', 'spot,value\n001,7\n');
+    else edit(port('text'), source, 'change');
     edit(param('format'), 'csv_header');
     edit(param('columns'), 'value');
     edit(param('info_columns'), 'spot');
   }
-  reader('input.csv1');
-  op('operon-seed.to_csv').click();
+  reader('input.source1');
+  op('operonsi-seed.to_csv').click();
   edit(port('form'), 'n1.form', 'change');
-  reader('input.csv1');
+  reader('input.source1');
   check(!Array.from(port('text').options).some(o => o.value === 'n2.csv'), 'no writer file as reader input');
   await saveGraph();
   await perform('build');
@@ -147,15 +152,26 @@ PACKAGED_NOTES = CANVAS + r"""
     }
     snapshots.push({stage, lang, capsule:plan.capsule_id, notes, evidence, sizes});
   }
-  const exported = await win.runQuery('analysis.export-capsule', {capsule});
-  const plan = JSON.parse(exported.files['plan.json'].content);
+  const exported = await win.runQuery('analysis.export-capsule', {capsule, compression_level:0});
+  const stored = fromBase64(exported.files['capsule.opcapsule'].content);
+  const header = new DataView(stored.buffer);
+  check(header.getUint16(8, true) === 0, 'uncompressed capsule');
+  const start = 30 + header.getUint16(26, true) + header.getUint16(28, true);
+  const plan = JSON.parse(new TextDecoder().decode(stored.slice(start, start + header.getUint32(22, true))));
   await snapshot('local', dialog, plan);
   c('download-plan').click();
   await wait('archive', () => links().length === 1);
   const archive = await (await win.fetch(links()[0].href)).arrayBuffer();
   c('close-review').click();
-  await workspacePage('profile');
-  edit(q('#lang'), 'en', 'change');
+  async function language(value) {
+    q('#profile-menu-toggle').click();
+    check(enabled(q('#menu-preferences')), 'personal preferences menu');
+    q('#menu-preferences').click();
+    await wait('language picker', () => enabled(q('#lang')));
+    edit(q('#lang'), value, 'change');
+    await wait('language changed', () => doc.documentElement.lang.startsWith(value));
+  }
+  await language('en');
   await workspacePage('canvas');
   async function inspect(content, name, readOnly = false) {
     c('open-capsule').click();
@@ -171,7 +187,7 @@ PACKAGED_NOTES = CANVAS + r"""
   await snapshot('archive', dialog, plan);
   c('close-review').click();
 
-  await inspect(JSON.stringify(historical), 'legacy.json', true);
+  await inspect(fromBase64(historicalFile), 'historical.opcapsule', true);
   await snapshot('legacy-inspect', dialog, historical);
   c('close-review').click();
   const entries = [plan, historical];
@@ -184,15 +200,15 @@ PACKAGED_NOTES = CANVAS + r"""
     incoming.capsule_id = 'cap_' + await digest(JSON.stringify(incoming.manifest));
     entries.push(incoming);
     const kind = JSON.parse(incoming.files[path.replace(/\.md$/, '.json')]).operator_id;
-    await inspect(JSON.stringify(incoming), kind + '.json');
+    check(variants[path].capsule_id === incoming.capsule_id, 'independent capsule identity ' + kind);
+    await inspect(fromBase64(variants[path].content), kind + '.opcapsule');
     await snapshot(kind + '-inspect', dialog, incoming);
     c('import-plan').click();
     await wait('import ' + kind, () => view('preview') && enabled(c('confirm-submit')));
     await snapshot(kind + '-imported', dialog, incoming);
     c('close-review').click();
   }
-  await workspacePage('profile');
-  edit(q('#lang'), 'zh', 'change');
+  await language('zh');
   await workspacePage('capsules');
   const detail = q('#capsule-detail');
   for (const entry of entries) {
@@ -217,7 +233,31 @@ def _packaged_notes(request):
     alice, = Accounts(root / 'data', root / 'secrets').list(only='alice')
     workspace = Workspace(root / 'data', alice)
     _publish(workspace.capsules / previous['capsule_id'] / 'plan.json', previous)
-    return 'const historical = ' + json.dumps(previous).replace('<', r'\u003c') + ';\n' + PACKAGED_NOTES
+    # Construct the same draft independently and package each single-note edit.
+    reader = dict(reader, inputs={'text': 'input.source1'})
+    graph.update(graph_id='branch', inputs={'source1': {'type': 'text'}},
+                 nodes=[dict(reader, id='n1'), dict(_node('to_csv', 'n1.form'), id='n2'),
+                        dict(reader, id='n3')], outputs={})
+    sources = {}
+    selected = _graph_catalog(graph, data=root / 'data', building=True, sources=sources)
+    for node in graph['nodes']:
+        ref = node['operator']
+        key = tuple(ref[k] for k in ('library_id', 'library_version', 'operator_id'))
+        params = selected[key][0]['parameters']
+        node['params'] = {**{k: v['default'] for k, v in params.items() if 'default' in v}, **node['params']}
+    plan = frozen.freeze(graph, {'source1': 'spot,value\n001,7\n'}, selected, sources=sources)
+    variants = {}
+    for path, text in plan['files'].items():
+        if not path.endswith('/operator.md'):
+            continue
+        lines = text.split('\n')
+        lines[4] = '说明 <em>原文</em> & ![图](./image.png) [更多](./more)'
+        files = {**plan['files'], path: '\n'.join(lines)}
+        manifest = frozen._manifest(files)
+        variant = dict(files=files, manifest=manifest, capsule_id=frozen._identity(manifest))
+        variants[path] = dict(capsule_id=variant['capsule_id'], content=exchange.attachment(_encode(variant))['content'])
+    data = dict(historical=previous, historicalFile=exchange.attachment(_encode(previous))['content'], variants=variants)
+    return 'const {historical,historicalFile,variants} = ' + json.dumps(data).replace('<', r'\u003c') + ';\n' + PACKAGED_NOTES
 
 
 @pytest.mark.parametrize("live_studio", [_packaged_notes], indirect=True, ids=["frozen-operator-notes"])
@@ -246,7 +286,7 @@ def test_studio_shows_only_packaged_operator_notes(official_library, live_studio
         name = json.loads(files[path.removesuffix('.md') + '.json'])['operator_id']
         assert stages[before:after + 1] == [name + '-inspect', name + '-imported']
         edited.add(name)
-    assert edited == {'operon-seed.read_table', 'operon-seed.to_csv'}
+    assert edited == {'operonsi-seed.read_table', 'operonsi-seed.to_csv'}
     for row in seen['snapshots']:
         plan = entries[row['capsule']]
         assert 'cap_' + _digest(plan['manifest']) == plan['capsule_id'] == row['capsule']
@@ -265,23 +305,23 @@ def test_studio_shows_only_packaged_operator_notes(official_library, live_studio
         if not names:
             continue
         assert len(nodes) == 3
-        readers = [n for n in nodes if n['operator']['operator_id'] == 'operon-seed.read_table']
+        readers = [n for n in nodes if n['operator']['operator_id'] == 'operonsi-seed.read_table']
         assert [n['params']['info_columns'] for n in readers] == ['spot', 'spot']
         for path, entry in row['notes'].items():
             text = plan['files'][path]
             # A CSV round trip alone does not establish the spatial meaning of this column.
             assert '| `spot` |' not in text and 'info.spot' not in text
             assert '| `missing_code` | - |' in text
-            if entry['operator'] == 'operon-seed.to_csv':
+            if entry['operator'] == 'operonsi-seed.to_csv':
                 assert '| `transform` | - |' in text and 'CSV omits' in text
             assert len(text.encode()) == entry['bytes']
             assert sha256(text.encode()).hexdigest() == entry['sha256'] == plan['manifest'][path]
     record_property('studio_packaged_notes', json.dumps(dict(
-        **_studio_source(live_studio[3]), wheel=official_library[1]['sha256'], **seen), ensure_ascii=False))
+        **_studio_source(live_studio[3], tmp_path), wheel=official_library[1]['sha256'], **seen), ensure_ascii=False))
 
 
 EXCHANGE = SETUP + r"""
-  q('.workflow-node[data-node="input.csv1"]').click();
+  q('.workflow-node[data-node="input.source1"]').click();
   edit(inspector('[data-input-text]'), """ + json.dumps(CSV) + r""");
 """ + CHART + BUILD + FILES + r"""
   const list = () => Array.from(c('job-list').querySelectorAll('[data-run]'), row => row.dataset.run);
@@ -339,7 +379,7 @@ EXCHANGE = SETUP + r"""
   await wait('two separate downloads', () => view('export') && links().length === 2);
   const plan = await download(capsule), reference = await download(first), urls = links().map(a => a.href);
   check(before === plan && list().join() === first && calls('export-capsule').every(call =>
-    call.args.format === 'operon' && call.args.capsule === capsule), 'unchanged capsule after running');
+    call.args.format === 'operonsi' && call.args.capsule === capsule), 'unchanged capsule after running');
   press('close-review');
   await logout();
   check(!dialog.open && !dialog.textContent && !list().length &&
@@ -350,11 +390,15 @@ EXCHANGE = SETUP + r"""
     'no inherited graph, jobs or results');
 
   const draft = 'bob_draft', raw = '草稿字段,数值\n只在浏览器中,31\n';
+  doc.getElementById('canvas-details').click();
   edit(c('graph-id'), draft);
-  c('palette').querySelector('[data-add-input]').click();
-  edit(inspector('[data-input-text]'), raw);
+  doc.getElementById('canvas-details').click();
+  check(!c('palette').querySelector('[data-add-input]') && !q('.workflow-node'), 'choose a reader first');
   operator('table.group').click();
-  edit(inspector('[data-connection="csv"]'), 'input.csv1');
+  inspector('[data-reader-port="csv"] [data-reader-text]').click();
+  edit(inspector('[data-input-text]'), raw);
+  q('.workflow-node[data-node="n1"]').click();
+  check(inspector('[data-connection="csv"]').value === 'input.source1', 'reader port attached');
   edit(inspector('[data-param="group"]'), '草稿字段');
   const node = id => q('.workflow-node[data-node="' + id + '"]');
   function keptDraft() {
@@ -362,8 +406,8 @@ EXCHANGE = SETUP + r"""
       c('submit').disabled && c('build').disabled && !node('n2'), 'draft still unsaved');
     node('n1').click();
     check(inspector('[data-param="group"]').value === '草稿字段' &&
-      inspector('[data-connection="csv"]').value === 'input.csv1', 'draft binding intact');
-    node('input.csv1').click();
+      inspector('[data-connection="csv"]').value === 'input.source1', 'draft binding intact');
+    node('input.source1').click();
     check(inspector('[data-input-text]').value === raw, 'draft input intact');
   }
   function pick(content, filename) {
@@ -381,10 +425,9 @@ EXCHANGE = SETUP + r"""
       'no plans or stale file selection');
   }
   await browseEmpty();
-  pick(new Uint8Array([255]), 'plan.json');
-  await wait('UTF-8 rejection', () => retryFile() && c('review-note').innerText.includes('UTF-8'));
-  check(!calls('inspect-capsule').length, 'invalid UTF-8 stays local');
-  pick(reference, 'plan.json');
+  selectFile(reference, 'plan.json', true);
+  check(!calls('inspect-capsule').length, 'plain JSON stays local');
+  pick(reference, 'plan.opcapsule');
   await wait('wrong document rejected', retryFile);
   check(calls('inspect-capsule').length === 1 && !c('import-plan') && !choices().length,
     'reference cannot serve as plan');
@@ -575,11 +618,11 @@ BROWSE = SETUP + CHART + BUILD + FILES + r"""
     'one invalid plan reported alongside runnable plans');
 
   await reopen();
-  selectFile('{}', 'invalid.json');
+  selectFile('{}', 'invalid.opcapsule');
   press('read-file');
   await wait('invalid file unlocks all choices', () => loaded() && choices().every(visible) &&
     canPick() && visible(c('read-file')) && c('review-note').innerText);
-  check(c('transfer-file').files[0].name === 'invalid.json' && !c('import-plan'), 'failed choice is retryable');
+  check(c('transfer-file').files[0].name === 'invalid.opcapsule' && !c('import-plan'), 'failed choice is retryable');
   select();
   const previewGate = hold('preview'), second = other().dataset.frozen;
   other().click();
@@ -620,7 +663,7 @@ def test_canvas_browse_serializes_file_and_saved_plans(live_studio, tmp_path, re
     assert prepared.get("lease") == "prepared", prepared
     actor, = accounts.list(only="alice")
     workspace = Workspace(tmp_path / "data", actor)
-    second = workspace.build(prepared["saved"], json.dumps({"csv1": CSV}))["capsule_id"]
+    second = workspace.build(prepared["saved"], json.dumps({"source1": CSV}))["capsule_id"]
     assert second != prepared["capsule"]
     (workspace.capsules / ("cap_" + "0" * 64)).mkdir()
     before = workspace.list()
@@ -780,8 +823,7 @@ VERIFICATION = SETUP + CHART + BUILD + FILES + r"""
   press('close-review');
   press('open-capsule');
   const area = c('capsule-drop');
-  check(visible(area) && c('transfer-file').accept.includes('.opcapsule') &&
-    c('transfer-file').accept.includes('.json'), 'archive and legacy file support');
+  check(visible(area) && c('transfer-file').accept === '.opcapsule', 'archive-only file picker');
   const file = new win.File([blob], 'first.opcapsule');
   const local = () => !calls('inspect-capsule').length && !calls('import-capsule').length &&
     !calls('submit').length && !calls('run').length;
@@ -789,7 +831,7 @@ VERIFICATION = SETUP + CHART + BUILD + FILES + r"""
   check(canPick() && visible(c('read-file')) && local(), 'one file selected locally');
   for (const files of [
       [file,file], [new win.File([], 'empty.opcapsule')], [new win.File(['{}'], 'other.txt')],
-      [new win.File([new Uint8Array(9*1024*1024+1)], 'huge.opcapsule')],
+      [new win.File(['{}'], 'plan.json')],
       [new win.File([new Uint8Array(8*1024*1024+1)], 'huge.json')]]) {
     drop(area, ...files);
     check(c('read-file').disabled && c('review-note').innerText && local(), 'reject bad drop locally');
@@ -820,26 +862,39 @@ VERIFICATION = SETUP + CHART + BUILD + FILES + r"""
     detached.querySelector('.frozen-json').textContent === previewText &&
     detached.querySelector('[data-conclusion="fail"]').textContent === '未通过', 'plain text and distinct failure label');
   press('close-review');
-  // The public JSON export remains readable by the same picker.
-  const legacy = (await win.runQuery('analysis.export-capsule', {capsule})).files['plan.json'].content;
+  const exported = await win.runQuery('analysis.export-capsule', {capsule});
+  check(Object.keys(exported.files).join() === 'capsule.opcapsule', 'default export is a single archive');
   press('open-capsule');
-  selectFile(legacy, 'plan.json');
+  const large = await (await fetch(prefix + largeArchive.content)).blob();
+  check(large.size === largeArchive.bytes && large.size > 9 * 1024 * 1024, 'above former archive limit');
+  drop(c('capsule-drop'), new win.File([large], 'large.opcapsule'));
   press('read-file');
-  await wait('legacy', () => view('inspect') && visible(c('import-plan')));
-  check(dialog.innerText.includes(capsule) && !calls('import-capsule').length && !calls('submit').length &&
-    !calls('run').length && calls('inspect-capsule').length === 3 + noteDefects.length +
-    Object.keys(validationDefects).length, 'legacy review is read only');
+  await wait('large archive', () => view('inspect') && visible(c('import-plan')));
+  check(dialog.innerText.includes(largeArchive.capsule_id) && !calls('import-capsule').length &&
+    !calls('submit').length && !calls('run').length && calls('inspect-capsule').length ===
+    3 + noteDefects.length + Object.keys(validationDefects).length, 'large archive inspection is read only');
   await observe({capsule, saved, rejected: defects.length, rejectedNoteReplies:noteDefects.length,
     rejectedValidationReplies:Object.keys(validationDefects),
-    bytes:blob.size, filename:link.download});
+    bytes:blob.size, filename:link.download, largeBytes:large.size, largeCapsule:largeArchive.capsule_id});
 """
 
 
-@pytest.mark.parametrize("live_studio", [VERIFICATION], indirect=True, ids=["binary-integrity"])
-def test_studio_capsule_download_integrity_drop_limits_and_legacy_review(live_studio, tmp_path, record_property):
+def _verification(request):
+    graph = _group_graph("group", "value")
+    sources = {}
+    catalog = _graph_catalog(graph, data=request.getfixturevalue("tmp_path") / "data", building=True, sources=sources)
+    csv = "group,value,unused\n" + ("A,2," + ("0123456789" * 1024) + "\n") * 1024
+    plan = frozen.freeze(graph, {"csv": csv}, catalog, sources=sources)
+    archive = dict(exchange.attachment(_encode(plan), 0), capsule_id=plan["capsule_id"])
+    return 'const largeArchive = ' + json.dumps(archive) + ';\n' + VERIFICATION
+
+
+@pytest.mark.parametrize("live_studio", [_verification], indirect=True, ids=["binary-integrity"])
+def test_studio_capsule_download_integrity_archive_only_and_large_file(live_studio, tmp_path, record_property):
     seen = live_studio[0].get(timeout=45)
     assert "filename" in seen, seen
     assert seen["filename"] == seen["capsule"] + ".opcapsule" and seen["rejected"] == 6
+    assert seen["largeBytes"] > 9 << 20 and seen["largeCapsule"] != seen["capsule"]
     assert seen["rejectedNoteReplies"] == 6
     assert set(seen["rejectedValidationReplies"]) == {
         "length", "digest", "body", "missing", "partial", "swapped", "implementation", "declaration",

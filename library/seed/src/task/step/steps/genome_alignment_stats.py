@@ -84,7 +84,7 @@ class GenomeAlignmentStatsStep(Step):
         value_dim = str(params.get("value_dim", "value"))
         out_name = str(params.get("output", "stats"))
 
-        temporary = Path(tempfile.mkdtemp(prefix="operon_genome_align_"))
+        temporary = Path(tempfile.mkdtemp(prefix="operonsi_genome_align_"))
         try:
             query_path = temporary / "query.fasta"
             reference_path = temporary / "reference.fasta"

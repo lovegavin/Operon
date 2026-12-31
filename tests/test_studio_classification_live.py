@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from operon.capsules import frozen, interpreter, validation
-from operon.libraries import install_library
+from operonsi.capsules import frozen, interpreter, validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_classification_library as library
 from scripts.build_operator_runtime import runtime_declaration
@@ -28,14 +28,14 @@ def scores_root(official_library, tmp_path):
 
 SCORES = DRIVER + r"""
   const choose = key => q('#canvas-sources [data-source="' + key + '"]').click();
-  edit(raw(), RAW_LABELS);
   choose('reader');
-  op('operon-seed.read_table').click();
-  edit(port('text'), 'input.csv1', 'change');
+  op('operonsi-seed.read_table').click();
+  enterText('text', RAW_LABELS);
+  edit(port('text'), 'input.source1', 'change');
   edit(param('format'), 'csv_header');
   edit(param('info_columns'), 'sid');
   choose('compute');
-  edit(c('search'), 'operon-classification');
+  edit(c('search'), 'operonsi-classification');
   const items = [...c('palette').querySelectorAll('button[data-operator]')];
   check(items.length === 7 && items.every(enabled), 'all seven class metrics selectable');
   const catalog = items.map(item => [item.dataset.library,item.dataset.version,item.dataset.operator]);
@@ -47,7 +47,7 @@ SCORES = DRIVER + r"""
   const details = {};
   for (const language of ['zh', 'en']) {
     if (q('#lang').value !== language) {
-      await workspacePage('profile');
+      await workspacePage('preferences');
       edit(q('#lang'), language, 'change');
       await workspacePage('canvas');
       await wait('translated positive label selection', () => enabled(param('positive_label')));
@@ -60,7 +60,7 @@ SCORES = DRIVER + r"""
   edit(c('search'), '');
   await wait('writer category', () => enabled(q('#canvas-sources [data-source="writer"]')));
   choose('writer');
-  op('operon-seed.to_csv').click();
+  op('operonsi-seed.to_csv').click();
   edit(port('form'), 'n2.form', 'change');
   edit(output('csv'), 'curve');
   const saved = await saveGraph();

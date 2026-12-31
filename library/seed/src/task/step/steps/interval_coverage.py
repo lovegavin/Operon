@@ -21,7 +21,7 @@ _STAT_LABELS = (
 class IntervalCoverageStep(Step):
     """Summarise how much of each feature class is covered by intervals."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "interval_coverage.parameters.json"
 
     definition = {

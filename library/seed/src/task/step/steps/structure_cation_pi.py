@@ -59,7 +59,7 @@ def cation_pi_bonds(
 
 
 class StructureCationPiStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_cation_pi.StructureCationPiStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

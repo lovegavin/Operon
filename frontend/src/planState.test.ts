@@ -26,7 +26,7 @@ describe('frozen desktop plan operations', () => {
     expect(() => recordSubmission(plan, emptyBinding(), 'bad')).toThrow();
   });
   it('keeps imported manifests separate from the canvas and preserves authoring sidecars', () => {
-    const request = {kind: 'authoring-v2', workflow: {format: 'operon.workflow'}, parameters: {values: {a: 3}}, inputs: {data: {path: 'file'}}};
+    const request = {kind: 'authoring-v2', workflow: {format: 'operonsi.workflow'}, parameters: {values: {a: 3}}, inputs: {data: {path: 'file'}}};
     expect(parsePlanFile(JSON.stringify(request)).compile).toEqual(request);
     expect(parsePlanFile(JSON.stringify({plan: samplePlan(), binding: sampleBinding()})).binding).toEqual(sampleBinding());
     expect(() => parsePlanFile('{}')).toThrow();

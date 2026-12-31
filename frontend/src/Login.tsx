@@ -42,8 +42,8 @@ export function LoginPage({onSuccess}: {onSuccess: () => void}) {
   return (
     <div className="boot-state" role="status" aria-live="polite">
       <div className="brand-mark" aria-hidden />
-      <h1>Operon</h1>
-      <p>{t('请输入 Operon 账户的用户名和密码以连接本地工作台。')}</p>
+      <h1>OperonSI</h1>
+      <p>{t('请输入 OperonSI 账户的用户名和密码以连接本地工作台。')}</p>
       <form onSubmit={submit} style={{display: 'grid', gap: '10px', width: 'min(360px, calc(100vw - 48px))'}}>
         <input
           name="username" autoComplete="username" placeholder={t('用户名')} value={username}

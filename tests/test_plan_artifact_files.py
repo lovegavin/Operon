@@ -8,10 +8,10 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from operon.bytecode import io_path
-from operon.contracts.base import ContractError
-from operon.engine.artifacts import ArtifactCommitter
-from operon.engine.contracts import EngineError, ResourceRequest
+from operonsi.bytecode import io_path
+from operonsi.contracts.base import ContractError
+from operonsi.engine.artifacts import ArtifactCommitter
+from operonsi.engine.contracts import EngineError, ResourceRequest
 from test_plan_results import owned
 
 
@@ -170,7 +170,7 @@ def test_unregistered_neighbor_files_never_appear_or_open(owned):
 
 
 def test_http_scope_strict_queries_and_active_formats_are_attachments(owned, tmp_path):
-    from operon.headless import create_headless_app
+    from operonsi.headless import create_headless_app
     from src.web.service import Settings
     artifact, path = publish(owned, content=b'<svg onload="alert(1)"/>', name='unsafe.svg')
     file_id = selector(owned, artifact)
@@ -181,7 +181,7 @@ def test_http_scope_strict_queries_and_active_formats_are_attachments(owned, tmp
     base = f'/api/v1/plans/run-a/artifacts/{artifact}/files'
     with TestClient(app, base_url='http://127.0.0.1') as client:
         assert client.get(base).status_code == 403
-        token = client.post('/api/agent/connect', headers={'X-Operon-Bridge': app.state.bridge.secret},
+        token = client.post('/api/agent/connect', headers={'X-OperonSI-Bridge': app.state.bridge.secret},
             json={'name': 'Artifact reads', 'scopes': ['context']}).json()['token']
         client.headers['Authorization'] = 'Bearer ' + token
         assert client.get(base).status_code == 200
@@ -195,9 +195,9 @@ def test_http_scope_strict_queries_and_active_formats_are_attachments(owned, tmp
 
 
 def test_artifact_rpc_uses_strict_ownership_checked_normal_lane(owned):
-    from operon.pool_service import PoolControlServer
-    from operon.engine.admission_limits import PrincipalLimiter
-    from operon.engine.control import ControlError
+    from operonsi.pool_service import PoolControlServer
+    from operonsi.engine.admission_limits import PrincipalLimiter
+    from operonsi.engine.control import ControlError
     artifact, _ = publish(owned)
     server = PoolControlServer.__new__(PoolControlServer)
     server.pool, server.token = owned.pool, 'test-token'

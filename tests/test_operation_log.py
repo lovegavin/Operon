@@ -6,7 +6,7 @@ import copy
 
 import pytest
 
-from operon import operation_log
+from operonsi import operation_log
 
 
 def _empty(**overrides):

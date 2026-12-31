@@ -16,7 +16,7 @@ import zipfile
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from operon.platforms import supported_systems
+from operonsi.platforms import supported_systems
 
 
 def windows_descriptors(manifest):
@@ -58,10 +58,10 @@ def build_runtime(source, destination, root, *, wheelhouse=None, offline=False, 
         'import importlib.metadata as m,json; print(json.dumps([d.metadata["Name"].lower() for d in m.distributions()]))'], text=True))
     if set(installed) - allowed:
         raise ValueError('The source interpreter must be clean: ' + ', '.join(sorted(set(installed) - allowed)))
-    # This copy is now managed by Operon's release builder, not the uv store.
+    # This copy is now managed by OperonSI's release builder, not the uv store.
     shutil.copytree(source, destination, ignore=shutil.ignore_patterns('__pycache__', '*.pyc', 'EXTERNALLY-MANAGED'))
-    shutil.copy2(root / 'scripts/bundled_paths.pth', destination / 'Lib/site-packages/00_operon_paths.pth')
-    shutil.copy2(root / 'scripts/bundled_imports.py', destination / 'Lib/_operon_paths.py')
+    shutil.copy2(root / 'scripts/bundled_paths.pth', destination / 'Lib/site-packages/00_operonsi_paths.pth')
+    shutil.copy2(root / 'scripts/bundled_imports.py', destination / 'Lib/_operonsi_paths.py')
     # python-build-standalone's bootstrap pip can retain a direct_url pointing
     # at its CI build directory. Keep the archive hash, not a dead file URL.
     bootstrap_archives = []
@@ -79,13 +79,13 @@ def build_runtime(source, destination, root, *, wheelhouse=None, offline=False, 
     subprocess.run([python, '-I', '-m', 'ensurepip', '--upgrade'], check=True)
     config = tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))
     if with_library_seed or mode == 'analysis':
-        manifest = json.loads((root / 'library/seed/operon/builtin_packages.json').read_text(encoding='utf-8'))
+        manifest = json.loads((root / 'library/seed/operonsi/builtin_packages.json').read_text(encoding='utf-8'))
     else:
         manifest = {'packages': []}
     specs, descriptors = runtime_requirements(
         config['project'], manifest, mode, build_requires=config['build-system']['requires'],
     )
-    requested = destination / 'operon-requirements.txt'
+    requested = destination / 'operonsi-requirements.txt'
     requested.write_text('\n'.join(specs) + '\n', encoding='utf-8')
     wheel_options = ['--find-links', str(Path(wheelhouse).resolve())] if wheelhouse else []
     if offline:
@@ -100,8 +100,8 @@ def build_runtime(source, destination, root, *, wheelhouse=None, offline=False, 
     subprocess.run([python, '-I', '-m', 'pip', 'install', '--disable-pip-version-check', *wheel_options,
                     '-c', root / 'constraints-py311-windows.txt', '-r', requested], check=True)
     # Install SDK metadata/code from a wheel without a local direct_url.json or
-    # path-bearing console launcher. Operators can then require operon-studio.
-    with tempfile.TemporaryDirectory(prefix='operon-wheel-') as temporary:
+    # path-bearing console launcher. Operators can then require operonsi-studio.
+    with tempfile.TemporaryDirectory(prefix='operonsi-wheel-') as temporary:
         # The default build creates an sdist, then builds the wheel from its
         # fresh extraction. A wheel built directly in the checkout can retain
         # deleted modules from an older setuptools build/lib directory.
@@ -114,8 +114,8 @@ def build_runtime(source, destination, root, *, wheelhouse=None, offline=False, 
             archive.extractall(destination / 'Lib/site-packages')
         if with_library_seed:
             # Explicit legacy layout: a separately versioned seed inside the
-            # runtime. Operon 5.0.0 ships no bundled library by default; users
-            # import operon-library-v0.0.0.zip instead.
+            # runtime. OperonSI 5.0.0 ships no bundled library by default; users
+            # import operonsi-library-v0.0.0.zip instead.
             library = (root / 'library').resolve()
             cache = (library / 'build').resolve()
             if cache.parent != library or not cache.is_relative_to(root.resolve()):
@@ -124,14 +124,14 @@ def build_runtime(source, destination, root, *, wheelhouse=None, offline=False, 
                 shutil.rmtree(cache)
             subprocess.run([python, '-I', '-m', 'build', '--wheel', '--no-isolation',
                             '--outdir', temporary, library], check=True)
-            seed = next(Path(temporary).glob('operon_builtin_library-*.whl'))
+            seed = next(Path(temporary).glob('operonsi_builtin_library-*.whl'))
             with zipfile.ZipFile(seed) as archive:
                 archive.extractall(destination / 'Lib/site-packages')
     subprocess.run([python, '-I', '-m', 'pip', 'check'], check=True)
     versions = json.loads(subprocess.check_output([python, '-I', '-c',
         'import importlib.metadata as m,json; print(json.dumps({d.metadata["Name"]:d.version for d in m.distributions()}))'], text=True))
-    (destination / 'operon-lock.txt').write_text('\n'.join(f'{k}=={v}' for k, v in sorted(versions.items()))+'\n', encoding='utf-8')
-    from operon.runtime import CORE_MODULES
+    (destination / 'operonsi-lock.txt').write_text('\n'.join(f'{k}=={v}' for k, v in sorted(versions.items()))+'\n', encoding='utf-8')
+    from operonsi.runtime import CORE_MODULES
     imports = sorted(set(CORE_MODULES) | {'mcp'} | {i for d in descriptors for i in d.get('dependency_imports', [])})
     subprocess.run([python, '-I', '-c', 'import importlib; ' + '; '.join(f'importlib.import_module({name!r})' for name in imports)], check=True)
     # Entry-point launchers contain absolute build paths. Studio and the SDK use
@@ -157,7 +157,7 @@ def build_runtime(source, destination, root, *, wheelhouse=None, offline=False, 
     subprocess.run([python, '-I', '-m', 'compileall', '-q', '-f',
                     '-x', r'torch[\\/]testing[\\/]_internal[\\/]py312_intrinsics\.py$',
                     '--invalidation-mode', 'unchecked-hash', '-s', str(destination), str(destination / 'Lib')], check=True)
-    info = {'schema_version': 1, 'product': 'operon', 'mode': mode, 'application_version': project['version'],
+    info = {'schema_version': 1, 'product': 'operonsi', 'mode': mode, 'application_version': project['version'],
             'python_version': '.'.join(map(str, probe[0])),
             'platform': 'windows-x86_64', 'provider': 'astral-sh/python-build-standalone',
             'bootstrap_archives': bootstrap_archives,
@@ -165,7 +165,7 @@ def build_runtime(source, destination, root, *, wheelhouse=None, offline=False, 
             'external_extensions': sorted(d['id'] for p in manifest['packages'] for d in p['descriptors']
                                           if d['id'] not in {item['id'] for item in descriptors}),
             'requirements_sha256': hashlib.sha256(requested.read_bytes()).hexdigest(), 'distributions': versions}
-    (destination / 'operon-runtime.json').write_text(json.dumps(info, indent=2)+'\n', encoding='utf-8')
+    (destination / 'operonsi-runtime.json').write_text(json.dumps(info, indent=2)+'\n', encoding='utf-8')
     return info
 
 

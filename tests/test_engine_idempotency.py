@@ -4,11 +4,11 @@ import threading
 
 import pytest
 
-from operon.engine.contracts import IdempotencyConflictError, ResourceRequest
-from operon.engine.coordinator import Coordinator
-from operon.engine.executor import ExecutionResult
-from operon.engine.facade import EngineRuntime
-from operon.engine.state import StateStore
+from operonsi.engine.contracts import IdempotencyConflictError, ResourceRequest
+from operonsi.engine.coordinator import Coordinator
+from operonsi.engine.executor import ExecutionResult
+from operonsi.engine.facade import EngineRuntime
+from operonsi.engine.state import StateStore
 
 
 class FakeExecutor:

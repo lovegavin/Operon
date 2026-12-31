@@ -11,6 +11,20 @@ def _field(value):
             and not any(c in value for c in "\t\r\n\x00\ufeff"))
 
 
+def _table(ids, fields, info, axes, prefix):
+    # Numbered annotations retain the original TSV column positions, even after axis reordering.
+    extras = [name for name in axes if name.startswith(prefix) and name[len(prefix):].isascii()
+              and name[len(prefix):].isdecimal()]
+    first = len(fields) + 2
+    expected = [f"{prefix}{i}" for i in range(first, first + len(extras))]
+    if set(extras) != set(expected):
+        raise ValueError("Incomplete TSV annotations")
+    columns = [info[name] for name in fields + expected]
+    if any(not isinstance(v, str) or any(c in v for c in "\t\r\n\x00\ufeff") for col in columns for v in col):
+        raise ValueError("Invalid TSV annotation")
+    return "".join("\t".join(row) + "\n" for row in zip(ids, *columns, strict=True))
+
+
 def run(inputs, params):
     form = inputs["form"]
     if not isinstance(form, dict) or form.get("dims") != ["sample", "feature"]:
@@ -50,9 +64,10 @@ def run(inputs, params):
     fields = [k for k in ("feature_name", "feature_type") if k in axes.get("feature", [])]
     if fields == ["feature_type"]:
         raise ValueError("A feature type requires a feature name")
-    columns = [ids] + [info[k] for k in fields]
-    if not all(_field(v) for column in columns for v in column):
-        raise ValueError("Expected nonempty text feature fields without tabs or newlines")
+    if not all(_field(v) for v in ids):
+        raise ValueError("Expected nonempty text feature IDs without tabs or newlines")
+    features = _table(ids, fields, info, axes.get("feature", []), "feature_column_")
+    barcodes = _table(codes, [], info, axes["sample"] if key == "barcode" else [], "barcode_column_")
     entries = []
     for j, row in enumerate(data, 1):
         if not isinstance(row, list) or len(row) != genes:
@@ -64,5 +79,4 @@ def run(inputs, params):
                 entries.append(f"{i} {j} {int(value)}\n")
     header = f"%%MatrixMarket matrix coordinate integer general\n{genes} {samples} {len(entries)}\n"
     return {"matrix": header + "".join(entries),
-            "features": "".join("\t".join(line) + "\n" for line in zip(*columns)),
-            "barcodes": "".join(code + "\n" for code in codes)}
+            "features": features, "barcodes": barcodes}

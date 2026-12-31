@@ -8,9 +8,9 @@ import ssl
 import httpx
 import pytest
 
-from operon import mcp_server
-from operon.accounts import Accounts
-from operon.assets import blob_store
+from operonsi import mcp_server
+from operonsi.accounts import Accounts
+from operonsi.assets import blob_store
 from src.web.v0 import create_app
 from sales_library import RUNTIME, asset_bytes
 from scripts.build_operator_runtime import FILENAME

@@ -8,12 +8,12 @@ from src.core import StepError
 from src.task.context import Context
 from src.task.step.base import Step
 
-from ._ext_common import reorder
+from ._observed_values import observed_matrix
 from ._stats20_common import scalar_form
 
 
 class MardiaTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Mardia's multivariate normality tests.
 
     Matches ``psych::mardia``: with centered data ``X`` and covariance
@@ -63,7 +63,7 @@ class MardiaTestStep(Step):
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         out_name = ctx.step_params.get("output", self.name)
-        data = reorder(form, sample_dim, feature_dim)
+        data = observed_matrix(form, sample_dim, feature_dim, "mardia_test")
         keep = np.all(np.isfinite(data), axis=1)
         data = data[keep]
         n, p = data.shape
@@ -71,13 +71,14 @@ class MardiaTestStep(Step):
             raise StepError("mardia_test: at least two features are required")
         if n <= p + 1:
             raise StepError("mardia_test: need more complete samples than features")
-        centered = data - data.mean(axis=0, keepdims=True)
-        covariance = np.cov(centered, rowvar=False, ddof=1)
-        try:
-            inverse = np.linalg.inv(covariance)
-        except np.linalg.LinAlgError as exc:
-            raise StepError("mardia_test: covariance matrix is singular") from exc
-        d_matrix = centered @ inverse @ centered.T
+        scale = np.max(np.abs(data), axis=0)
+        scaled = data / np.where(scale > 0, scale, 1.)
+        centered = scaled - scaled.mean(axis=0)
+        if np.linalg.matrix_rank(centered) < p:
+            raise StepError("mardia_test: covariance matrix is singular")
+        # The sample covariance uses n-1. Projecting avoids forming its inverse.
+        basis = np.linalg.qr(centered, mode="reduced")[0]
+        d_matrix = (n-1) * (basis @ basis.T)
         b1p = float(np.sum(d_matrix ** 3) / n ** 2)
         b2p = float(np.sum(np.diag(d_matrix) ** 2) / n)
         chi_df = p * (p + 1) * (p + 2) / 6.0
@@ -97,7 +98,7 @@ class MardiaTestStep(Step):
             "b1p", "b2p", "skew", "small_skew", "p_skew", "p_small",
             "kurtosis", "p_kurt", "chi_df", "n_samples", "n_features",
         ]
-        out = scalar_form(values, names, "mardia_test")
+        out = scalar_form(values, names, "mardia_test", dtype=np.float64)
         out.info.update({"method": "mardia", "complete_cases": int(n)})
         ctx[out_name] = out
         self._export_data = dict(zip(names, values))

@@ -2,9 +2,9 @@
 from copy import deepcopy
 import json
 
-from operon.packages import bundled_state
-from operon.registry import build_routes
-from operon_sdk.protocol import catalog_entry
+from operonsi.packages import bundled_state
+from operonsi.registry import build_routes
+from operonsi_sdk.protocol import catalog_entry
 
 
 def route_fixture(tmp_path):

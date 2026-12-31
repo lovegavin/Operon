@@ -4,11 +4,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.cluster import host
-from operon.cluster.host import HostControllerEndpoint, stopped_attempt_proof
-from operon.engine.artifacts import ArtifactCommitter
-from operon.engine.fs import atomic_json
-from operon.engine.supervisor import ProcessSupervisor
+from operonsi.cluster import host
+from operonsi.cluster.host import HostControllerEndpoint, stopped_attempt_proof
+from operonsi.engine.artifacts import ArtifactCommitter
+from operonsi.engine.fs import atomic_json
+from operonsi.engine.supervisor import ProcessSupervisor
 from test_engine_pool import LongExecutor, make, submit
 
 

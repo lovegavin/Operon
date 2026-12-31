@@ -9,7 +9,7 @@ decisions the installer depends on:
 * a remote target is reached only through a landing pad the user prepared by
   hand, and a malformed pad is rejected before any connection is attempted.
 
-Every check in :mod:`operon.root_state` is read-only; the tests assert that too.
+Every check in :mod:`operonsi.root_state` is read-only; the tests assert that too.
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from operon import root_state
+from operonsi import root_state
 
 HEX32 = "0123456789abcdef0123456789abcdef"
 
@@ -45,11 +45,11 @@ def _landing_pad(**overrides):
     pad = {
         "schema": "landing-pad/1",
         "root_fp": "root:" + HEX32,
-        "username": "operon",
+        "username": "operonsi",
         "host": "10.0.0.7",
         "port": 22,
-        "key_path": "/home/operon/.operon/authorized.pub",
-        "managed_root": "/home/operon/.operon/managed",
+        "key_path": "/home/operonsi/.operonsi/authorized.pub",
+        "managed_root": "/home/operonsi/.operonsi/managed",
         "protocol": "ssh",
     }
     pad.update(overrides)
@@ -109,7 +109,7 @@ def test_live_gateway_record_outside_the_install_root_counts(tmp_path):
 
 def test_legacy_tree_markers_do_not_make_a_first_run(tmp_path):
     # trees.json and the installer receipts describe trees, not the root.
-    _write_json(tmp_path / "trees.json", {"schema": "operon-trees/1", "trees": []})
+    _write_json(tmp_path / "trees.json", {"schema": "operonsi-trees/1", "trees": []})
     _write_json(tmp_path / "data" / "installation.json", {"install_root": str(tmp_path)})
     _write_json(tmp_path / "root" / "installation.json", {"install_root": str(tmp_path)})
     assert root_state.root_initialized(tmp_path) is False
@@ -188,10 +188,10 @@ def test_first_run_is_read_only(tmp_path):
 
 
 def test_root_fingerprint_agrees_with_tree_registry(tmp_path):
-    registry = pytest.importorskip("operon.tree_registry")
+    registry = pytest.importorskip("operonsi.tree_registry")
     function = getattr(registry, "root_fingerprint", None)
     if function is None:
-        pytest.skip("operon.tree_registry.root_fingerprint was renamed")
+        pytest.skip("operonsi.tree_registry.root_fingerprint was renamed")
     (tmp_path / "data").mkdir()
     (tmp_path / "data" / "root_id").write_text("7f3c\n", encoding="utf-8")
     try:
@@ -239,7 +239,7 @@ def test_numeric_string_port_is_normalized(tmp_path):
 
 def test_extra_landing_pad_keys_are_ignored(tmp_path):
     path = _write_json(tmp_path / "pad.json", _landing_pad(
-        note="prepared by hand", gateway_state="/home/operon/.operon/gateway"))
+        note="prepared by hand", gateway_state="/home/operonsi/.operonsi/gateway"))
     assert root_state.landing_pad_validate(path)["ok"] is True
 
 
@@ -292,9 +292,9 @@ def test_landing_pad_missing_field(tmp_path, field):
     ("root_fp", "root:short", "root_fp_invalid"),
     ("username", "", "field_invalid"),
     ("username", "op eron", "field_invalid"),
-    ("username", "operon@10.0.0.7", "field_invalid"),
+    ("username", "operonsi@10.0.0.7", "field_invalid"),
     ("host", "", "field_invalid"),
-    ("host", "operon@10.0.0.7", "field_invalid"),
+    ("host", "operonsi@10.0.0.7", "field_invalid"),
     ("host", "ssh://10.0.0.7", "field_invalid"),
     ("host", "-oProxyCommand=x", "field_invalid"),
     ("port", 0, "field_invalid"),

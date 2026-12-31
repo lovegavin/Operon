@@ -9,9 +9,9 @@ import sys
 
 import pytest
 
-from operon import root_cli
-from operon.mailbox import Mailbox
-from operon.receipts import (
+from operonsi import root_cli
+from operonsi.mailbox import Mailbox
+from operonsi.receipts import (
     RECEIPT_SCHEMA,
     ReceiptStore,
     sha256_of,

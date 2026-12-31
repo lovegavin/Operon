@@ -11,7 +11,7 @@ relay-side CONNECT proxy on 127.0.0.1:<Port> through an SSH local forward:
     workstation 127.0.0.1:<Port>  ->  (ssh)  ->  relay 127.0.0.1:<Port>
 
 A hidden supervisor process owns the ssh child and restarts it when the tunnel
-drops.  All state lives in %USERPROFILE%\.operon\github-proxy-tunnel.
+drops.  All state lives in %USERPROFILE%\.operonsi\github-proxy-tunnel.
 
 Actions:
   start           start the supervisor and wait for the forwarded port
@@ -32,7 +32,7 @@ param(
     [string]$SshConfig = (Join-Path $env:USERPROFILE '.ssh\config'),
     [string]$HostAlias = 'srv',
     [int]$Port = 18080,
-    [string]$StateDir = (Join-Path $env:USERPROFILE '.operon\github-proxy-tunnel')
+    [string]$StateDir = (Join-Path $env:USERPROFILE '.operonsi\github-proxy-tunnel')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,7 +44,7 @@ $SshOutLog = Join-Path $StateDir 'ssh.out.log'
 $SshErrLog = Join-Path $StateDir 'ssh.err.log'
 $SupervisorLog = Join-Path $StateDir 'supervisor.log'
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-$RunValueName = 'OperonGithubProxyTunnel'
+$RunValueName = 'OperonSIGithubProxyTunnel'
 
 function Write-Log {
     param([string]$Message)

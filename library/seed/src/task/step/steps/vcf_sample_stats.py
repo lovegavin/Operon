@@ -22,7 +22,7 @@ STATISTICS = (
 
 
 class VcfSampleStatsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     """One row per sample with call-rate, heterozygosity and Ti/Tv ratios."""
 
     definition = {

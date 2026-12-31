@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import threading
 
-import operon.environment_install as installer
-import operon.remote.server as server
+import operonsi.environment_install as installer
+import operonsi.remote.server as server
 
 
 class _Service:

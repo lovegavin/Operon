@@ -9,8 +9,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from operon import analysis
-from operon.capsules import frozen, interpreter
+from operonsi import analysis
+from operonsi.capsules import frozen, interpreter
 from scripts import build_official_library as official
 from test_analysis_exchange_flow import analysis_cli, export_cli, replay_cli
 from test_codex_library_graph_live import _application, _change, _rejected
@@ -76,12 +76,12 @@ def _check_steps(record, pins):
 
 @native_client
 def test_codex_exact_mean_round_trip_without_library(tmp_path, record_property):
-    target = os.getenv("OPERON_TEST_CODEX_EXACT_OUT")
+    target = os.getenv("OPERONSI_TEST_CODEX_EXACT_OUT")
     if target:
         target = Path(target).resolve()
         target.mkdir()
     wheel = official.build(tmp_path / "dist")
-    if archive := os.getenv("OPERON_TEST_INITIATOR_ARCHIVE"):
+    if archive := os.getenv("OPERONSI_TEST_INITIATOR_ARCHIVE"):
         candidate = Path(archive).parent / wheel.name
         assert candidate.read_bytes() == wheel.read_bytes()
         wheel = candidate
@@ -165,13 +165,13 @@ def test_codex_exact_mean_round_trip_without_library(tmp_path, record_property):
     record_property("codex_exact_form", json.dumps(proof))
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_CODEX_EXACT_PEER"), reason="Requires a Codex export from the other OS")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_CODEX_EXACT_PEER"), reason="Requires a Codex export from the other OS")
 def test_replay_codex_exact_mean_on_other_os_without_library(tmp_path, record_property):
-    folder = Path(os.environ["OPERON_TEST_CODEX_EXACT_PEER"])
+    folder = Path(os.environ["OPERONSI_TEST_CODEX_EXACT_PEER"])
     source = json.loads((folder / "proof.json").read_bytes())
     assert source["package"]["platform"] == ("linux" if os.name == "nt" else "win32")
     if source["package"]["mode"] == "portable":
-        assert source["package"]["archive_sha256"] == os.environ["OPERON_TEST_CODEX_EXACT_PEER_SHA256"]
+        assert source["package"]["archive_sha256"] == os.environ["OPERONSI_TEST_CODEX_EXACT_PEER_SHA256"]
     files = {name: (folder / name).read_bytes() for name in ("plan.json", "record.json", "result.csv")}
     assert source["files"] == {name: sha256(data).hexdigest() for name, data in files.items()}
     assert files["result.csv"] == CSV.encode() and source["files"]["result.csv"] == source["csv_sha256"]

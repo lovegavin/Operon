@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  Install, update or uninstall Operon 1.0.2 on Windows.
+  Install, update or uninstall OperonSI 1.1.1 on Windows.
 
 .DESCRIPTION
   Thin wrapper around ``scripts/install_server.py`` (the only component that
@@ -31,12 +31,12 @@ param(
 $ErrorActionPreference = 'Stop'
 
 function Get-PythonCommand {
-    if ($env:OPERON_INSTALLER_PYTHON) { return @($env:OPERON_INSTALLER_PYTHON) }
+    if ($env:OPERONSI_INSTALLER_PYTHON) { return @($env:OPERONSI_INSTALLER_PYTHON) }
     $command = Get-Command python -ErrorAction SilentlyContinue
     if ($command) { return @($command.Source) }
     $launcher = Get-Command py -ErrorAction SilentlyContinue
     if ($launcher) { return @($launcher.Source, '-3') }
-    throw 'python 3 is required to run the Operon installer (set OPERON_INSTALLER_PYTHON)'
+    throw 'python 3 is required to run the OperonSI installer (set OPERONSI_INSTALLER_PYTHON)'
 }
 
 $server = Join-Path $PSScriptRoot 'install_server.py'
@@ -73,8 +73,8 @@ if ($Action -ne 'install' -or $NoService) { exit 0 }
 
 # Headless host: prefer the model's host.service contract; fall back to a
 # per-user logon task while the service command is not implemented.
-$root = if ($InstallRoot) { $InstallRoot } else { Join-Path $env:LOCALAPPDATA 'Operon' }
-$launcher = Join-Path $root 'bin\operon.cmd'
+$root = if ($InstallRoot) { $InstallRoot } else { Join-Path $env:LOCALAPPDATA 'OperonSI' }
+$launcher = Join-Path $root 'bin\operonsi.cmd'
 if (-not (Test-Path -LiteralPath $launcher)) {
     Write-Warning "launcher not found at $launcher; start the host manually"
     exit 0
@@ -93,9 +93,9 @@ Write-Warning 'host.service is not available in this build; registering a logon 
 try {
     $taskAction = New-ScheduledTaskAction -Execute $launcher -Argument 'host run'
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-    Register-ScheduledTask -TaskName 'OperonHost' -Action $taskAction -Trigger $trigger -Force | Out-Null
+    Register-ScheduledTask -TaskName 'OperonSIHost' -Action $taskAction -Trigger $trigger -Force | Out-Null
 } catch {
-    Write-Warning "could not register the OperonHost task: $($_.Exception.Message)"
+    Write-Warning "could not register the OperonSIHost task: $($_.Exception.Message)"
     Write-Warning "start the host manually with: `"$launcher`" host run"
 }
 exit 0

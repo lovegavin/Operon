@@ -74,7 +74,7 @@ def _pair_values(a, b, c, method):
 
 
 class BetadiverStep(Step):
-    provider = "operon-microbiome"
+    provider = "operonsi-microbiome"
     parameters_file = "betadiver.BetadiverStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

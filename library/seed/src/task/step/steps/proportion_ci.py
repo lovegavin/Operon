@@ -14,7 +14,7 @@ METHODS = ("wilson", "clopper_pearson", "agresti_coull", "jeffreys", "wald")
 
 
 class ProportionCiStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'proportion_ci.ProportionCiStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -87,7 +87,7 @@ class ProportionCiStep(Step):
 
         p = x / n
         alpha = 1.0 - confidence
-        z = stats.norm.ppf(1.0 - alpha / 2.0)
+        z = stats.norm.isf(alpha / 2.0)
         if method == "wilson":
             denom = 1.0 + z * z / n
             centre = (p + z * z / (2.0 * n)) / denom
@@ -95,7 +95,7 @@ class ProportionCiStep(Step):
             low, high = centre - half, centre + half
         elif method == "clopper_pearson":
             low = np.where(x > 0, stats.beta.ppf(alpha / 2.0, x, n - x + 1.0), 0.0)
-            high = np.where(x < n, stats.beta.ppf(1.0 - alpha / 2.0, x + 1.0, n - x), 1.0)
+            high = np.where(x < n, stats.beta.isf(alpha / 2.0, x + 1.0, n - x), 1.0)
         elif method == "agresti_coull":
             nt = n + z * z
             pt = (x + z * z / 2.0) / nt
@@ -103,7 +103,7 @@ class ProportionCiStep(Step):
             low, high = pt - half, pt + half
         elif method == "jeffreys":
             low = stats.beta.ppf(alpha / 2.0, x + 0.5, n - x + 0.5)
-            high = stats.beta.ppf(1.0 - alpha / 2.0, x + 0.5, n - x + 0.5)
+            high = stats.beta.isf(alpha / 2.0, x + 0.5, n - x + 0.5)
         else:  # wald
             half = z * np.sqrt(p * (1.0 - p) / n)
             low, high = p - half, p + half

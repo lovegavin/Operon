@@ -7,8 +7,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from operon.capsules import documentation
-from operon.libraries import official
+from operonsi.capsules import documentation
+from operonsi.libraries import official
 from scripts import library_tree
 from scripts.verify_operator_assets import operators
 
@@ -281,5 +281,5 @@ def prepare(client, folder, report, tree, previous=None, *, archives=None):
     if not index and tree["archive_history"]:
         entry += "\n\n## 历史收录 / Archived releases\n\n" + "\n".join(
             f"- {h['date']} · " + _codes(h["added"]) for h in tree["archive_history"])
-    prefix("CHANGELOG", "# Operon · 算子库累计日志 / Library history", entry)
+    prefix("CHANGELOG", "# OperonSI · 算子库累计日志 / Library history", entry)
     return {pin: hashes, **index}, files, overview, keyword_text.split("\n## ")[0]

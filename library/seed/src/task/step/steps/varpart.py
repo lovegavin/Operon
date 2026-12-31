@@ -34,7 +34,7 @@ def _fit(response, predictors, ss_total, label):
 
 
 class VarpartStep(Step):
-    provider = "operon-microbiome"
+    provider = "operonsi-microbiome"
     parameters_file = "varpart.VarpartStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

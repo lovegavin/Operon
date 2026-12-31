@@ -12,7 +12,7 @@ from ._phylo_infer import robinson_foulds
 
 
 class PhylotreeDistanceStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "phylo_tree_distance.parameters.json"
     definition = {
         'protocol_revision': '1.0',

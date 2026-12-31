@@ -1,4 +1,4 @@
-"""MCP service selection: owner/admin choose an issued token; /mcp verifies per request."""
+"""Each account selects its own issued token. The /mcp endpoint verifies each request."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ import asyncio
 
 from fastapi.testclient import TestClient
 
-from operon import mcp_service
-from operon.accounts import Accounts
-from operon.serve import ConfiguredMcpEndpoint
+from operonsi import mcp_service
+from operonsi.accounts import Accounts
+from operonsi.serve import ConfiguredMcpEndpoint
 
 
 class _Manager:
@@ -63,16 +63,18 @@ def test_owner_selects_an_issued_mcp_token_for_the_service(tmp_path):
     owner = _headers(client, "owner", "owner-pass-1")
     viewer = _headers(client, "viewer", "viewer-pass-1")
 
-    assert client.get("/api/mcp-service", headers=viewer).status_code == 403
+    assert client.get("/api/mcp-service", headers=viewer).json()["service"]["enabled"] is False
     initial = client.get("/api/mcp-service", headers=owner).json()
     assert initial["service"]["enabled"] is False
     chosen = client.post("/api/mcp-service", headers=owner, json={"key_id": issued["key_id"]})
     assert chosen.status_code == 200, chosen.text
     assert chosen.json()["service"]["enabled"] is True
     assert chosen.json()["service"]["key_id"] == issued["key_id"]
-    stored = mcp_service.read_service(tmp_path)
+    account = accounts._peer_account("owner")
+    stored = mcp_service.read_service(tmp_path, account=account)
     assert stored["key_id"] == issued["key_id"]
-    assert issued["key"] not in (tmp_path / "data" / "mcp-service.json").read_text("utf-8")
+    assert issued["key"] not in mcp_service.service_path(tmp_path, account=account).read_text("utf-8")
+    assert issued["key_id"] not in client.get("/api/mcp-service", headers=viewer).text
     cleared = client.post("/api/mcp-service", headers=owner, json={"key_id": None})
     assert cleared.json()["service"]["enabled"] is False
 
@@ -89,7 +91,7 @@ def test_dynamic_endpoint_requires_the_selected_live_token(tmp_path):
     assert b"mcp_service_not_configured" in sent[1]["body"]
     assert manager.requests == []
 
-    mcp_service.write_service(tmp_path, issued["key_id"])
+    mcp_service.write_service(tmp_path, issued["key_id"], account=accounts._peer_account("owner"))
     sent = asyncio.run(_collect(endpoint, _scope("Bearer " + issued["key"])))
     assert sent[0]["status"] == 200
     assert manager.requests == ["/mcp"]

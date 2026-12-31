@@ -9,7 +9,7 @@ from src.task.step.base import Step
 
 
 class ConcordanceIndexStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Harrell C-index for a survival risk column."""
     parameters_file = 'concordance_index.ConcordanceIndexStep.parameters.json'
     definition = {

@@ -76,6 +76,24 @@ def test_stl_without_merging_keeps_corner_vertices():
     assert vertices.shape == (12, 3)
 
 
+@pytest.mark.parametrize("merge", [True, False])
+def test_stl_preserves_distinct_close_vertices(tmp_path, merge):
+    target = tmp_path / "tiny.stl"
+    for x in ("0.0000000001", "nan", "inf"):
+        target.write_text(f"solid test\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex {x} 0 0\n"
+                          "vertex 0 1 0\nendloop\nendfacet\nendsolid test\n", encoding="ascii")
+        if x != "0.0000000001":
+            with pytest.raises(ReaderError, match="non-finite"):
+                _read(target, merge_vertices=merge)
+            continue
+        vertices, faces = _split(_read(target, merge_vertices=merge))
+        np.testing.assert_array_equal(vertices[:, 0], [0, float(x), 0])
+        np.testing.assert_array_equal(faces, [[0, 1, 2]])
+        for params in (dict(merge_vertices="false"), dict(max_faces=0), dict(max_faces=1.5)):
+            with pytest.raises(ReaderError):
+                _read(target, **params)
+
+
 def test_stl_errors(tmp_path):
     truncated = tmp_path / "truncated.stl"
     truncated.write_bytes(b"\x00" * 80 + struct.pack("<I", 5) + b"\x00" * 50)

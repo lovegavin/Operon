@@ -14,7 +14,7 @@ from ._matrix_common import matrix, projection
 
 
 class TsneStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'tsne.TsneStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

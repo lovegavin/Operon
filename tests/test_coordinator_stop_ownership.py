@@ -4,9 +4,9 @@ import threading
 
 import pytest
 
-from operon.engine.contracts import BusyError
-from operon.engine.coordinator import Coordinator
-from operon.pool_service import PoolService
+from operonsi.engine.contracts import BusyError
+from operonsi.engine.coordinator import Coordinator
+from operonsi.pool_service import PoolService
 from test_engine_pool import FakeExecutor, make, submit
 
 

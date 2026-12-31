@@ -99,7 +99,7 @@ def disorder_rows(records: list[dict], *, z_clip: float = 3.0) -> list[dict]:
 class StructureDisorderProfileStep(Step):
     """Flag flexible residues from B-factors and unmodelled chain gaps."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = (
         "structure_disorder_profile.StructureDisorderProfileStep.parameters.json"
     )

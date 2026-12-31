@@ -4,7 +4,7 @@ from ._ml_common import _RegressionBase
 
 
 class SvmRegressorStep(_RegressionBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'svm_regressor.SvmRegressorStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

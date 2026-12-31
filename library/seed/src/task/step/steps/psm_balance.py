@@ -14,7 +14,7 @@ from src.task.step.steps._causal_utils import (
 class PsmBalanceStep(Step):
     """Report standardized mean differences and variance ratios."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "psm_balance.parameters.json"
     definition = {
         'protocol_revision': '1.0',

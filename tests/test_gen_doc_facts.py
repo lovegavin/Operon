@@ -22,24 +22,24 @@ def _module():
 
 def _seed(root: Path) -> Path:
     seed = root / "seed"
-    (seed / "operon").mkdir(parents=True)
+    (seed / "operonsi").mkdir(parents=True)
     (seed / "routes" / "alpha").mkdir(parents=True)
     (seed / "routes" / "beta").mkdir()
     (seed / "operator_index.json").write_text(json.dumps([{"id": "a"}, {"id": "b"}]), encoding="utf-8")
     (seed / "reader_index.json").write_text(json.dumps([{"id": "r"}]), encoding="utf-8")
-    (seed / "operon" / "builtin_packages.json").write_text(json.dumps({
+    (seed / "operonsi" / "builtin_packages.json").write_text(json.dumps({
         "packages": [
             {"name": "core", "descriptors": [{"id": "a"}]},
             {"name": "extra", "descriptors": [{"id": "b"}, {"id": "r"}]},
         ]
     }), encoding="utf-8")
-    (seed / "operon" / "environments.json").write_text(json.dumps({
+    (seed / "operonsi" / "environments.json").write_text(json.dumps({
         "environments": {
             "core": {"resources": ["python", "numpy"]},
             "extra": {"resources": ["numpy", "scanpy"]},
         }
     }), encoding="utf-8")
-    (seed / "operon" / "environment_assignments.json").write_text(json.dumps({
+    (seed / "operonsi" / "environment_assignments.json").write_text(json.dumps({
         "operators": {"a": "core", "b": "extra", "r": "core"}
     }), encoding="utf-8")
     (seed / "asset-plan.json").write_text(json.dumps({
@@ -66,7 +66,7 @@ def test_collect_and_render_synthetic_seed(tmp_path):
     text = module.render(facts)
     assert "| 算子 (Operator) | 2 |" in text
     assert "| Descriptor (算子 + Reader) | 3 |" in text
-    assert "operon.doc-facts/1" in text
+    assert "operonsi.doc-facts/1" in text
 
 
 def test_generator_is_idempotent_and_check_detects_staleness(tmp_path):

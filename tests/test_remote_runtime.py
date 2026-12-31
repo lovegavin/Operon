@@ -14,10 +14,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.capsule.service import CapsuleService
-from operon.documents import CommandError
-from operon.remote.plan_service import RemotePlans
-from operon.remote.runtime import (
+from operonsi.capsule.service import CapsuleService
+from operonsi.documents import CommandError
+from operonsi.remote.plan_service import RemotePlans
+from operonsi.remote.runtime import (
     AWAITING_PULL,
     LEDGER_SCHEMA,
     PULLED,
@@ -28,7 +28,7 @@ from operon.remote.runtime import (
     RemoteRuntime,
     ledger_path,
 )
-from operon.remote_ops import (
+from operonsi.remote_ops import (
     REMOTE_NOT_CONNECTED,
     REMOTE_UNREACHABLE,
     RemoteOps,
@@ -311,7 +311,7 @@ def test_capsule_inventory_rpc_shape(tmp_path: Path) -> None:
     assert run["started_at"] == "2026-12-11T00:02:00Z"
     assert len(run["receipt_sha256"]) == 64
     rendered = json.dumps(answer)
-    for forbidden in ("path", str(tmp_path), ".operon", "archive_b64"):
+    for forbidden in ("path", str(tmp_path), ".operonsi", "archive_b64"):
         assert forbidden not in rendered
 
 

@@ -9,8 +9,8 @@ import sys
 import httpx
 import pytest
 
-from operon import analysis
-from operon.capsules import exchange
+from operonsi import analysis
+from operonsi.capsules import exchange
 from scripts import build_matrix_library as matrix, build_official_library as seed
 from test_analysis_exchange_flow import analysis_cli
 from test_codex_library_graph_live import _application, _change, _rejected
@@ -35,7 +35,7 @@ def _cases():
 
 
 def _install(app, tmp_path):
-    bundle = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"])
+    bundle = Path(os.environ["OPERONSI_TEST_INITIATOR_ARCHIVE"])
     pins = _release_sums(bundle.parent)
     assert pins[bundle.name] == app.proof["archive_sha256"]
     artifacts = {}
@@ -126,9 +126,9 @@ def _execute_pair(app, admin, web, chrome, tmp_path, out):
 
 
 @native_client
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_MATRIX_OUT"), reason="Requires a packaged matrix release")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_MATRIX_OUT"), reason="Requires a packaged matrix release")
 def test_portable_matrix_works_after_both_libraries_are_removed(studio_chrome, tmp_path, record_property):
-    out = Path(os.environ["OPERON_TEST_MATRIX_OUT"])
+    out = Path(os.environ["OPERONSI_TEST_MATRIX_OUT"])
     out.mkdir()
     app = _application(tmp_path, record_property)
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
@@ -140,7 +140,7 @@ def test_portable_matrix_works_after_both_libraries_are_removed(studio_chrome, t
             _login(admin, "owner", app.owner)
             _login(alice, "alice", app.analyst)
             build = admin.get("/api/status").raise_for_status().json()["product"]["build"]
-            assert build == int(os.environ["OPERON_TEST_CANVAS_BUILD"])
+            assert build == int(os.environ["OPERONSI_TEST_CANVAS_BUILD"])
             groups = _execute_pair(app, admin, alice, studio_chrome, tmp_path, out)
     finally:
         app.call("logout")
@@ -175,18 +175,18 @@ def test_portable_matrix_works_after_both_libraries_are_removed(studio_chrome, t
     record_property("matrix_installed", json.dumps(proof))
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_MATRIX_PEER"), reason="Requires an independent packaged export")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_MATRIX_PEER"), reason="Requires an independent packaged export")
 def test_portable_matrix_exchange_without_libraries(tmp_path, record_property):
-    source = Path(os.environ["OPERON_TEST_MATRIX_PEER"])
-    assert _hash(source / "proof.json") == os.environ["OPERON_TEST_MATRIX_PEER_SHA256"]
+    source = Path(os.environ["OPERONSI_TEST_MATRIX_PEER"])
+    assert _hash(source / "proof.json") == os.environ["OPERONSI_TEST_MATRIX_PEER_SHA256"]
     proof = json.loads((source / "proof.json").read_bytes())
     package = proof["package"]
     assert package["mode"] == "portable" and {package["platform"], sys.platform} == {"linux", "win32"}
-    assert package["archive_sha256"] == os.environ["OPERON_TEST_MATRIX_PEER_ARCHIVE_SHA256"]
-    assert proof["build"] == int(os.environ["OPERON_TEST_CANVAS_BUILD"])
+    assert package["archive_sha256"] == os.environ["OPERONSI_TEST_MATRIX_PEER_ARCHIVE_SHA256"]
+    assert proof["build"] == int(os.environ["OPERONSI_TEST_CANVAS_BUILD"])
     app = Initiator(tmp_path, record_property)
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
-    out = Path(os.environ["OPERON_TEST_MATRIX_REPLAY"])
+    out = Path(os.environ["OPERONSI_TEST_MATRIX_REPLAY"])
     out.mkdir()
     results = {}
     app.login("alice", app.analyst)

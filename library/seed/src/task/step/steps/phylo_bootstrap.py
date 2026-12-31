@@ -12,7 +12,7 @@ from src.task.step.steps._phylo_support_utils import bootstrap
 class PhyloBootstrapStep(Step):
     """Resample alignment columns and report split support on the NJ tree."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "phylo_bootstrap.parameters.json"
     definition = {
         'protocol_revision': '1.0',

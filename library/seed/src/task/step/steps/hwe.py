@@ -25,7 +25,7 @@ class HweStep(Step):
         threshold : minimum allowed p-value
         output    : context key for the result
     """
-    provider = 'operon-genetics'
+    provider = 'operonsi-genetics'
     parameters_file = 'hwe.parameters.json'
     definition = {
         'protocol_revision': '1.0',

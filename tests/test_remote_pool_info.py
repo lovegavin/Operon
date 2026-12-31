@@ -3,8 +3,8 @@ from types import SimpleNamespace
 
 import pytest
 
-import operon.managed_pool as managed_pool
-from operon.remote.server import pool_snapshot
+import operonsi.managed_pool as managed_pool
+from operonsi.remote.server import pool_snapshot
 from src.web.remote_service import RemoteManager
 
 
@@ -61,7 +61,7 @@ def test_remote_status_reports_and_caches_pool_view(tmp_path):
 
 
 def test_remote_status_survives_an_old_server(tmp_path):
-    from operon.remote.client import RemoteError
+    from operonsi.remote.client import RemoteError
     service = SimpleNamespace(directory=tmp_path)
     manager = RemoteManager(service)
     key = 'b' * 32

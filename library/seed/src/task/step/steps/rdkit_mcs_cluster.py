@@ -81,7 +81,7 @@ def cluster_matrix(
 class RdkitMcsClusterStep(Step):
     """Group molecules by maximum common substructure similarity."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "rdkit_mcs_cluster.RdkitMcsClusterStep.parameters.json"
 
     definition = {

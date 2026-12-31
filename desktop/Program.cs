@@ -5,7 +5,7 @@ using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
-namespace Operon.Desktop;
+namespace OperonSI.Desktop;
 
 internal static class Program
 {
@@ -60,13 +60,13 @@ internal static class Program
             // Repair a stale .lnk left by a manually deleted version directory.
             if (!smoke) { try { ShortcutRepair.Repair(profile); } catch (Exception) { } }
         } catch (Exception error) {
-            if (!smoke && !checkProfile) MessageBox.Show(error.Message, "Operon Studio", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (!smoke && !checkProfile) MessageBox.Show(error.Message, "OperonSI Studio", MessageBoxButtons.OK, MessageBoxIcon.Error);
             else { Console.SetError(new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true }); Console.Error.WriteLine(error.Message); }
             return 1;
         }
         var dataDir = profile.ProfileDir;
         var identity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(dataDir.ToUpperInvariant())))[..24];
-        var name = @"Local\OperonStudio-" + identity;
+        var name = @"Local\OperonSIStudio-" + identity;
         using var mutex = new Mutex(true, name, out var first);
         if (!first)
         {
@@ -84,8 +84,8 @@ internal static class Program
         }
         catch (Exception error)
         {
-            if (!smoke) MessageBox.Show("Operon Studio 无法启动。\n\n" + error.Message,
-                "Operon Studio", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (!smoke) MessageBox.Show("OperonSI Studio 无法启动。\n\n" + error.Message,
+                "OperonSI Studio", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }
@@ -99,10 +99,10 @@ internal sealed class StudioWindow : Form
     private readonly bool smoke;
     private readonly WebView2 view = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.White, Visible = false };
     private readonly Label status = new() { AutoSize = false, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
-        Font = new Font("Segoe UI", 14), Text = "Operon Studio\n\n正在启动工作台服务…" };
+        Font = new Font("Segoe UI", 14), Text = "OperonSI Studio\n\n正在启动工作台服务…" };
     private readonly HttpClient http = new(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(5) };
-    private const string ReadyPrefix = "OPERON_READY ";
-    private const string StartupErrorPrefix = "OPERON_STARTUP_ERROR ";
+    private const string ReadyPrefix = "OPERONSI_READY ";
+    private const string StartupErrorPrefix = "OPERONSI_STARTUP_ERROR ";
     private readonly TaskCompletionSource<string> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource stopped = new();
     private readonly DesktopLog desktopLog;
@@ -122,7 +122,7 @@ internal sealed class StudioWindow : Form
         this.profile = profile; this.runtime = runtime; this.dataDir = profile.ProfileDir;
         desktopLog = new DesktopLog(dataDir);
         this.smoke = smoke; this.activation = activation;
-        Text = "Operon Studio";
+        Text = "OperonSI Studio";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         CreateTray();
         if (smoke) exitRequested = true;
@@ -199,7 +199,7 @@ internal sealed class StudioWindow : Form
             backend.Exited += (_, _) => {
                 ready.TrySetException(new InvalidOperationException("工作台服务提前退出。详情见 logs 文件夹。"));
                 if (!closing && frontReady && !IsDisposed)
-                    BeginInvoke((Action)(() => { frontReady = false; view.Visible = false; status.Text = "工作台服务已退出，请重新打开 Operon Studio。\n\n日志位置：" + Path.Combine(dataDir, "logs"); }));
+                    BeginInvoke((Action)(() => { frontReady = false; view.Visible = false; status.Text = "工作台服务已退出，请重新打开 OperonSI Studio。\n\n日志位置：" + Path.Combine(dataDir, "logs"); }));
             };
             backend.Start();
             Log("Backend started; pid=" + backend.Id);
@@ -217,7 +217,7 @@ internal sealed class StudioWindow : Form
             if (health.RootElement.GetProperty("status").GetString() != "ok") throw new InvalidOperationException("工作台服务尚未就绪。");
             File.WriteAllText(portFile, url.Port.ToString());
             Log("Backend ready; " + origin);
-            status.Text = "Operon Studio\n\n正在打开工作台…";
+            status.Text = "OperonSI Studio\n\n正在打开工作台…";
             var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(dataDir, "browser"));
             if (stopped.IsCancellationRequested) return;
             await view.EnsureCoreWebView2Async(environment);
@@ -230,7 +230,7 @@ internal sealed class StudioWindow : Form
                 // In-memory only: the script runs before every page load and the
                 // token never reaches localStorage, cookies, or the profile disk.
                 await view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
-                    "window.__OPERON_UI_TOKEN__ = " + JsonSerializer.Serialize(uiToken) + ";");
+                    "window.__OPERONSI_UI_TOKEN__ = " + JsonSerializer.Serialize(uiToken) + ";");
             view.CoreWebView2.NavigationStarting += (_, e) => {
                 if (e.Uri == "about:blank" || IsLocal(e.Uri) || e.Uri.StartsWith("blob:" + origin + "/")) return;
                 e.Cancel = true;
@@ -256,7 +256,7 @@ internal sealed class StudioWindow : Form
                 catch (JsonException) { }
             };
             view.CoreWebView2.NavigationCompleted += (_, e) => {
-                if (!e.IsSuccess) { status.Text = "工作台加载失败：" + e.WebErrorStatus + "\n请重新打开 Operon Studio。"; Log(status.Text); }
+                if (!e.IsSuccess) { status.Text = "工作台加载失败：" + e.WebErrorStatus + "\n请重新打开 OperonSI Studio。"; Log(status.Text); }
             };
             view.CoreWebView2.Navigate(origin + "/");
             _ = Task.Run(() => {
@@ -276,7 +276,7 @@ internal sealed class StudioWindow : Form
             await StopBackend();
             if (smoke) { allowClose = true; Close(); return; }
             RestoreFromTray();
-            status.Text = "Operon Studio 启动失败\n\n" +
+            status.Text = "OperonSI Studio 启动失败\n\n" +
                 (error is WebView2RuntimeNotFoundException ? "请安装 Microsoft Edge WebView2 Runtime 后重试。\nhttps://developer.microsoft.com/microsoft-edge/webview2/" : error.Message)
                 + "\n\n日志位置：" + Path.Combine(dataDir, "logs");
         }
@@ -308,12 +308,12 @@ internal sealed class StudioWindow : Form
     {
         tray = new NotifyIcon
         {
-            Text = "Operon Studio",
+            Text = "OperonSI Studio",
             Icon = this.Icon ?? SystemIcons.Application,
             Visible = true,
             ContextMenuStrip = new ContextMenuStrip(),
         };
-        var open = new ToolStripMenuItem("打开 Operon Studio");
+        var open = new ToolStripMenuItem("打开 OperonSI Studio");
         open.Click += (_, _) => RestoreFromTray();
         var exit = new ToolStripMenuItem("完全退出（停止 Python）");
         exit.Click += (_, _) => RequestExit();
@@ -341,7 +341,7 @@ internal sealed class StudioWindow : Form
         if (!trayHintShown)
         {
             trayHintShown = true;
-            tray?.ShowBalloonTip(3000, "Operon Studio 仍在运行",
+            tray?.ShowBalloonTip(3000, "OperonSI Studio 仍在运行",
                 "工作台仍在后台运行。右键托盘图标可重新打开，或选择“完全退出（停止 Python）”。", ToolTipIcon.Info);
         }
     }
@@ -373,7 +373,7 @@ internal sealed class StudioWindow : Form
                 using var jobs = JsonDocument.Parse(await http.GetStringAsync(origin + "/api/jobs"));
                 if (jobs.RootElement.EnumerateArray().Any(job => job.GetProperty("status").GetString() == "running") && !smoke &&
                     MessageBox.Show(this, "工作流仍在运行。退出会停止当前任务，已保存的记录和结果会保留。\n\n确定完全退出吗？",
-                        "退出 Operon Studio", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                        "退出 OperonSI Studio", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 { closing = false; return; }
                 draftSaved = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 view.CoreWebView2.PostWebMessageAsJson("{\"type\":\"prepare-close\"}");
@@ -382,7 +382,7 @@ internal sealed class StudioWindow : Form
                 {
                     Log("Draft flush failed");
                     if (smoke) ExitCode = 1;
-                    else if (MessageBox.Show(this, "最新草稿未能保存。仍然完全退出吗？", "Operon Studio",
+                    else if (MessageBox.Show(this, "最新草稿未能保存。仍然完全退出吗？", "OperonSI Studio",
                         MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) { closing = false; return; }
                 }
                 else Log("Draft flushed to workspace");

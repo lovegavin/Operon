@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.remote_ops import RemoteOps, RemoteOpsError
+from operonsi.remote_ops import RemoteOps, RemoteOpsError
 from src.web.remote_service import RemoteManager
 
 
@@ -65,8 +65,8 @@ def _profile(**overrides):
         "username": "researcher",
         "auth": "password",
         "environment": "existing",
-        "app_dir": "/home/researcher/Operon",
-        "workspace": "/home/researcher/Operon",
+        "app_dir": "/home/researcher/OperonSI",
+        "workspace": "/home/researcher/OperonSI",
     }
     value.update(overrides)
     return value
@@ -91,7 +91,7 @@ def test_local_client_profile_to_own_gateway_is_allowed(tmp_path):
 
 def test_profile_pointing_at_self_is_saved_and_connected(tmp_path):
     # The peer advertises POSIX paths even when the client runs on Windows.
-    root = "/home/researcher/Operon"
+    root = "/home/researcher/OperonSI"
     info = {
         "workspace": root,
         "code_root": root,
@@ -101,7 +101,7 @@ def test_profile_pointing_at_self_is_saved_and_connected(tmp_path):
     }
     remote, holder = _manager(tmp_path, info)
     with pytest.raises(ValueError, match="absolute Linux server path"):
-        remote.save(_profile(role="peer", managed_root=r"C:\Operon"))
+        remote.save(_profile(role="peer", managed_root=r"C:\OperonSI"))
     assert not remote.state["profiles"]
     saved = remote.save(_profile(
         name="same gateway", role="peer", managed_root=root))
@@ -144,11 +144,11 @@ class _Preview:
 @pytest.mark.parametrize("nested", [True, False])
 def test_self_connection_does_not_allow_historical_submission(tmp_path, monkeypatch, nested):
     if nested:
-        monkeypatch.setenv("OPERON_RUN_ID", "run-1")
-        monkeypatch.setenv("OPERON_CLUSTER_CONTROLLER_ID", "controller-1")
+        monkeypatch.setenv("OPERONSI_RUN_ID", "run-1")
+        monkeypatch.setenv("OPERONSI_CLUSTER_CONTROLLER_ID", "controller-1")
     else:
-        monkeypatch.delenv("OPERON_RUN_ID", raising=False)
-        monkeypatch.delenv("OPERON_CLUSTER_CONTROLLER_ID", raising=False)
+        monkeypatch.delenv("OPERONSI_RUN_ID", raising=False)
+        monkeypatch.delenv("OPERONSI_CLUSTER_CONTROLLER_ID", raising=False)
     transport = _Transport()
     archive = tmp_path / "payload.capsule"
     archive.write_bytes(b"capsule-bytes")

@@ -30,7 +30,7 @@ def wait_for(fetch, predicate, attempts=600, delay=0.02):
 
 
 def test_prepare_all_is_serial_and_sorted_by_expected_size(tmp_path, monkeypatch):
-    from operon import environment_install
+    from operonsi import environment_install
 
     release = threading.Event()
     started = []
@@ -73,7 +73,7 @@ def test_prepare_all_is_serial_and_sorted_by_expected_size(tmp_path, monkeypatch
 
 
 def test_cancelling_a_queued_entry_removes_it_from_the_queue(tmp_path, monkeypatch):
-    from operon import environment_install
+    from operonsi import environment_install
 
     release = threading.Event()
 

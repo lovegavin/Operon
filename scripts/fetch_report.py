@@ -16,10 +16,10 @@ def main() -> int:
     ap.add_argument("--root", required=True)
     ap.add_argument("--dest", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--library", default="operon-seed")
+    ap.add_argument("--library", default="operonsi-seed")
     args = ap.parse_args()
     data = Path(args.root) / "data"
-    plan_path = next(iter(sorted(data.glob(f"libraries/{args.library}/*/operon_library/{args.library}/asset-plan.json"))), None)
+    plan_path = next(iter(sorted(data.glob(f"libraries/{args.library}/*/operonsi_library/{args.library}/asset-plan.json"))), None)
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     state = json.loads((Path(args.dest) / ".fetch-state.json").read_text(encoding="utf-8"))
     files = {str(k).replace("\\", "/"): v for k, v in (state.get("files") or {}).items()}

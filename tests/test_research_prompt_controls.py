@@ -13,8 +13,8 @@ from time import perf_counter
 
 import pytest
 
-from operon import analysis
-from operon.libraries import install_library
+from operonsi import analysis
+from operonsi.libraries import install_library
 from test_analysis_surfaces import analysts, provisioned
 from test_delivered_operator_inventory import _delivered, _wheels
 from test_public_case_matrix import TASKS, _graphs, _hash, _raw, _write
@@ -202,7 +202,7 @@ def _execute(alice, item, graph, raw, folder, *, before=None, expected=None):
                 changes=changes, evidence_sha256=_hash(path), mcp_seconds=duration, check_seconds=compare_seconds)
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_PROMPT_CHECK_OUT"), reason="Needs public datasets and wheels")
+@pytest.mark.skipif(not os.getenv("OPERONSI_PROMPT_CHECK_OUT"), reason="Needs public datasets and wheels")
 def test_scripted_mcp_and_reference_controls(analysts, provisioned, tmp_path, record_property):
     import numpy
     import pandas
@@ -211,7 +211,7 @@ def test_scripted_mcp_and_reference_controls(analysts, provisioned, tmp_path, re
     from test_public_case_matrix import TOLERANCE
     from test_spatial_factorial import LIMITS
 
-    folder = Path(os.environ["OPERON_PROMPT_CHECK_OUT"])
+    folder = Path(os.environ["OPERONSI_PROMPT_CHECK_OUT"])
     folder.mkdir()
     alice, _ = analysts
     library = {}
@@ -219,7 +219,7 @@ def test_scripted_mcp_and_reference_controls(analysts, provisioned, tmp_path, re
     delivered = _delivered(wheels)
     for wheel in wheels:
         library[wheel.name] = _hash(wheel)
-        if wheel.name.startswith("operon_library-"):
+        if wheel.name.startswith("operonsi_library-"):
             install_library(tmp_path / "data", wheel)
     catalog = alice.mcp("discover")
     methods = [{k: v for k, v in op.items() if k in {

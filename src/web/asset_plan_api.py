@@ -10,9 +10,9 @@ from typing import Any, Mapping
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from operon.assets.inspection import saved_match
-from operon.assets.install import readiness_report
-from operon.assets.plan import (
+from operonsi.assets.inspection import saved_match
+from operonsi.assets.install import readiness_report
+from operonsi.assets.plan import (
     AssetError,
     list_plans,
     plan_path,

@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Variant QC and concordance",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/variant_qc_concordance",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/variant_qc_concordance",
     "nodes": [
       {
         "id": "query",
@@ -51,7 +51,7 @@
         "id": "vcf_stats_1",
         "kind": "operator",
         "operator": "vcf_stats",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "vcf_stats",
         "position": {
@@ -70,7 +70,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -95,7 +95,7 @@
         "id": "vcf_filter_3",
         "kind": "operator",
         "operator": "vcf_filter",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "vcf_filter",
         "position": {
@@ -120,7 +120,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -145,7 +145,7 @@
         "id": "vcf_concordance_5",
         "kind": "operator",
         "operator": "vcf_concordance",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "vcf_concordance",
         "position": {
@@ -167,7 +167,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -192,7 +192,7 @@
         "id": "vcf_relatedness_7",
         "kind": "operator",
         "operator": "vcf_relatedness",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "vcf_relatedness",
         "position": {
@@ -215,7 +215,7 @@
         "id": "export_results_8",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

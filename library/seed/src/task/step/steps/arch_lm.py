@@ -11,7 +11,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class ArchLmStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """ARCH LM test on a residual or return series.
 
     The input is treated as residuals; the operator does not fit a mean model.

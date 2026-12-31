@@ -32,7 +32,7 @@ _STOP_CODONS = frozenset({"TAA", "TAG", "TGA"})
 class GenomeCdsCheckStep(Step):
     """Length, start/stop codon and internal-stop check for CDS records."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "genome_cds_check.parameters.json"
     definition = {
         'protocol_revision': '1.0',

@@ -1,6 +1,6 @@
 import json, pathlib, subprocess, time
 
-BASE = pathlib.Path("D:/OperonAssets")
+BASE = pathlib.Path("D:/OperonSIAssets")
 LOG = BASE / "monitor.log"
 
 def ps(cmd):

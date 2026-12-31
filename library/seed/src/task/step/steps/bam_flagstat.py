@@ -137,7 +137,7 @@ def flagstat_counts(records) -> dict:
 
 class BamFlagstatStep(Step):
     """Count BAM flag categories compatible with samtools flagstat."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'bam_flagstat.parameters.json'
     definition = {
         'protocol_revision': '1.0',

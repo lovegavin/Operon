@@ -12,7 +12,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class AnscombeTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'anscombe_test.AnscombeTestStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -71,16 +71,15 @@ class AnscombeTestStep(Step):
         a = 6.0 + (8.0 / m3) * (2.0 / m3 + np.sqrt(1.0 + 4.0 / m3 ** 2))
         xx = (kurtosis - expected) / np.sqrt(varb2)
         z = (1.0 - 2.0 / (9.0 * a)
-             - ((1.0 - 2.0 / a) / (1.0 + xx * np.sqrt(2.0 / (a - 4.0)))) ** (1.0 / 3.0)) / np.sqrt(
+             - np.cbrt((1.0 - 2.0 / a) / (1.0 + xx * np.sqrt(2.0 / (a - 4.0))))) / np.sqrt(
             2.0 / (9.0 * a))
         z = float(z)
-        upper = float(stats.norm.sf(z))
         if alternative == "less":
-            p_value = upper
+            p_value = float(stats.norm.cdf(z))
         elif alternative == "greater":
-            p_value = 1.0 - upper
+            p_value = float(stats.norm.sf(z))
         else:
-            p_value = min(1.0, 2.0 * min(upper, 1.0 - upper))
+            p_value = float(2 * stats.norm.sf(abs(z)))
         ctx[ctx.step_params.get("output", self.name)] = make_form(
             np.asarray([[kurtosis, z, p_value, n]], dtype=np.float64),
             ["test", "value"],

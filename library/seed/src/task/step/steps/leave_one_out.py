@@ -47,7 +47,7 @@ def _pooled(effect: np.ndarray, variance: np.ndarray, method: str):
 
 
 class LeaveOneOutStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Refit an intercept-only meta-analysis after omitting each study."""
     parameters_file = 'leave_one_out.LeaveOneOutStep.parameters.json'
     definition = {

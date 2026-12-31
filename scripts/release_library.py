@@ -17,23 +17,23 @@ LEGACY_APPLICATION = False
 
 
 def _bind_released_application():
-    """Studio 3.1.0 ships the implementation as biopipe.*; newer builds as operon.*."""
+    """Studio 3.1.0 ships the implementation as biopipe.*; newer builds as operonsi.*."""
     global LEGACY_APPLICATION
     import importlib.util
     import sys
-    if importlib.util.find_spec("operon.library_bundle") is not None:
+    if importlib.util.find_spec("operonsi.library_bundle") is not None:
         return
     import biopipe
     import pkgutil
     LEGACY_APPLICATION = True
-    sys.modules.setdefault('operon', biopipe)
+    sys.modules.setdefault('operonsi', biopipe)
     for info in pkgutil.walk_packages(biopipe.__path__, biopipe.__name__ + '.'):
         name = info.name
         try:
             module = __import__(name, fromlist=['*'])
         except ImportError:
             continue
-        sys.modules.setdefault('operon.' + name.split('.', 1)[1], module)
+        sys.modules.setdefault('operonsi.' + name.split('.', 1)[1], module)
 
 
 _bind_released_application()
@@ -45,7 +45,7 @@ def configuration(root, tag=None):
         if str(Version(value[key])) != value[key]:
             raise ValueError(f'{key} must be a canonical version')
     if value['minimum_application'] != value['build_application']:
-        forward = os.environ.get('OPERON_FORWARD_MINIMUM') == '1'
+        forward = os.environ.get('OPERONSI_FORWARD_MINIMUM') == '1'
         if not forward or Version(value['minimum_application']) <= Version(value['build_application']):
             raise ValueError('Build and verify with the minimum supported application')
         # Transitional release: the declared minimum application is not
@@ -58,13 +58,13 @@ def configuration(root, tag=None):
 
 
 def released_application(root, config):
-    import operon
+    import operonsi
     if not sys.flags.isolated:
         raise ValueError('Use python -I to exclude checkout and user Python paths')
-    if Path(operon.__file__).resolve().parent == (root / 'operon').resolve():
+    if Path(operonsi.__file__).resolve().parent == (root / 'operonsi').resolve():
         raise ValueError('Install the released application; do not build with the source checkout')
-    if operon.__version__ != config['build_application']:
-        raise ValueError(f"Expected released Operon {config['build_application']}; got {operon.__version__}")
+    if operonsi.__version__ != config['build_application']:
+        raise ValueError(f"Expected released OperonSI {config['build_application']}; got {operonsi.__version__}")
 
 
 def quickstart(root, output, version):
@@ -74,7 +74,7 @@ def quickstart(root, output, version):
     if missing:
         raise FileNotFoundError('Quickstart documents are missing: ' + ', '.join(missing))
     sources = documents
-    archive = output / f'Operon-Quickstart-v{version}.zip'
+    archive = output / f'OperonSI-Quickstart-v{version}.zip'
     with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as target:
         for source in sources:
             target.write(source, source.relative_to(root).as_posix())
@@ -90,7 +90,7 @@ def audit_archive(root, output, version):
         raise FileNotFoundError(f'Audit evidence is missing: {evidence}')
     if not report.is_file():
         raise FileNotFoundError(f'Audit report is missing: {report}')
-    archive = output / f'Operon-Operator-Audit-v{version}.zip'
+    archive = output / f'OperonSI-Operator-Audit-v{version}.zip'
     with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as target:
         target.write(report, f'docs/verification/{report.name}')
         for source in sorted(scripts.glob('*.py')) + sorted(scripts.glob('*.md')):
@@ -104,7 +104,7 @@ def audit_archive(root, output, version):
 def build(root, output, tag=None):
     config = configuration(root, tag)
     released_application(root, config)
-    from operon.library_bundle import build_bundle, sha256
+    from operonsi.library_bundle import build_bundle, sha256
     legacy_only = LEGACY_APPLICATION
     source = root / 'library/seed'
     result = build_bundle(source if source.is_dir() else root, output, config['version'])
@@ -126,7 +126,7 @@ def build(root, output, tag=None):
     system = platform.system()
     if system not in {'Windows', 'Linux'}:
         raise ValueError('Official library bundles currently target Windows and Linux')
-    native = path.with_name(f'Operon-Library-v{config["version"]}-{system}.operon-library.zip')
+    native = path.with_name(f'OperonSI-Library-v{config["version"]}-{system}.operon-library.zip')
     legacy_native = native.with_name(f'BioPipe-Library-v{config["version"]}-{system}.biopipe-library.zip')
     if legacy_only:
         # Studio 3.1.0's UI accepts only the legacy envelope name.

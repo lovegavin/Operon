@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from operon import root_modules
+from operonsi import root_modules
 
 
 def _tree(root, version):

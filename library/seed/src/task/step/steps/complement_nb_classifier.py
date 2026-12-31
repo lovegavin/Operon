@@ -6,7 +6,7 @@ from ._nb_common import ComplementNBWithCoef
 
 
 class ComplementNBClassifierStep(_ClassificationBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'complement_nb_classifier.ComplementNBClassifierStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

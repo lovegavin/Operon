@@ -8,11 +8,12 @@ from src.core import StepError
 from src.task.context import Context
 from src.task.step.base import Step
 
-from ._ext_common import labels_in_order, make_form, reorder
+from ._ext_common import labels_in_order, make_form
+from ._observed_values import observed_matrix
 
 
 class KendallTauStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'kendall_tau.KendallTauStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -61,16 +62,17 @@ class KendallTauStep(Step):
         fx = ctx.step_params.get("feature_x", "feature")
         fy = ctx.step_params.get("feature_y", "feature")
         out_name = ctx.step_params.get("output", self.name)
-        X = reorder(xform, sample_dim, fx).astype(np.float64)
-        Y = reorder(yform, sample_dim, fy).astype(np.float64)
-        xs = labels_in_order(xform, sample_dim); ys = labels_in_order(yform, sample_dim)
-        if xs != ys:
-            common = [s for s in xs if s in set(ys)]
-            if len(common) < 3:
-                raise StepError("kendall_tau needs at least three shared samples")
-            X = X[[xs.index(s) for s in common]]
-            Y = Y[[ys.index(s) for s in common]]
-        xf = labels_in_order(xform, fx); yf = labels_in_order(yform, fy)
+        X = observed_matrix(xform, sample_dim, fx, "kendall_tau")
+        Y = observed_matrix(yform, sample_dim, fy, "kendall_tau")
+        xs = labels_in_order(xform, sample_dim)
+        positions = yform.labels[sample_dim]
+        shared = [s for s in xs if s in positions]
+        if len(shared) < 3:
+            raise StepError("kendall_tau needs at least three shared samples")
+        X = X[[xform.labels[sample_dim][s] for s in shared]]
+        Y = Y[[positions[s] for s in shared]]
+        xf = labels_in_order(xform, fx)
+        yf = labels_in_order(yform, fy)
         tau = np.full((len(xf), len(yf)), np.nan, dtype=np.float64)
         for i in range(len(xf)):
             for j in range(len(yf)):

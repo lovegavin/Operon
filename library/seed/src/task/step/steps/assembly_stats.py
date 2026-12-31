@@ -151,7 +151,7 @@ def run_quast(
 
 
 class AssemblyStatsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "assembly_stats.AssemblyStatsStep.parameters.json"
 
     definition = {

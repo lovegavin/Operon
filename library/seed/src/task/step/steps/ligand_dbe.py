@@ -13,7 +13,7 @@ _STATISTICS = ("dbe", "dbe_rounded", "integer_dbe", "halogen_count", "dbe_minus_
 
 
 class LigandDbeStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     """Ligand double-bond equivalents"""
     parameters_file = "ligand_dbe.LigandDbeStep.parameters.json"
     definition = {

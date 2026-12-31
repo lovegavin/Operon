@@ -6,11 +6,11 @@ import json
 import pytest
 from historical_capsule import historical_plan
 
-from operon import analysis, mcp_server
-from operon.accounts import Accounts
-from operon.capsules import frozen
-from operon.capsules.sources import SourceTree
-from test_analysis_surfaces import analysts
+from operonsi import analysis, mcp_server
+from operonsi.accounts import Accounts
+from operonsi.capsules import exchange, frozen
+from operonsi.capsules.sources import SourceTree
+from test_analysis_surfaces import _build, analysts
 from test_graph_protocol import workspace
 
 
@@ -56,11 +56,14 @@ def test_preview_uses_only_verified_frozen_files(workspace, monkeypatch):
     summary = workspace.preview(capsule)
     assert summary == workspace.preview(capsule, expanded=False)
     assert summary["inputs"] == [{"id": "csv", "bytes": len(raw.encode())}]
-    assert not {"files", "graph", "asset_plan"}.intersection(summary)
+    assert not {"files", "graph", "asset_plan", "asset_requirements"}.intersection(summary)
     details = workspace.preview(capsule, expanded=True)
     assert details["revision"] == revision and details["graph"] == saved["graph"]
-    assert details["asset_plan"] == json.loads(plan["files"][frozen.ASSET_PLAN])
-    assert {row["id"] for row in details["asset_plan"]["entries"]} == {
+    assert frozen.ASSET_PLAN not in plan["files"] and "asset_plan" not in details
+    requirements = details["asset_requirements"]
+    assert requirements == json.loads(plan["files"][frozen.REQUIREMENTS])
+    assert "://" not in json.dumps(requirements)
+    assert {row["id"] for row in requirements["requirements"]} == {
         "m49_regions", "cpython_3_12_16_x86_64"}
     files = {row["path"]: row for row in details["files"]}
     assert set(files) == set(plan["manifest"])
@@ -68,7 +71,8 @@ def test_preview_uses_only_verified_frozen_files(workspace, monkeypatch):
         assert files[name] == {"path": name, "bytes": len(content.encode()),
                                "sha256": hashlib.sha256(content.encode()).hexdigest()}
     item, = details["inputs"]
-    assert item == {"id": "csv", "type": "text", "file": "data.csv", **files[item["path"]]}
+    assert item == {"id": "csv", "type": "text", **files[item["path"]]}
+    assert "data.csv" not in json.dumps(details["graph"])
     assert plan["files"][item["path"]] == raw
     assert [{k: op[k] for k in ("library_id", "library_version", "operator_id")}
             for op in details["operators"]] == summary["operators"]
@@ -125,7 +129,7 @@ def test_check_rejects_missing_module_and_preview_lists_real_sources(workspace, 
         node["operator"]["library_version"] = "0.1.0"
     plan = historical_plan(graph, {"csv": "private rows"}, previous)
     with pytest.raises(analysis.AnalysisError) as rejected:
-        workspace.inspect_capsule(analysis._encode(plan).decode())
+        workspace.inspect_capsule(exchange.pack(analysis._encode(plan)))
     assert rejected.value.code == "invalid_plan"
     analysis._publish(workspace.capsules / plan["capsule_id"] / "plan.json", plan)
     details = workspace.preview(plan["capsule_id"], expanded=True)
@@ -144,7 +148,9 @@ def test_check_and_expanded_preview_are_scoped_queries(analysts, tmp_path):
     checked = alice.http("check", revision=revision)
     assert checked == alice.cli("check", revision=revision) == alice.mcp("check", revision=revision)
     bob.http("check", revision=revision, error="not_found")
-    capsule = alice.cli("build", revision=revision, inputs='{"csv":"private rows"}')["capsule_id"]
+    inputs = '{"csv":"private rows"}'
+    alice.cli("build", revision=revision, inputs=inputs, error="unknown_command")
+    capsule = _build(alice.cli, revision=revision, inputs=inputs)["capsule_id"]
     preview = alice.http("preview", capsule=capsule, expanded=True)
     assert preview == alice.mcp("preview", capsule=capsule, expanded=True)
     assert preview == alice.cli("preview", capsule=capsule, expanded=True)

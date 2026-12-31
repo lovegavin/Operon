@@ -16,7 +16,7 @@ _COLUMNS = [
 
 
 class MzidentmlReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'mzidentml_reader.MzidentmlReader.parameters.json'
     definition = {
         'protocol_revision': '1.0',

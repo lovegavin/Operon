@@ -61,7 +61,7 @@ def _isoelectric(seq: str) -> float:
 
 
 class ProteinPropertiesStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'protein_properties.ProteinPropertiesStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

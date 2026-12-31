@@ -37,18 +37,23 @@ def harvey_collier(result, skip: int):
     """
     if skip < 2:
         raise StepError("harvey_collier: skip must cover the initial fit")
-    recursive = recursive_olsresiduals(result, skip=int(skip), alpha=0.95)
+    y = result.model.endog
+    if np.linalg.norm(result.resid) <= np.finfo(float).eps * len(y) * np.linalg.norm(y):
+        raise StepError("harvey_collier: a perfect fit has no residual variation")
+    try:
+        recursive = recursive_olsresiduals(result, skip=int(skip), alpha=0.95)
+    except (ValueError, np.linalg.LinAlgError) as exc:
+        raise StepError("harvey_collier: initial design must have full rank") from exc
     raw = np.asarray(recursive[3], dtype=float)
     residuals = raw[int(skip):]
-    residuals = residuals[np.isfinite(residuals)]
-    if residuals.size < 2 or np.std(residuals, ddof=1) == 0.0:
+    if not np.isfinite(residuals).all() or residuals.size < 2 or np.std(residuals, ddof=1) == 0.0:
         raise StepError("harvey_collier: too few usable recursive residuals")
     test = stats.ttest_1samp(residuals, 0.0)
     return float(test.statistic), float(test.pvalue), int(residuals.size - 1)
 
 
 class HarveyCollierStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'harvey_collier.HarveyCollierStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -108,6 +113,7 @@ class HarveyCollierStep(Step):
                 "statistic": {name: i for i, (name, _) in enumerate(rows)},
                 "value": {"value": 0},
             },
+            dtype=np.float64,
         )
         self._export = {
             "statistic": float(statistic),

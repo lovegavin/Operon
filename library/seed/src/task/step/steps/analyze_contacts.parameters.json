@@ -54,15 +54,15 @@
     },
     "view": {
       "type": "string",
-      "x-operon-path": "workflow"
+      "x-operonsi-path": "workflow"
     },
     "phasing_track": {
       "type": "string",
-      "x-operon-path": "workflow"
+      "x-operonsi-path": "workflow"
     },
     "features": {
       "type": "string",
-      "x-operon-path": "workflow"
+      "x-operonsi-path": "workflow"
     },
     "features_format": {
       "type": "string",

@@ -10,8 +10,8 @@ from xml.etree import ElementTree
 
 import pytest
 
-from operon.capsules import exchange
-from operon.operator_runtime_asset import SHA256
+from operonsi.capsules import exchange
+from operonsi.operator_runtime_asset import SHA256
 from test_delegation_evidence import _matching_comparison
 from test_spatial_factorial import CONDITIONS, LIMITS, _case, _design, _hash, _inputs, _verify, _write
 from test_spatial_factorial_reference import _match
@@ -99,11 +99,11 @@ def _check_pair(original, replay, comparison, graph):
     assert comparison == _matching_comparison(graph, original, replay["run_id"], remote=False)
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_SPATIAL_PAIRED"), reason="Requires both complete series and both audits")
+@pytest.mark.skipif(not os.getenv("OPERONSI_SPATIAL_PAIRED"), reason="Requires both complete series and both audits")
 def test_spatial_paired_runs(record_property):
-    root = Path(os.environ["OPERON_SPATIAL_PAIRED"])
+    root = Path(os.environ["OPERONSI_SPATIAL_PAIRED"])
     systems = ("linux", "windows")
-    archives = {s: os.environ["OPERON_SPATIAL_" + s.upper() + "_SHA256"] for s in systems}
+    archives = {s: os.environ["OPERONSI_SPATIAL_" + s.upper() + "_SHA256"] for s in systems}
     series = {(s, phase): _trials(root, s, phase, archives[s]) for s in systems for phase in ("baseline", "replay")}
     references, digests, versions = {}, {}, {}
     for system in systems:
@@ -146,7 +146,7 @@ def test_spatial_paired_runs(record_property):
                   reference_versions=versions, input_sha256=audit["input_sha256"], observations=3639, labeled=3611,
                   application_runs=len(rows), additional_replays=len(rows), comparisons=len(audit["paired"]),
                   observed_ari_by_rounds=metrics, trials=rows)
-    path = Path(os.environ["OPERON_SPATIAL_PAIRED_REPORT"])
+    path = Path(os.environ["OPERONSI_SPATIAL_PAIRED_REPORT"])
     _write(path, result)
     record_property("spatial_paired_sha256", _hash(path))
 

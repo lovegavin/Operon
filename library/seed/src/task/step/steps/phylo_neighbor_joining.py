@@ -12,7 +12,7 @@ from ._phylo_infer import neighbor_joining
 
 
 class PhyloNeighborJoiningStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "phylo_neighbor_joining.parameters.json"
     definition = {
         'protocol_revision': '1.0',

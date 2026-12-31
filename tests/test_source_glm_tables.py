@@ -1,8 +1,10 @@
 """Historical table wrappers only. See docs/protocol/operator.md for current operator validation."""
 
 from copy import deepcopy
+import csv
 from importlib.metadata import version
 import json
+import os
 from pathlib import Path
 import warnings
 
@@ -97,9 +99,10 @@ def _reference(name, params, columns):
     for key in params["predictors"]:
         values = columns[key][keep]
         if key == GROUP:
-            assert set(values) == {0., 1., 2.}
-            design.extend([values == 1, values == 2])
-            names.extend([GROUP + "_1.0", GROUP + "_2.0"])
+            levels = sorted(set(values))
+            assert levels == list(range(len(levels)))
+            design.extend(values == j for j in levels[1:])
+            names.extend([f"{GROUP}_{j}" for j in levels[1:]])
         else:
             design.append(values)
             names.append(key)
@@ -118,14 +121,13 @@ def _reference(name, params, columns):
     ci = result.conf_int(alpha=1.0 - params.get("confidence", 0.95))[:size]
     stats = ["coef", "se", "z", "P", "CI_low", "CI_high"]
     numbers = [params_fit, se, result.tvalues[:size], result.pvalues[:size], *ci.T, np.exp(params_fit)]
-    info = dict(method=METHODS[name], terms=names, n=len(y), aic=float(result.aic))
+    info = dict(missing_code=None, method=METHODS[name], terms=names, n=len(y), aic=float(result.aic))
     log = dict(terms=names, n=len(y), aic=float(result.aic), coef=params_fit.tolist(),
                se=se.tolist(), p=result.pvalues[:size].tolist())
     if name != IG:
         info["llf"] = log["llf"] = float(result.llf)
     if name in COUNTS:
         axis = "term"
-        info["missing_code"] = None
         stats.extend(["rate_ratio", "RR_CI_low", "RR_CI_high"])
         numbers.extend(np.exp(ci).T)
         log["rate_ratio"] = np.exp(params_fit).tolist()
@@ -177,7 +179,7 @@ def _observe(step, form, params):
         warnings.simplefilter("always")
         try:
             step.run(ctx, [form])
-        except (StepError, np.linalg.LinAlgError) as exc:
+        except StepError as exc:
             assert not ctx
             result = dict(exception=type(exc).__name__, reason=str(exc))
         else:
@@ -187,12 +189,49 @@ def _observe(step, form, params):
     return result, [str(item.message) for item in caught]
 
 
+def _public(name):
+    from public_table_pins import DATA_COMMIT, FILES
+
+    dataset = "InsectSprays" if name in COUNTS else "trees"
+    path = Path(os.environ["OPERONSI_PUBLIC_INPUTS"]) / (dataset + ".csv")
+    n, digest = FILES[dataset]
+    assert _sha(path) == digest
+    with path.open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert len(rows) == n
+    ids = [r["rownames"] for r in rows]
+    params = dict(output="checked", response_label=Y)
+    source = dict(dataset=dataset, repository="vincentarelbundock/Rdatasets", commit=DATA_COMMIT,
+                  sha256=digest, rows=n, selection="all rows in original file order")
+    if name in COUNTS:
+        levels = sorted({r["spray"] for r in rows})
+        assert levels == list("ABCDEF")
+        source.update(mapping={GROUP: "spray", Y: "count"}, levels=levels)
+        columns = {GROUP: [levels.index(r["spray"]) for r in rows], Y: [int(r["count"]) for r in rows]}
+        params.update(predictors=[GROUP], categorical=[GROUP])
+    else:
+        fields = {Z: "Height", Y: "Volume", X: "Girth"}
+        source.update(mapping=fields)
+        columns = {k: [float(r[field]) for r in rows] for k, field in fields.items()}
+        params["predictors"] = [X, Z]
+        if name == IG:
+            params["confidence"] = 0.95
+    data = np.asarray(list(columns.values()), dtype=float)
+    return (_matrix(data.T, ids, "feature", list(columns), True), params,
+            dict(zip(columns, data, strict=True)), source)
+
+
 @pytest.mark.parametrize("name", METHODS)
-@pytest.mark.parametrize("case", CASES)
+@pytest.mark.parametrize("case", [*CASES, pytest.param("public", marks=pytest.mark.skipif(
+    not os.getenv("OPERONSI_PUBLIC_INPUTS"), reason="Requires pinned public R tables"))])
 def test_source_glm_tables(name, case, isolated_runtime, record_property):
     step, proof = _source(name)
     step.name = name
-    form, params, columns = _inputs(name, case)
+    if case == "public":
+        form, params, columns, provenance = _public(name)
+    else:
+        form, params, columns = _inputs(name, case)
+        provenance = "Deterministic artificial numeric table, unique IDs, full or transposed."
     original = _snapshot(form)
     files = ["_stats21_common"]
     if name in COUNTS:
@@ -204,13 +243,11 @@ def test_source_glm_tables(name, case, isolated_runtime, record_property):
                  input=original, environment=isolated_runtime, tolerance=TOLERANCES,
                  helper_sha256={k: _sha(directory / (k + ".py")) for k in files},
                  reference=reference, versions={k: version(k) for k in ("numpy", "statsmodels", "pandas", "scipy")},
-                 provenance="Deterministic artificial numeric table, unique IDs, full or transposed.",
+                 provenance=provenance,
                  metric="Absolute error <= atol + rtol * abs(reference). Compare names, positions and n exactly. "
                         "Use complete rows for selected columns. Check invalid count support and convergence.",
                  limitations="Historical source only. No offset, weights, alternative parameterizations, "
                              "general missingness policy, protocol acceptance or production use.")
-    issue = None
-    expected = None
     reason = REJECTIONS.get(case)
     if case in ("negative", "fraction_or_zero"):
         reason = "nonnegative integer counts" if name in COUNTS else "strictly positive"
@@ -224,50 +261,23 @@ def test_source_glm_tables(name, case, isolated_runtime, record_property):
         assert settings["converged"] == (case != "iteration")
     actual, notes = _observe(step, form, params)
     assert _snapshot(form) == original
-    if reason:
-        if name in COUNTS and case in ("negative", "fraction_or_zero"):
-            assert "form" in actual
-            issue = "silently_removed_negative" if case == "negative" else "fractional_count"
-            assert actual["log"]["n"] == len(form.info["origin"]) - (case == "negative")
-            # Separately identify the subset used by an out-of-scope fit.
-            if case == "negative":
-                remaining = {k: v[1:] for k, v in columns.items()}
-                subset, detail = _reference(name, params, remaining)
-                assert detail["converged"]
-                proof["subset"] = dict(kept_rows=list(range(1, 72)), reference=subset,
-                                       errors=_compare(subset, actual))
-        else:
-            assert actual["exception"] == "StepError" and reason in actual["reason"]
-    elif case in ("missing_x", "missing_group") and name not in COUNTS:
-        if case == "missing_x":
-            assert actual["exception"] == "LinAlgError" and "SVD" in actual["reason"]
-            issue = "rank_before_missing_filter"
-        else:
-            assert actual["log"]["n"] == 72 and "组别_nan" in actual["log"]["terms"]
-            issue = "missing_category_became_level"
-        ids = settings["rows"]
-        clean = _matrix(form.data[ids], [form.info["origin"][i] for i in ids], "feature", [Z, Y, GROUP, X], False)
+    if case == "iteration":
+        reason = "did not converge"
+        proof["unconverged_reference"] = expected
+        expected = dict(reject=reason)
+        retry = dict(params, maxiter=200)
+        full, conditions = _reference(name, retry, columns)
+        assert conditions["converged"]
+        assert conditions["matrix"] == settings["matrix"] and conditions["rows"] == settings["rows"]
         control, _ = _source(name)
         control.name = name
-        before = _snapshot(clean)
-        result, _ = _observe(control, clean, params)
-        assert _snapshot(clean) == before
-        proof["control"] = dict(input=before, observed=result, errors=_compare(expected, result))
+        result, _ = _observe(control, form, retry)
+        assert _snapshot(form) == original
+        proof["retry"] = dict(parameters=retry, conditions=conditions, expected=full,
+                              observed=result, errors=_compare(full, result))
+    if reason:
+        assert actual["exception"] == "StepError" and reason in actual["reason"]
     else:
         proof["errors"] = _compare(expected, actual)
-        if case == "iteration":
-            assert not settings["converged"] and "converged" not in actual["log"]
-            issue = "unmarked_nonconvergence"
-            retry = dict(params, maxiter=200)
-            full, conditions = _reference(name, retry, columns)
-            assert conditions["converged"]
-            assert conditions["matrix"] == settings["matrix"] and conditions["rows"] == settings["rows"]
-            control, _ = _source(name)
-            control.name = name
-            result, _ = _observe(control, form, retry)
-            assert _snapshot(form) == original and result["log"]["coef"] != actual["log"]["coef"]
-            proof["retry"] = dict(parameters=retry, conditions=conditions, expected=full,
-                                  observed=result, errors=_compare(full, result))
-    state = "discrepancy" if issue else ("rejected" if reason else "pass")
-    proof.update(expected=expected, observed=actual, conclusion=state, issue=issue, warnings=notes)
+    proof.update(expected=expected, observed=actual, conclusion="rejected" if reason else "pass", warnings=notes)
     record_property("source_glm", json.dumps(proof, ensure_ascii=False, allow_nan=False, sort_keys=True))

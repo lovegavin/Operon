@@ -9,13 +9,13 @@ from xml.etree import ElementTree
 
 from fastapi.testclient import TestClient
 
-from operon.accounts import Accounts, DEPLOY_ASSETS
-from operon.receipts import ReceiptStore, sha256_of
-from operon.root_remote import RemoteAdapter
+from operonsi.accounts import Accounts, DEPLOY_ASSETS
+from operonsi.receipts import ReceiptStore, sha256_of
+from operonsi.root_remote import RemoteAdapter
 from src.web.v0 import create_app
 from test_analysis_named_outputs import INPUTS, _check_branches, _graph, _json, _verify
 from test_analysis_surfaces import Analyst, analysts
-from test_compute_transfer_live import _collect, _limits, _sha, service
+from test_compute_transfer_live import _collect, _sha, service
 from test_stage_table_file import DIGEST, RAW
 from runtime_assets import runtime_path, select_links
 from scripts.build_operator_runtime import FILENAME, SHA256, SIZE
@@ -157,9 +157,13 @@ def test_https_missing_assets_admin_approval_then_explicit_new_run(analysts, ser
     data = accounts.data_root
     destination = dict(target="lab", expected_root_id=pin, expected_account="worker")
     sender = RemoteAdapter(tmp_path, tmp_path / "data", actor="alice")
-    sender.login("lab", "Worker-Test-12345", "worker")
-    accounts.set_compute_grant("worker", pin, granted=True, actor="chief")
-    _limits(accounts, pin, runs=2, steps=6)
+    verified = sender.get("lab")
+    assert verified["created_by"] == "alice" and verified["root_id"] == pin
+    assert not RemoteAdapter(tmp_path, tmp_path / "data", actor="owner").list()
+    assert not RemoteAdapter(tmp_path, tmp_path / "data", actor="bob").list()
+    login = sender.login("lab", "Worker-Test-12345", "worker", expected_root_id=pin,
+                         expected_service_address=verified["verified_address"])
+    assert login["account"] == "worker" and login["root_id"] == pin
     revision = alice.mcp("save", graph=_json(_graph()))["revision"]
     capsule = alice.cli("build", revision=revision, inputs=_json(INPUTS))["capsule_id"]
     local, = (tmp_path / "data/analysis").glob(f"*/capsules/{capsule}")
@@ -180,9 +184,6 @@ def test_https_missing_assets_admin_approval_then_explicit_new_run(analysts, ser
     assert (replica / "runs" / (first + ".json")).read_bytes() == failure
     record = json.loads(failure)["record"]
     assert record["steps"] == [] and record["error"]["code"] == "environment_failed" and "result" not in record
-    before = alice.cli("review", **preview)["quota"]["usage"]
-    assert before == dict(accepted_runs=1, queued=0, running=0, reserved_steps=0, recorded_steps=0,
-                          interrupted_steps=0, stored_plan_bytes=len(bundle))
     assert not list(incoming.rglob("asset-request.json"))
     sent = alice.http("request-assets", **destination, run=first)
     assert sent == dict(target=failed["target"], capsule_id=capsule, run_id=first,
@@ -215,15 +216,14 @@ def test_https_missing_assets_admin_approval_then_explicit_new_run(analysts, ser
     assert [digest for method, digest in wire if method == "submit"] == [_sha(bundle)]
     assert not any(item["verified"] for item in alice.http("assets", capsule=capsule)["files"])
     renewed = alice.http("review", **preview)
-    assert renewed["quota"]["usage"] == before and renewed["analysis_submission"] is True
+    assert renewed["analysis_submission"] is True
     second = alice.mcp("delegate", **preview, confirmation=renewed["confirmation"], request_id="second")["run_id"]
     assert second != first and _collect(alice.http, destination, second)["state"] == "succeeded"
     ids = dict(capsule=capsule, run=second)
     result = alice.cli("result", **ids)
     charts = _check_outputs(result)
     _verify(result, alice.mcp("export", **ids, format="json"))
-    after = alice.http("review", **preview)["quota"]["usage"]
-    assert after == dict(before, accepted_runs=2, recorded_steps=6)
+    assert len(result["steps"]) == 6
     success = (replica / "runs" / (second + ".json")).read_bytes()
     envelope = json.loads(success)
     graph = _check_implementation(plan, result, envelope)
@@ -240,6 +240,6 @@ def test_https_missing_assets_admin_approval_then_explicit_new_run(analysts, ser
         root=pin, revision=revision, capsule=capsule, bundle_sha256=_sha(bundle), asset_plan_sha256=digest,
         request=row, marker_sha256=_sha(marker), first_run=first, failure_sha256=_sha(failure), failed_steps=0,
         failure_reason=failed["reason"], deployment=deployment, second_run=second, success_sha256=_sha(success),
-        usage_before=before, usage_after=after, steps=[s["id"] for s in result["steps"]], charts=charts,
+        steps=[s["id"] for s in result["steps"]], charts=charts,
         result_sha256=result["result_sha256"], transfers=transfers, inputs=INPUTS, regions_csv=RAW.decode(),
         graph=graph, manifest=plan["manifest"], execution=result, record_sha256=envelope["sha256"])))

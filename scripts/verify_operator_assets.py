@@ -3,31 +3,32 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from copy import deepcopy
 from hashlib import sha256
 import json
-import os
+import shutil
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
+from unittest.mock import patch
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from operon import analysis, table_wheel
-from operon.accounts import Accounts
-from operon.assets import blob_store, library_files, local_files, official, plan, saved
-from operon.assets.errors import AssetError
-from operon.assets.inspection import reference
-from operon.capsules import validation
-from operon.libraries import deploy_assets, install_library
-from operon.libraries.manifest import operator_entries
-from operon.libraries.package import file_sha256, read_library_wheel
+from operonsi import analysis, table_wheel
+from operonsi.accounts import Accounts
+from operonsi.assets import blob_store, library_files, local_files, managed, official, plan
+from operonsi.assets.errors import AssetError
+from operonsi.assets.inspection import reference
+from operonsi.capsules import validation
+from operonsi.file_browse import maintenance_root, provision
+from operonsi.libraries import adoption
+from operonsi.libraries.manifest import operator_entries
+from operonsi.libraries.package import file_sha256, read_library_wheel
 
 
 def operators(wheel):
-    if wheel.name.startswith("operon_table_library-"):
+    if wheel.name.startswith("operonsi_table_library-"):
         table_wheel.release_bytes(wheel, require_region=True)
         payload = table_wheel.verified(wheel)
         for name in sorted(table_wheel.ALL):
@@ -73,83 +74,84 @@ def _installation(folder, wheels):
     with TemporaryDirectory(prefix="op-check-") as tmp:
         root = Path(tmp)
         data = root / "data"
-        accounts = Accounts(data, root / "secrets")
-        owner = accounts.create("owner", "owner")["account"]
+        accounts = Accounts(data, root / "secrets", execution_root=root)
+        accounts.mint_bootstrap_token()
+        owner = accounts.bootstrap("owner")["account"]
+        ws = analysis.Workspace(data, owner, root=root)
+        provision(ws, shared=True)
         try:
             analysis.TABLES = root / "library/tables"
             for name in sorted(wheels):
-                install_library(data, folder / name)
+                source = folder / name
+                digest = file_sha256(source)
+                staged = maintenance_root(ws) / "operator-packages" / name
+                shutil.copyfile(source, staged)
+                material = "@root/operator-packages/" + name
+                if adoption.review(ws, material)["sha256"] != digest:
+                    raise ValueError(f"Staging changed {name}")
+                adoption.apply(ws, material, digest, accounts)
             if blob_store.list_assets(data):
                 raise ValueError("Expected an empty asset library")
-            yield root, data, owner, saved.PlanAccess(accounts, owner, saved.local_identity(root, data))
+            yield root, data, owner, accounts
         finally:
             analysis.TABLES = before
 
 
-def exercise(installed, key, row, *, local=None, offline=False):
-    from operon import root_modules
-
+def exercise(installed, key, row, *, replay=None):
+    """Exercise the download path, identifying any offline replay explicitly."""
     start = monotonic()
-    root, data, owner, access = installed
+    root, data, owner, accounts = installed
     lib, version, op = key
-    request = dict(module="asset", kind="resolve", library=lib, version=version, operators=[op], save=True)
-    ctx = dict(root=root, data=data, account=owner["username"], role=owner["role"])
-    resolved = root_modules.handle(request, ctx)
-    if "plan_path" not in resolved:
-        raise ValueError(f"Cannot extract {key}: {resolved.get('error')}")
-    path = Path(resolved["plan_path"])
-    original = plan.load_plan(path)
-    if list(original["operators"]) != [f"{lib}@{version}:{op}"] or original["entries"] != row["entries"]:
+    issued = managed.generate(root, accounts, owner, lib, version, [op])
+    ref = reference(issued)
+    path, selected = managed.resolve(root, accounts, owner, **ref, material=issued["path"])
+    if (list(selected["operators"]) != [f"{lib}@{version}:{op}"] or selected["entries"] != row["entries"]
+            or path != data / "root-workspace" / "asset-plans" / (ref["plan_id"] + ".json")
+            or ref["content_sha256"] != ref["plan_id"]):
         raise ValueError(f"Extraction differs from the operator file for {key}")
-    selected = original
-    workspace = data / "workspaces" / owner["username"]
-    paths = {}
-    directory = None
-    if offline:
-        from operon.assets import fetch
-
-        directory = workspace / "offline"
-        items, links = fetch._plan_files(original["entries"], directory, limits=fetch._file_limits(original))
-        if local is None or links or len(items) != len(original["entries"]):
-            raise ValueError(f"Expected one offline file per asset for {key}")
-        paths = {item["entry"]: Path(item["target"]) for item in items}
-    elif local is not None:
-        edited = deepcopy(original)
-        for entry in edited["entries"]:
-            name = "selected/" + entry["sha256"] + ".data"
-            paths[entry["id"]] = workspace / name
-            entry["sources"].insert(0, dict(kind="local", mode="hardlink", path=name))
-        selected = saved.save_plan(data, edited, access)
-    if local is not None:
-        for entry in selected["entries"]:
-            target = paths[entry["id"]]
-            target.parent.mkdir(parents=True, exist_ok=True)
-            os.link(local / entry["sha256"], target)
     prior = local_files.verify_selection(data / "assets", selected, measure=True)
     missing = {item["id"] for item in prior if item["state"] == plan.STATUS_MISSING}
     if any(item["state"] not in (plan.STATUS_MISSING, plan.STATUS_READY) for item in prior):
         raise ValueError(f"Unverified prior files for {key}")
-    if local is not None and len(missing) != len(selected["entries"]):
-        raise ValueError(f"Expected every file to be absent for {key}")
-    result = deploy_assets(data, plan=str(path), account=owner, expected_plan=reference(selected),
-                           fetched_dir=directory)
-    mode = "download" if local is None else "hardlink"
-    if ({item["id"] for item in result["installed"]} != missing
-            or any(item["mode"] != mode for item in result["installed"])
+    preview = managed.deploy(root, accounts, owner, **ref)
+    if not preview["dry_run"] or preview["installed"] or {item["id"] for item in preview["entries"]} != missing:
+        raise ValueError(f"Unexpected managed preview for {key}")
+    simulated = set()
+
+    def replay_download(entry, urls, target, limit):
+        digest = entry["sha256"]
+        if (entry not in row["entries"] or urls != [source["url"] for source in entry["sources"]]
+                or digest in simulated or entry["size"] > limit):
+            raise ValueError(f"Unexpected simulated acquisition request for {key}")
+        shutil.copyfile(replay / digest, target)
+        if target.stat().st_size != entry["size"] or file_sha256(target) != digest:
+            raise ValueError(f"Invalid replay artifact for {key}")
+        simulated.add(digest)
+
+    def confirm():
+        return managed.deploy(root, accounts, owner, **ref, material=issued["path"], confirm=True)
+
+    if replay is None:
+        result = confirm()
+    else:
+        if len(missing) != len(selected["entries"]):
+            raise ValueError(f"Expected every file to be absent for {key}")
+        with patch.object(library_files, "_download", replay_download):
+            result = confirm()
+        if len(simulated) != result["network_downloads"]:
+            raise ValueError(f"Incomplete simulated downloads for {key}")
+    if (result["dry_run"] or result["plan_path"] != issued["path"] or reference(result) != ref
+            or {item["id"] for item in result["installed"]} != missing
+            or any(item["mode"] != "download" for item in result["installed"])
             or {item["id"] for item in result["skipped"]} != {e["id"] for e in selected["entries"]} - missing
-            or result["network_downloads"] != (len(missing) if local is None else 0)):
+            or result["network_downloads"] != len(missing)):
         raise ValueError(f"Unexpected acquisition receipt for {key}")
     after = local_files.verify_selection(data / "assets", selected, measure=True)
     if any(item["state"] != plan.STATUS_READY for item in after):
         raise ValueError(f"Verification failed for {key}")
-    if local is not None:
-        for entry in selected["entries"]:
-            if not (data / "assets/blobs" / entry["sha256"]).samefile(paths[entry["id"]]):
-                raise ValueError(f"Not a hardlink for {key}")
-    return dict(identity=key, **row, **reference(selected), before=prior, after=after,
-                network_downloads=result["network_downloads"], installed=result["installed"],
-                reused=result["skipped"], local_selection=local is not None and not offline,
-                offline_directory=offline, elapsed=monotonic() - start)
+    return dict(identity=key, **row, **ref, before=prior, after=after, plan_path=issued["path"],
+                network_downloads=result["network_downloads"] - len(simulated), simulated_downloads=len(simulated),
+                installed=result["installed"], reused=result["skipped"], elapsed=monotonic() - start)
 
 
 def probe_sources(rows):
@@ -183,23 +185,21 @@ def probe_sources(rows):
         return list(pool.map(probe, [(url, checks[url, digest]) for url, digest in sorted(checks)]))
 
 
-def verify(folder, *, cold_links=True, check_urls=True):
+def verify(folder, *, check_urls=True):
     if not __debug__:
         raise ValueError("Use a normal Python build for verification")
     rows = inventory(folder)
     wheels = {row["wheel"] for row in rows.values()}
     report = dict(system=sys.platform, wheels=len(wheels), operators=len(rows), initially_empty=True,
-                  shared=[], cold_links=[], cold_offline=[], urls=[], full_project_acceptance=False)
+                  acquisition="managed-download", shared=[], cold_downloads=[], urls=[], full_project_acceptance=False)
     with _installation(folder, wheels) as installed:
         # Exercise the spatial plan directly before other consumers reuse its runtime.
         for key in sorted(rows, key=lambda k: (k[2] != "spatial.smooth", k)):
             report["shared"].append(exercise(installed, key, rows[key]))
-        local = installed[1] / "assets/blobs"
-        if cold_links:
-            for key, row in rows.items():
-                for offline, part in ((False, "cold_links"), (True, "cold_offline")):
-                    with _installation(folder, [row["wheel"]]) as empty:
-                        report[part].append(exercise(empty, key, row, local=local, offline=offline))
+        replay = installed[1] / "assets/blobs"
+        for key, row in rows.items():
+            with _installation(folder, [row["wheel"]]) as empty:
+                report["cold_downloads"].append(exercise(empty, key, row, replay=replay))
     if check_urls:
         report["urls"] = probe_sources(rows)
     if inventory(folder) != rows:

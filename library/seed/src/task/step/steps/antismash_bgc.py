@@ -207,7 +207,7 @@ def _export_summary(form) -> dict:
 
 
 class AntismashBgcStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "antismash_bgc.AntismashBgcStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',
@@ -278,7 +278,7 @@ class AntismashBgcStep(Step):
                     f"(missing {', '.join(missing)}); the shipped resource only contains the small "
                     "configuration subsets. Install the full database set once with "
                     f"`download-antismash-databases --database-dir {database_dir}` (or point "
-                    "OPERON_ANTISMASH_DB at a complete directory) and retry"
+                    "OPERONSI_ANTISMASH_DB at a complete directory) and retry"
                 )
         binary = Path(str(params.get("antismash_path", "") or "antismash")).expanduser()
         payload = run_antismash(binary, sequences, database_dir=database_dir,

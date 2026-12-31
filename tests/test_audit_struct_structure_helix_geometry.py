@@ -24,7 +24,7 @@ sys.path.insert(0, str(REPO / "library" / "seed" / "src"))
 from src.reader.readers.pdb_reader import PdbReader  # noqa: E402
 from src.task.step.steps import structure_helix_geometry as geom  # noqa: E402
 
-UBQ = Path("D:/Operon Studio/Operon/workspace/T48-structure-geometry/input/1UBQ.pdb")
+UBQ = Path("D:/OperonSI Studio/OperonSI/workspace/T48-structure-geometry/input/1UBQ.pdb")
 
 
 class _Ctx(dict):

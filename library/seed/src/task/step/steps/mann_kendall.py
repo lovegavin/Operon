@@ -10,7 +10,7 @@ from src.task.step.base import Step
 
 
 class MannKendallStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Per-feature Mann-Kendall S, Kendall tau, z and two-sided p."""
     parameters_file = 'mann_kendall.MannKendallStep.parameters.json'
     definition = {
@@ -51,7 +51,7 @@ class MannKendallStep(Step):
         form = inputs[0]
         time_dim = ctx.step_params.get("time_dim", "time")
         feature_dim = ctx.step_params.get("feature_dim", "feature")
-        if form.data.ndim != 2 or time_dim not in form.dims or feature_dim not in form.dims:
+        if form.data.ndim != 2 or time_dim == feature_dim or {time_dim, feature_dim} != set(form.dims):
             raise StepError(f"mann_kendall: expected 2D {time_dim!r}, {feature_dim!r}; got {form.dims}")
         axis = form.dims.index(time_dim)
         values = np.moveaxis(np.asarray(form.data, dtype=np.float64), axis, 0)
@@ -62,8 +62,7 @@ class MannKendallStep(Step):
             x = x[np.isfinite(x)]
             n = len(x)
             if n < 4:
-                rows.append([float("nan")] * 4)
-                continue
+                raise StepError(f"mann_kendall: {features[j]} needs at least four finite values")
             s = 0.0
             for i in range(n - 1):
                 s += float(np.sum(np.sign(x[i + 1:] - x[i])))
@@ -71,15 +70,13 @@ class MannKendallStep(Step):
             tie = float(np.sum(counts * (counts - 1) * (2 * counts + 5)))
             var = (n * (n - 1) * (2 * n + 5) - tie) / 18.0
             if var <= 0:
-                z = 0.0
-                p = 1.0
-            else:
-                z = (s - np.sign(s)) / np.sqrt(var)
-                p = float(2.0 * stats.norm.sf(abs(z)))
+                raise StepError(f"mann_kendall: {features[j]} has zero rank variance")
+            z = (s - np.sign(s)) / np.sqrt(var)
+            p = float(2.0 * stats.norm.sf(abs(z)))
             tau = s / (n * (n - 1) / 2.0)
             rows.append([s, tau, z, p])
         ctx[ctx.step_params.get("output", self.name)] = Form(
-            data=np.asarray(rows, dtype=np.float32),
+            data=np.asarray(rows, dtype=np.float64),
             dims=[feature_dim, "statistic"],
             labels={
                 feature_dim: {name: i for i, name in enumerate(features)},

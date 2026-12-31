@@ -3,7 +3,6 @@
 import hashlib
 import json
 import os
-import shlex
 import subprocess
 import sys
 import zipfile
@@ -11,11 +10,11 @@ from pathlib import Path
 
 import pytest
 
-from operon import backup_files, mcp_service, root_maintenance as maintenance
-from operon.accounts import Accounts, AccountsError
-from operon.analysis import Workspace
-from operon.assets import blob_store
-from operon.root_remote import RemoteAdapter, RemoteError
+from operonsi import backup_files, mcp_service, root_maintenance as maintenance
+from operonsi.accounts import Accounts, AccountsError
+from operonsi.analysis import Workspace
+from operonsi.assets import blob_store
+from operonsi.root_remote import RemoteAdapter, RemoteError
 from scripts import install_server
 from test_installer import archives
 
@@ -28,6 +27,7 @@ PRIVATE = (
     "root/tls.json", "tls/ca.key", "tls/server.key", "root/session.json.tmp-1-2",
     "root/remotes/.lab.tmp-1-2", ".remote_sessions.json.random.tmp", "root/.bootstrap-token.random.tmp",
     "accounts/.sessions.json.random.tmp", "secrets/private.txt", "keys/private/anything.bin",
+    "service.lock", "service.log", ".stop-" + "a" * 32, ".stop-partial",
     "backup/pre-1/root/session.json", "analysis/account/cache/run/data", "incoming/user/cache/tmp",
 )
 PROFILE = Path("root/remotes/lab.json")
@@ -36,7 +36,7 @@ PROFILE = Path("root/remotes/lab.json")
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch):
     for key in tuple(os.environ):
-        if key.startswith("OPERON_"):
+        if key.startswith("OPERONSI_") and not key.startswith("OPERONSI_TEST_"):
             monkeypatch.delenv(key)
 
 
@@ -59,7 +59,7 @@ def _profile(data):
 
 
 def _seed(data, monkeypatch):
-    monkeypatch.setenv("OPERON_SECRETS", str(data / "keys/private"))
+    monkeypatch.setenv("OPERONSI_SECRETS", str(data / "keys/private"))
     for name in PRIVATE:
         _write(data / name, FAKE)
     _write(data / "keys/public.txt", b"not private")
@@ -84,23 +84,30 @@ def _clean(directory, *, profile=True):
 def _cli(root, *args, stdin="", ticket=None):
     env = dict(os.environ, PYTHONUTF8="1")
     if ticket:
-        env["OPERON_TICKET"] = ticket
-    result = subprocess.run([sys.executable, "-B", "-m", "operon.entry", "--root", str(root), "--json", *args],
+        env["OPERONSI_TICKET"] = ticket
+    result = subprocess.run([sys.executable, "-B", "-m", "operonsi.entry", "--root", str(root), "--json", *args],
                             input=stdin, env=env, cwd=Path(__file__).resolve().parents[1], capture_output=True,
                             encoding="utf-8", timeout=20)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
 
 
-def test_cli_restores_real_analysis_and_assets_without_any_saved_sign_in(tmp_path, monkeypatch):
+def test_restores_real_analysis_and_assets_without_any_saved_sign_in(tmp_path, monkeypatch):
     src, out, dest = (tmp_path / name for name in ("来源", "独立备份", "目标"))
     data = src / "data"
     private = data / "key store/private"
-    monkeypatch.setenv("OPERON_SECRETS", str(private))
+    monkeypatch.setenv("OPERONSI_SECRETS", str(private))
     accounts = Accounts(data, private)
     owner = accounts.create("owner", "owner", password=PASSWORD)["account"]
     workspace = Workspace(data, owner)
-    value = workspace.group("门店,实收\n杭州,19\n杭州,25\n苏州,33\n", "门店", "实收")
+    from operonsi.analysis import discover
+    from runtime_assets import install
+    install(data)
+    example = discover()["example"]
+    revision = workspace.save(json.dumps(example["graph"]))["revision"]
+    capsule = workspace.build(revision, json.dumps(example["inputs"]))["capsule_id"]
+    value = workspace.run(capsule)
+    assert value["status"] == "succeeded" and len(value["steps"]) == 3
     ids = value["capsule_id"], value["run_id"]
     bundle = workspace.export(*ids)
     asset = data / "workspaces/owner/测试.csv"
@@ -115,7 +122,7 @@ def test_cli_restores_real_analysis_and_assets_without_any_saved_sign_in(tmp_pat
     _write(private / "extra/key", FAKE)
     _write(data / "mcp-service.json", json.dumps({"enabled": True, "key_id": mcp["key_id"]}).encode())
     profile = _profile(data)
-    saved = _cli(src, "root", "backup", "--out", str(out), "--verify", ticket=ticket)
+    saved = maintenance.backup(data, out, verify=True)
     index = json.loads((out / "backup.json").read_bytes())
     assert saved["verified"] and saved["files"] == len(index["files"])
     assert not index["secrets_included"] and not (out / "key store/private").exists()
@@ -130,8 +137,8 @@ def test_cli_restores_real_analysis_and_assets_without_any_saved_sign_in(tmp_pat
     assert accounts.verify_remote_session(remote)["sub"] == "owner"
     assert accounts.verify_mcp_key(mcp["key"])["username"] == "owner"
 
-    monkeypatch.delenv("OPERON_SECRETS")
-    restored = _cli(dest, "root", "restore", "--from", str(out))
+    monkeypatch.delenv("OPERONSI_SECRETS")
+    restored = maintenance.restore(dest, dest / "data", out)
     restored_data = dest / "data"
     assert restored["root_id"] == (restored_data / "root_id").read_text().strip() != saved["root_id"]
     assert not restored["adopted_identity"] and restored["source"] == str(out)
@@ -142,9 +149,9 @@ def test_cli_restores_real_analysis_and_assets_without_any_saved_sign_in(tmp_pat
                        (restored_accounts.verify_mcp_key, mcp["key"])):
         with pytest.raises(AccountsError):
             check(key)
-    restored_peer = RemoteAdapter(dest, restored_data, actor="owner").get("lab")
-    assert restored_peer["name"] == "lab" and not restored_peer["accounts"]
-    assert not restored_peer.get("session_token") and not restored_peer.get("session_saved")
+    # Legacy shared profiles remain sanitized on disk and are not personal connections.
+    assert json.loads((restored_data / PROFILE).read_bytes()) == profile
+    assert not RemoteAdapter(dest, restored_data, actor="owner").list()
     assert _cli(dest, "login", "--user", "owner", "--password-stdin", stdin=PASSWORD + "\n")["logged_in"]
     assert _cli(dest, "analysis", "result", "--capsule", ids[0], "--run", ids[1]) == value
     assert _cli(dest, "analysis", "export", "--capsule", ids[0], "--run", ids[1]) == bundle
@@ -174,7 +181,7 @@ def test_backup_and_legacy_restore_both_filter_sign_ins_even_when_declared_clean
         for p in out.rglob("*") if p.is_file() and p != out / "backup.json"
     ]
     (out / "backup.json").write_text(json.dumps(index), encoding="utf-8")
-    monkeypatch.delenv("OPERON_SECRETS")
+    monkeypatch.delenv("OPERONSI_SECRETS")
     target = root / "data"
     _write(target / "root_id", b"keep-existing\n")
     result = maintenance.restore(root, target, out, adopt_identity=adopt)
@@ -273,10 +280,10 @@ def test_installed_updater_and_rollback_work_without_checkout_or_current_directo
     data = tmp_path / "custom data"
     for archive in archives:
         with zipfile.ZipFile(archive) as release:
-            assert "operon/backup_files.py" in release.namelist()
+            assert "operonsi/backup_files.py" in release.namelist()
     install_server.install(first, install, data_root=data)
-    helper = install / "bin/operon_backup_files.py"
-    assert helper.read_bytes() == (install / "releases/1/operon/backup_files.py").read_bytes()
+    helper = install / "bin/operonsi_backup_files.py"
+    assert helper.read_bytes() == (install / "releases/1/operonsi/backup_files.py").read_bytes()
     _seed(data, monkeypatch)
     _write(data / "secrets/other", FAKE)
     _write(data / "accounts/accounts.json", b"before-account")
@@ -408,13 +415,13 @@ def test_profile_alias_and_malformed_profiles_never_escape(tmp_path):
 def test_backup_rejects_overlapping_secret_and_export_destinations(tmp_path, monkeypatch):
     data, out = tmp_path / "data", tmp_path / "out"
     _write(data / "workspaces/alice/rows.csv", b"rows")
-    monkeypatch.setenv("OPERON_SECRETS", str(data))
+    monkeypatch.setenv("OPERONSI_SECRETS", str(data))
     with pytest.raises(maintenance.MaintenanceError):
         maintenance.backup(data, out)
     with pytest.raises(install_server.InstallerError):
         install_server._backup_data(data, 2)
     assert not out.exists() and not (data / "backup").exists()
-    monkeypatch.setenv("OPERON_SECRETS", str(data / "private"))
+    monkeypatch.setenv("OPERONSI_SECRETS", str(data / "private"))
     with pytest.raises(maintenance.MaintenanceError):
         maintenance.backup(data, data / "private/backup")
     assert not (data / "private").exists()
@@ -456,30 +463,41 @@ def test_changed_profile_after_verification_cannot_publish_restore(tmp_path, mon
     assert not (dest / "data").exists()
 
 
-def test_real_saved_remote_sign_in_requires_login_after_restore(tmp_path, monkeypatch):
-    client, peer, dest = tmp_path / "client", tmp_path / "peer", tmp_path / "dest"
+@pytest.fixture
+def backup_peer(tmp_path):
+    from test_compute_service_live import _port, _running
+    root = tmp_path / "peer"
+    accounts = Accounts(root / "data", root / "secrets")
+    accounts.create("chief", "owner", password="Chief-Test-12345")
+    accounts.create("worker", "user", password="Worker-Test-12345")
+    with _running(root, _port()) as (service, _):
+        yield service
+
+
+def test_real_saved_remote_sign_in_requires_login_after_restore(tmp_path, monkeypatch, backup_peer):
+    from operonsi.account_settings import settings_path
+    client, dest = tmp_path / "client", tmp_path / "dest"
     data, out = client / "data", tmp_path / "backup"
     private = data / "key store"
-    Accounts(data, private).create("alice", "owner", password=PASSWORD)
-    Accounts(peer / "data", peer / "secrets").create("alice", "owner", password=PASSWORD)
-    # Each side of the subprocess connection must use its own private directory.
+    actor = Accounts(data, private).create("alice", "owner", password=PASSWORD)["account"]
+    settings = settings_path(data, actor).relative_to(data)
     with monkeypatch.context() as context:
-        context.setenv("OPERON_SECRETS", str(private))
+        context.setenv("OPERONSI_SECRETS", str(private))
         adapter = RemoteAdapter(client, data, actor="alice")
-    command = shlex.join([sys.executable, "-B", "-m", "operon.root_cli", "--root", str(peer), "__remote-exec"])
-    pin = adapter.add("lab", "loopback", exec=command)["root_id"]
-    adapter.login("lab", PASSWORD, username="alice")
+    origin = backup_peer["url"]
+    adapter.add("lab", "https", target=origin, ca=backup_peer["ca"])
+    pin = adapter.connect("lab")["root_id"]
+    adapter.login("lab", "Worker-Test-12345", username="worker")
     assert adapter.check("lab")["signed_in"]
     credential, = (private / "remote-sessions").glob("*.json")
     with monkeypatch.context() as context:
-        context.setenv("OPERON_SECRETS", str(private))
+        context.setenv("OPERONSI_SECRETS", str(private))
         maintenance.backup(data, out, verify=True)
         snapshot = install_server._backup_data(data, 2)
     for directory in (out, snapshot):
         assert not (directory / "key store").exists()
-        profile = json.loads((directory / PROFILE).read_bytes())
-        assert profile["exec"] == command and profile["root_id"] == pin
-        assert "actor_sessions" not in profile and "profile_id" not in profile
+        profile = json.loads((directory / settings).read_bytes())["connections"]["lab"]
+        assert profile == {"name": "lab", "channel": "https", "target": origin + "/"}
         for path in directory.rglob("*"):
             if path.is_file() and (b"rses1_" in path.read_bytes() or credential.stem.encode() in path.read_bytes()):
                 pytest.fail("Private peer material was copied", pytrace=False)
@@ -488,9 +506,16 @@ def test_real_saved_remote_sign_in_requires_login_after_restore(tmp_path, monkey
     restored = RemoteAdapter(dest, dest / "data", actor="alice")
     with pytest.raises(RemoteError) as denied:
         restored.check("lab")
+    assert denied.value.code == "remote_unverified"
+    assert not restored.get("lab")["session_saved"]
+    restored.remove("lab")
+    restored.add("lab", "https", target=origin, ca=backup_peer["ca"])
+    assert restored.connect("lab")["root_id"] == pin
+    with pytest.raises(RemoteError) as denied:
+        restored.check("lab")
     assert denied.value.code == "remote_login_required"
-    assert restored.login("lab", PASSWORD, username="alice")["root_id"] == pin
-    assert restored.check("lab", expected_root_id=pin, expected_account="alice")["signed_in"]
+    assert restored.login("lab", "Worker-Test-12345", username="worker")["root_id"] == pin
+    assert restored.check("lab", expected_root_id=pin, expected_account="worker")["signed_in"]
 
 
 def test_legacy_browser_profiles_never_copy_userinfo_or_queries(tmp_path):
@@ -524,7 +549,7 @@ def test_custom_bootstrap_records_do_not_travel_with_user_files(tmp_path):
     Accounts(data, tmp_path / "secrets").mint_bootstrap_token(data / custom)
     token = json.loads((data / custom).read_bytes())["token"].encode()
     ordinary = Path("workspaces/alice/other.json")
-    _write(data / ordinary, b'{"token": "ordinary", "schema": "operon-study/1"}')
+    _write(data / ordinary, b'{"token": "ordinary", "schema": "operonsi-study/1"}')
     maintenance.backup(data, out, verify=True)
     for directory in (out, install_server._backup_data(data, 2)):
         assert not (directory / custom).exists()

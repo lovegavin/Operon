@@ -1,6 +1,6 @@
 """Local-only OpenSSH interoperability for the Studio identity and sign-in controls.
 
-The ephemeral SSH server accepts one fixed Operon entry point and, by default,
+The ephemeral SSH server accepts one fixed OperonSI entry point and, by default,
 only four identity methods. No system users, shell or file service are exposed.
 """
 
@@ -19,9 +19,9 @@ import httpx
 import paramiko
 import pytest
 
-from operon.accounts import Accounts
-from operon.root_remote import RemoteAdapter
-from operon.root_state import root_fingerprint
+from operonsi.accounts import Accounts
+from operonsi.root_remote import RemoteAdapter
+from operonsi.root_state import root_fingerprint
 from test_analysis_http_mcp import gateway
 from test_studio_analysis_live import live_studio, studio_chrome
 
@@ -52,7 +52,7 @@ class IdentityService(paramiko.ServerInterface):
         return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
 
     def check_channel_exec_request(self, channel, command):
-        if command != b"bash -lc 'exec operon __remote-exec'":
+        if command != b"bash -lc 'exec operonsi __remote-exec'":
             return False
         self.requested.set()
         return True
@@ -85,7 +85,7 @@ def _handle(client, peer):
                 peer.workspace(method, request["params"])
             peer.calls.append(method)
             # Never evaluate the requested command. This is a fixed, local, preselected process.
-            result = subprocess.run([sys.executable, "-B", "-m", "operon.entry", "--root", peer.root,
+            result = subprocess.run([sys.executable, "-B", "-m", "operonsi.entry", "--root", peer.root,
                                      "__remote-exec"], cwd=ROOT, input=message,
                                     capture_output=True, timeout=10, check=True)
             if method not in ALLOWED:
@@ -100,7 +100,7 @@ def ssh_peer(tmp_path, monkeypatch):
     ssh = shutil.which("ssh", path="/usr/bin:/bin")
     if not ssh:
         pytest.skip("OpenSSH required")
-    for name in ("OPERON_DATA", "OPERON_ROOT", "OPERON_DATA_ROOT", "OPERON_SECRETS", "SSH_AUTH_SOCK"):
+    for name in ("OPERONSI_DATA", "OPERONSI_ROOT", "OPERONSI_DATA_ROOT", "OPERONSI_SECRETS", "SSH_AUTH_SOCK"):
         monkeypatch.delenv(name, raising=False)
     client_key = paramiko.ECDSAKey.generate()
     peer = SimpleNamespace(root=tmp_path / "peer workspace", host=paramiko.ECDSAKey.generate(),
@@ -116,7 +116,7 @@ def ssh_peer(tmp_path, monkeypatch):
     client_key.write_private_key_file(str(key))
     key.chmod(0o600)
     hosts = tools / "hosts"
-    hosts.write_text("operon-test " + peer.host.get_name() + " " + peer.host.get_base64() + "\n", encoding="ascii")
+    hosts.write_text("operonsi-test " + peer.host.get_name() + " " + peer.host.get_base64() + "\n", encoding="ascii")
     with socket.socket() as listener:
         listener.bind((HOST, 0))
         listener.listen()
@@ -124,7 +124,7 @@ def ssh_peer(tmp_path, monkeypatch):
         config = tools / "config"
         config.write_text(
             f"Host {HOST}\nHostName {HOST}\nPort {listener.getsockname()[1]}\n"
-            f'HostKeyAlias operon-test\nUserKnownHostsFile "{hosts}"\nGlobalKnownHostsFile none\n'
+            f'HostKeyAlias operonsi-test\nUserKnownHostsFile "{hosts}"\nGlobalKnownHostsFile none\n'
             f'IdentitiesOnly yes\nIdentityFile "{key}"\nIdentityAgent none\n'
             "PreferredAuthentications publickey\nUpdateHostKeys no\n", encoding="utf-8")
         # OpenSSH looks up the user's home via passwd. Supply a private config with -F instead.
@@ -179,7 +179,7 @@ def _check(data, peer, *, granted=False):
 
 
 def _legacy_capsule(tmp_path, actor):
-    from operon.capsules.build import build_capsule
+    from operonsi.capsules.build import build_capsule
     from legacy_graph_fixture import seed_graph
     from test_root_remote import _target_resolver, _targets_graph
 
@@ -370,8 +370,8 @@ with tempfile.TemporaryDirectory() as tmp:
 """
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_WINDOWS_PYTHON") or not os.getenv("OPERON_TEST_WINDOWS_CODEX"),
-                    reason="Set OPERON_TEST_WINDOWS_PYTHON and OPERON_TEST_WINDOWS_CODEX from WSL")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_WINDOWS_PYTHON") or not os.getenv("OPERONSI_TEST_WINDOWS_CODEX"),
+                    reason="Set OPERONSI_TEST_WINDOWS_PYTHON and OPERONSI_TEST_WINDOWS_CODEX from WSL")
 @pytest.mark.parametrize(("gateway", "with_run"), [
     (("remote.check,remote.show", False), False),
     (("remote.check,remote.show", False), True),
@@ -391,8 +391,8 @@ def test_windows_codex_verifies_local_ssh_signin_from_wsl(ssh_peer, gateway, tmp
         ssh_peer.accounts.set_compute_grant("worker", saved["root_id"], granted=True, actor="operator")
         capsule = _legacy_capsule(tmp_path, "alice")
     tests = subprocess.check_output(["wslpath", "-w", str(ROOT / "tests")], text=True).strip()
-    process = subprocess.run([os.environ["OPERON_TEST_WINDOWS_PYTHON"], "-B", "-c", WINDOWS_CHECK, tests,
-                              os.environ["OPERON_TEST_WINDOWS_CODEX"], capsule], input=json.dumps(config),
+    process = subprocess.run([os.environ["OPERONSI_TEST_WINDOWS_PYTHON"], "-B", "-c", WINDOWS_CHECK, tests,
+                              os.environ["OPERONSI_TEST_WINDOWS_CODEX"], capsule], input=json.dumps(config),
                              capture_output=True,
                              timeout=90, encoding="utf-8", errors="replace")
     if process.returncode:

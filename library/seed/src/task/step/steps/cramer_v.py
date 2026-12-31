@@ -12,7 +12,7 @@ from ._stats20_common import scalar_form, table
 
 
 class CramerVStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Cramer's V with the Pearson chi-square statistic (no continuity correction)."""
     parameters_file = 'cramer_v.CramerVStep.parameters.json'
     definition = {
@@ -59,6 +59,8 @@ class CramerVStep(Step):
             raise StepError("cramer_v: table must have at least two rows and two columns")
         if not np.all(np.isfinite(counts)) or np.any(counts < 0):
             raise StepError("cramer_v: counts must be finite and non-negative")
+        if np.any(counts != np.floor(counts)):
+            raise StepError("cramer_v: counts must be integers")
         total = float(counts.sum())
         if total <= 0:
             raise StepError("cramer_v: table total must be positive")

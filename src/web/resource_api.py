@@ -69,8 +69,8 @@ def _provider_prefixes(root: Path) -> list[str]:
     """Module prefixes that carry the resource helpers in this code root.
 
     A source checkout installs the providers under their canonical module
-    names (``operon_core``); a library-mode install namespaces each provider
-    as ``operon_library_<name>``.  Discover whichever layout is present
+    names (``operonsi_core``); a library-mode install namespaces each provider
+    as ``operonsi_library_<name>``.  Discover whichever layout is present
     instead of assuming the canonical one.
     """
     prefixes: list[str] = []
@@ -87,7 +87,7 @@ def _modules(service):
     if text not in sys.path:
         sys.path.insert(0, text)
     failures: list[str] = []
-    for prefix in ('operon_core.steps', *_provider_prefixes(root)):
+    for prefix in ('operonsi_core.steps', *_provider_prefixes(root)):
         try:
             common = importlib.import_module(prefix + '._resources_common')
             fetch = importlib.import_module(prefix + '.resource_fetch')
@@ -224,7 +224,7 @@ def _environment_map(service) -> dict[str, str]:
     field, so that stays a fallback while the manifest has no owner lists.
     """
     try:
-        from operon import environments
+        from operonsi import environments
         entries = environments.load() or {}
     except Exception:  # noqa: BLE001
         entries = {}
@@ -255,7 +255,7 @@ def _declared_environments() -> set[str]:
     what consumes the weights or database the resource provides.
     """
     try:
-        from operon import environments
+        from operonsi import environments
         return {str(name) for name in environments.load()}
     except Exception:  # noqa: BLE001
         return set()
@@ -265,7 +265,7 @@ def _manifest_entries() -> dict:
     """Return the library environment manifest, tolerant of both shapes."""
 
     try:
-        from operon import environments
+        from operonsi import environments
         return dict(environments.load() or {})
     except Exception:  # noqa: BLE001
         return {}
@@ -972,7 +972,7 @@ def _writable_root(fetch, resource, root, emit) -> Path:
         pass
     except OSError:
         pass
-    fallback = (Path.home() / ".local" / "share" / "operon" / "resources"
+    fallback = (Path.home() / ".local" / "share" / "operonsi" / "resources"
                 / str(getattr(resource, "id", "resource")))
     fallback = _ensure_directory(fallback)
     emit(f"ROOT {declared} is not writable; downloading into {fallback}")
@@ -1003,14 +1003,14 @@ class _Cancelled(Exception):
 def _tool_path(name: str) -> str:
     """Resolve a build tool such as ``mmseqs`` for the post-extract commands."""
 
-    declared = os.environ.get(f"OPERON_{name.upper().replace('-', '_')}_PATH")
+    declared = os.environ.get(f"OPERONSI_{name.upper().replace('-', '_')}_PATH")
     if declared and Path(declared).is_file():
         return str(Path(declared))
     found = shutil.which(name)
     if found:
         return found
-    bases = (Path.home() / ".local" / "share" / "operon" / "environments",
-             Path.home() / ".local" / "share" / "operon" / "resources")
+    bases = (Path.home() / ".local" / "share" / "operonsi" / "environments",
+             Path.home() / ".local" / "share" / "operonsi" / "resources")
     for base in bases:
         for candidate in sorted(base.glob(f"*/bin/{name}")) + sorted(base.glob(f"*/*/bin/{name}")):
             if candidate.is_file():
@@ -1113,7 +1113,7 @@ def _open_remote(url: str, offset: int, *, proxy: bool = True):
 
     import urllib.request
 
-    headers = {"User-Agent": "operon-resource-download/1.0"}
+    headers = {"User-Agent": "operonsi-resource-download/1.0"}
     if offset:
         headers["Range"] = f"bytes={int(offset)}-"
     request = urllib.request.Request(url, headers=headers)
@@ -1191,7 +1191,7 @@ def _download(entry: dict, root: Path, *, overwrite: bool, event, job: dict, ope
     if whole_archive and target.is_dir() and any(target.iterdir()) and not overwrite:
         return {"path": relative, "status": "existing", "bytes": 0}
     failures: list[str] = []
-    stall_limit = int(os.environ.get("OPERON_RESOURCE_STALL_SECONDS") or "180")
+    stall_limit = int(os.environ.get("OPERONSI_RESOURCE_STALL_SECONDS") or "180")
     for url in candidates:
         hasher = hashlib.sha256()
         written = 0
@@ -1798,7 +1798,7 @@ def _rsync_fetch(spec: dict, target: Path, *, event: threading.Event,
     url = str(spec.get('url') or '').strip()
     if not url:
         raise RuntimeError('rsync 源为空：清单里没有给出 rsync 地址')
-    binary = os.environ.get('OPERON_RSYNC') or shutil.which('rsync')
+    binary = os.environ.get('OPERONSI_RSYNC') or shutil.which('rsync')
     if not binary:
         raise RuntimeError(
             'rsync 不可用：这台机器没有找到 rsync 可执行文件。可以链接已有目录，'
@@ -1880,7 +1880,7 @@ def _archive_fetch(archive_url: str, subdir: str, target: Path, *,
     """Download one repository tarball and lay out the same file tree."""
     import tarfile
     import tempfile
-    scratch = Path(tempfile.mkdtemp(prefix='operon-git-archive-'))
+    scratch = Path(tempfile.mkdtemp(prefix='operonsi-git-archive-'))
     try:
         emit('ARCHIVE GET ' + archive_url)
         target.mkdir(parents=True, exist_ok=True)
@@ -1927,7 +1927,7 @@ def _git_fetch(spec: dict, target: Path, *, event: threading.Event,
     ref = str(spec.get('ref') or spec.get('branch') or spec.get('tag') or '').strip()
     subdir = str(spec.get('subdir') or '').strip().strip('/')
     archive = _git_archive_url(url, ref)
-    binary = os.environ.get('OPERON_GIT') or shutil.which('git')
+    binary = os.environ.get('OPERONSI_GIT') or shutil.which('git')
     if not binary:
         if archive:
             emit('git is unavailable; downloading the repository archive instead')
@@ -1936,7 +1936,7 @@ def _git_fetch(spec: dict, target: Path, *, event: threading.Event,
             'git 不可用：这台机器没有找到 git 可执行文件。可以链接已有目录，'
             '或安装 git 后重试。')
     target.mkdir(parents=True, exist_ok=True)
-    scratch = Path(tempfile.mkdtemp(prefix='operon-git-'))
+    scratch = Path(tempfile.mkdtemp(prefix='operonsi-git-'))
     checkout = scratch / 'checkout'
     command = [binary, 'clone', '--depth', '1']
     if ref:

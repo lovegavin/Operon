@@ -34,7 +34,7 @@ _CORRECTIONS = ("fdr", "bonferroni", "holm", "hommel", "fdr_by")
 
 
 class MetaAnalysisStep(Step):
-    provider = 'operon-genetics'
+    provider = 'operonsi-genetics'
     parameters_file = 'meta_analysis.MetaAnalysisStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

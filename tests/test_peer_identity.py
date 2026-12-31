@@ -8,8 +8,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-from operon.accounts import Accounts, AccountsError, LOCKOUT_FAILURES
-from operon.root_remote import RemoteAdapter, RemoteError, public_profile
+from operonsi.accounts import Accounts, AccountsError, LOCKOUT_FAILURES
+from operonsi.root_remote import RemoteAdapter, RemoteError, public_profile
 
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -99,14 +99,14 @@ def test_pre_binding_session_requires_fresh_sign_in(tmp_path):
 
 
 def test_saved_peer_accounts_do_not_pass_to_another_local_identity(tmp_path, monkeypatch):
-    for name in ("OPERON_DATA", "OPERON_SECRETS"):
+    for name in ("OPERONSI_DATA", "OPERONSI_SECRETS"):
         monkeypatch.delenv(name, raising=False)
     a, b = tmp_path / "initiator", tmp_path / "peer"
     local, peer = _accounts(a), Accounts(b / "data", b / "secrets")
     local_password = local.create("alice")["password"]
     first = peer.create("first")["password"]
     second = peer.create("second")["password"]
-    command = shlex.join([sys.executable, "-B", "-m", "operon.root_cli", "--root", str(b), "__remote-exec"])
+    command = shlex.join([sys.executable, "-B", "-m", "operonsi.root_cli", "--root", str(b), "__remote-exec"])
     adapter = RemoteAdapter(a, a / "data", actor="alice")
     adapter.add("lab", "loopback", exec=command)
     adapter.login("lab", first, username="first")

@@ -6,9 +6,9 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from operon.capsule.build import stage_capsule
-from operon.capsule.errors import CapsuleError
-from operon.capsule.verify import verify_capsule, verify_step
+from operonsi.capsule.build import stage_capsule
+from operonsi.capsule.errors import CapsuleError
+from operonsi.capsule.verify import verify_capsule, verify_step
 
 
 def _stage(tmp_path, **overrides):

@@ -18,7 +18,7 @@ _COLUMNS = [
 
 
 class PoissonMeansTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'poisson_means_test.PoissonMeansTestStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

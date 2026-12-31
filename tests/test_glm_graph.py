@@ -9,9 +9,9 @@ import os
 import pytest
 
 from csv_workflow import cross_system, csv_text, frozen_replay, three_interfaces
-from operon import analysis
-from operon.capsules import validation
-from operon.libraries import install_library
+from operonsi import analysis
+from operonsi.capsules import validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_glm_library as library
 from test_analysis_checkpoints import _fail_at
@@ -34,7 +34,7 @@ def graph_and_inputs(case="missing_group"):
         source = "counts" if name in COUNTS else "positive"
         inputs, params = fixture(name, case)
         assert csv_text(inputs["form"]) == raw[source]
-        ref = dict(library_id="operon-glm", library_version="1.0.0", operator_id="glm." + name)
+        ref = dict(library_id="operonsi-glm", library_version="1.0.0", operator_id="glm." + name)
         fits.append(dict(id=name, operator=ref, inputs={"form": "read_" + source + ".form"}, params=params))
         writers.append(dict(_node("to_csv", name + ".form"), id="write_" + name))
         outputs[name] = "write_" + name + ".csv"
@@ -90,9 +90,9 @@ def _build(ws, graph, raw):
 
 def test_glm_frozen(workspace, tmp_path, record_property):
     graph, raw = graph_and_inputs()
-    terms = ("operon-glm", "info.missing_code", "剔除", "log_p", "categorical", "max_iter")
+    terms = ("operonsi-glm", "info.missing_code", "剔除", "log_p", "categorical", "max_iter")
     record_property("glm_graph", frozen_replay(
-        workspace, tmp_path, library, graph, raw, graph, _check(graph), terms, "OPERON_GLM_EXPORT"))
+        workspace, tmp_path, library, graph, raw, graph, _check(graph), terms, "OPERONSI_GLM_EXPORT"))
 
 
 @pytest.mark.usefixtures("provisioned")
@@ -203,7 +203,7 @@ def test_glm_revision_and_resume(workspace, tmp_path, monkeypatch, record_proper
         interrupted=failed, resumed=resumed, executed=calls, replay=replay)).decode())
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_GLM_PEER"), reason="Requires the opposite system's frozen inputs")
+@pytest.mark.skipif(not os.getenv("OPERONSI_GLM_PEER"), reason="Requires the opposite system's frozen inputs")
 def test_glm_peer(tmp_path, record_property):
     graph, raw = graph_and_inputs()
-    record_property("glm_peer", cross_system(tmp_path, "OPERON_GLM_PEER", library, graph, raw, _check(graph)))
+    record_property("glm_peer", cross_system(tmp_path, "OPERONSI_GLM_PEER", library, graph, raw, _check(graph)))

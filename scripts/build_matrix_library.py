@@ -11,11 +11,11 @@ if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
 from scripts.build_operator_runtime import runtime_declaration
-from operon.libraries.package import build_library_wheel, canonical_json_bytes
+from operonsi.libraries.package import build_library_wheel, canonical_json_bytes
 from scripts.build_official_library import inspect_wheel, stage_files, stage_operator
 
 
-LIBRARY = {"name": "operon-matrix", "version": "1.3.1"}
+LIBRARY = {"name": "operonsi-matrix", "version": "1.3.2"}
 SOURCES = ROOT / "library/matrix"
 TITLES = {"read_mtx": "Read Matrix Market integers, feature IDs and barcodes",
           "to_mtx": "Write Matrix Market integers, feature IDs and barcodes",

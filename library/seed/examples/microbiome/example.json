@@ -1,12 +1,12 @@
 {
-  "schema": "operon.example/1",
+  "schema": "operonsi.example/1",
   "id": "microbiome",
   "title": "microbiome_demo",
   "description": "",
   "tags": [],
   "version": 1,
   "source": "route:microbiome",
-  "graph_format": "operon.graph/1",
+  "graph_format": "operonsi.graph/1",
   "graph_sha256": "296d512d3e857df5ea8df489bcd13eda1270248cffcb50db5f69cbea91061c25",
   "plan_id": "93a564d854ac651eb55667234c1a2f2acc5d8d53d1cc692aaeef459a1e3975fd",
   "plan_scope": "example",
@@ -19,22 +19,22 @@
   "requires": [
     {
       "kind": "library",
-      "name": "operon-core",
+      "name": "operonsi-core",
       "version": "1.0.0"
     },
     {
       "kind": "library",
-      "name": "operon-expression",
+      "name": "operonsi-expression",
       "version": "1.0.0"
     },
     {
       "kind": "library",
-      "name": "operon-microbiome",
+      "name": "operonsi-microbiome",
       "version": "1.0.0"
     },
     {
       "kind": "library",
-      "name": "operon-plots",
+      "name": "operonsi-plots",
       "version": "1.0.0"
     },
     {

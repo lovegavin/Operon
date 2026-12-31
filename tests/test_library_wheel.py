@@ -1,4 +1,4 @@
-"""Contract tests for the v1 Operon library wheel format.
+"""Contract tests for the v1 OperonSI library wheel format.
 
 The wheel is the only supported library import format.  These tests exercise a
 real miniature library (the seed ACF operator renamed to ``synthetic_scale``
@@ -34,14 +34,14 @@ from test_library_install_500 import (  # noqa: E402
     historical_studio_201,
 )
 
-from operon.library_install import install_library  # noqa: E402
-from operon.library_wheel import (  # noqa: E402
+from operonsi.library_install import install_library  # noqa: E402
+from operonsi.library_wheel import (  # noqa: E402
     LibraryWheelError,
     build_library_wheel,
     extract_library_wheel,
     inspect_library_wheel,
 )
-from operon.plugins import PluginManager  # noqa: E402
+from operonsi.plugins import PluginManager  # noqa: E402
 
 
 def _entries(wheel: Path) -> dict[str, bytes]:
@@ -76,13 +76,13 @@ def test_whole_library_wheel_round_trips_through_inspect_and_extract(tmp_path):
     extracted = extract_library_wheel(wheel, tmp_path / "extracted")
     directory = Path(extracted["directory"])
     payload = Path(extracted["payload"])
-    manifest = json.loads((directory / "operon-library.json").read_text(encoding="utf-8"))
+    manifest = json.loads((directory / "operonsi-library.json").read_text(encoding="utf-8"))
     assert manifest["name"] == "main"
     assert manifest["version"] == LIBRARY_VERSION
     assert manifest["scope"] == "library"
     assert manifest["summary"]["operators"] == 1
     assert manifest["summary"]["readers"] == 1
-    assert manifest["payload"] == f"operon_library/main/{LIBRARY_VERSION}"
+    assert manifest["payload"] == f"operonsi_library/main/{LIBRARY_VERSION}"
     assert (payload / "descriptors" / f"{OPERATOR}.json").is_file()
     assert (payload / "descriptors" / f"{READER}.json").is_file()
     assert (payload / "operators" / f"{OPERATOR}.py").is_file()
@@ -185,7 +185,7 @@ def test_duplicate_operator_names_within_one_library_are_rejected(tmp_path):
     root = _synthetic_library_root(tmp_path)
     duplicate = tmp_path / "duplicate-library"
     shutil.copytree(root, duplicate)
-    manifest_path = duplicate / "operon" / "builtin_packages.json"
+    manifest_path = duplicate / "operonsi" / "builtin_packages.json"
     document = json.loads(manifest_path.read_text(encoding="utf-8"))
     descriptors = document["packages"][0]["descriptors"]
     operator = next(item for item in descriptors if item.get("kind") == "operator")
@@ -212,7 +212,7 @@ def test_wheel_installs_through_the_regular_library_entry_point(tmp_path, histor
     state = manager.state()
     assert [item["id"] for item in state["descriptors"]] == [OPERATOR]
     assert state["library_release"]["sha256"] == hashlib.sha256(wheel.read_bytes()).hexdigest()
-    assert state["library_release"]["format"] == "operon.library"
+    assert state["library_release"]["format"] == "operonsi.library"
 
     second = install_library(manager, wheel)
     assert second["installed"] is False
@@ -232,7 +232,7 @@ def test_whole_library_wheel_installs_operator_and_reader(tmp_path, historical_s
 
 
 def test_zip_archives_are_not_an_import_format(tmp_path):
-    archive = tmp_path / "Operon-Library-v2.0.0.operon-library.zip"
+    archive = tmp_path / "OperonSI-Library-v2.0.0.operon-library.zip"
     with zipfile.ZipFile(archive, "w") as handle:
         handle.writestr("library.json", "{}")
     manager = PluginManager(tmp_path / "data")

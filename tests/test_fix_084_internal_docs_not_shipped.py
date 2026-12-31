@@ -24,7 +24,7 @@ def test_internal_evidence_directories_are_not_shipped():
 
 def test_product_documentation_stays():
     assert package_release._ignore_docs(
-        None, ["quickstart.md", "OPERON_3_TEST_ACCEPTANCE.md", "rebranding.md"]
+        None, ["quickstart.md", "OPERONSI_3_TEST_ACCEPTANCE.md", "rebranding.md"]
     ) == set()
 
 

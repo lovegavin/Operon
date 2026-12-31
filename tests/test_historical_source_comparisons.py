@@ -8,8 +8,8 @@ import sys
 
 import pytest
 
-from operon.capsules import interpreter, validation
-from operon.capsules.validation import canonical
+from operonsi.capsules import interpreter, validation
+from operonsi.capsules.validation import canonical
 from test_packaged_scientific_replay import _write
 from test_release_evidence_inventory import _historical_payload, _historical_rows, _sha, _snapshot
 
@@ -52,14 +52,14 @@ def _inspect_original(row, meta, source, recorded):
     return result
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_HISTORICAL_MEASUREMENTS"), reason="Requires original pinned release wheels")
+@pytest.mark.skipif(not os.getenv("OPERONSI_HISTORICAL_MEASUREMENTS"), reason="Requires original pinned release wheels")
 def test_external_measurements_do_not_supply_missing_release_files(tmp_path, record_property):
-    index = Path(os.environ["OPERON_HISTORY_WHEELS"]).resolve()
-    digest = os.environ["OPERON_HISTORY_WHEELS_SHA256"]
-    paths = _snapshot(Path(os.environ["OPERON_HISTORY_ROOT"]), index, digest, tmp_path / "snapshot")
-    raw = Path(os.environ["OPERON_HISTORICAL_ORIGINAL"]).read_bytes()
+    index = Path(os.environ["OPERONSI_HISTORY_WHEELS"]).resolve()
+    digest = os.environ["OPERONSI_HISTORY_WHEELS_SHA256"]
+    paths = _snapshot(Path(os.environ["OPERONSI_HISTORY_ROOT"]), index, digest, tmp_path / "snapshot")
+    raw = Path(os.environ["OPERONSI_HISTORICAL_ORIGINAL"]).read_bytes()
     original_digest = _sha(raw)
-    assert original_digest == os.environ["OPERON_HISTORICAL_ORIGINAL_SHA256"]
+    assert original_digest == os.environ["OPERONSI_HISTORICAL_ORIGINAL_SHA256"]
     original = json.loads(raw)
     assert original["acceptance"] is False and original["release_files_modified"] is False
     recorded = {tuple(r["identity"]): r for r in original["results"]}
@@ -89,7 +89,7 @@ def test_external_measurements_do_not_supply_missing_release_files(tmp_path, rec
                    archived_report_sha256=original_digest, archived_platform=original["platform"],
                    archived_outcomes=counts, archived_measurements=Counter(c["conclusion"] for c in cases))
     raw = canonical(dict(summary, results=[rows[k] for k in sorted(rows)]))
-    _write(Path(os.environ["OPERON_HISTORICAL_MEASUREMENTS"]), raw)
+    _write(Path(os.environ["OPERONSI_HISTORICAL_MEASUREMENTS"]), raw)
     record_property("external_history", canonical(dict(summary, sha256=_sha(raw))).decode())
     # These immutable releases have known discrepancies. Preserve their actual outcomes.
     assert counts == dict(matched=153, incompatible_declaration=32, metadata_differs=19, comparison_differs=1)

@@ -12,7 +12,7 @@ native_path <- function(path) {
     if (startsWith(path, "\\\\")) return(paste0("\\\\?\\UNC\\", substring(path, 3L)))
     stop("fixture paths must be absolute")
 }
-parameter_path <- Sys.getenv("OPERON_PARAMETERS_FILE", unset = "")
+parameter_path <- Sys.getenv("OPERONSI_PARAMETERS_FILE", unset = "")
 if (!nzchar(parameter_path)) stop("missing frozen parameter JSON")
 text <- paste(readLines(native_path(parameter_path), warn = FALSE, encoding = "UTF-8"), collapse = "\n")
 pattern <- '^\\s*\\{\\s*"factor"\\s*:\\s*(-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)\\s*\\}\\s*$'
@@ -20,7 +20,7 @@ parts <- regmatches(text, regexec(pattern, text, perl = TRUE))[[1]]
 if (length(parts) != 2L) stop("parameters must contain exactly one finite numeric factor")
 factor <- as.numeric(parts[[2]])
 if (!is.finite(factor)) stop("factor is not finite")
-memory <- suppressWarnings(as.numeric(Sys.getenv("OPERON_MEMORY_BYTES", unset = "0")))
+memory <- suppressWarnings(as.numeric(Sys.getenv("OPERONSI_MEMORY_BYTES", unset = "0")))
 if (!is.finite(memory) || memory <= 0) stop("missing full-process memory hint")
 data <- read.delim(native_path(args[[2]]), header = TRUE, sep = "\t",
                    check.names = FALSE, stringsAsFactors = FALSE)

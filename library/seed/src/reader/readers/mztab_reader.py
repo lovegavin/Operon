@@ -15,7 +15,7 @@ _ORDER = ("PSM", "PEP", "PRT", "SML")
 
 
 class MztabReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """One section of an mzTab file as a record x feature table."""
     parameters_file = 'mztab_reader.MztabReader.parameters.json'
     definition = {

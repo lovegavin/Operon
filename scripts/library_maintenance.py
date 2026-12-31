@@ -4,7 +4,7 @@ from hashlib import sha256
 import json
 import re
 
-from operon.capsules import interpreter, validation
+from operonsi.capsules import interpreter, validation
 
 # The application binaries at studio-v1.0.1 predate these approvals.
 SOURCE = "e4c5e27c785aea089847f6a9d87a71bb3397120b"
@@ -27,13 +27,31 @@ def _assets(report, expected):
     if (report["initially_empty"] is not True or len(report["urls"]) != len(sources) or
             {(r["url"], r["sha256"], r["bytes"]) for r in report["urls"]} != sources):
         raise ValueError("Missing official download probes")
+    managed = report.get("acquisition") == "managed-download"
+    if managed:
+        if "cold_links" in report or "cold_offline" in report:
+            raise ValueError("Mixed acquisition evidence")
+        groups = ("shared", "cold_downloads")
+    else:
+        # Historical 1.0.2 maintenance reports predate managed acquisition.
+        if "acquisition" in report or "cold_downloads" in report:
+            raise ValueError("Unknown acquisition evidence")
+        groups = ("shared", "cold_links", "cold_offline")
     known = set()
-    for group in ("shared", "cold_links", "cold_offline"):
+    for group in groups:
         for key, row in _indexed(report[group], expected).items():
-            if (any(row[k] != v for k, v in expected[key].items())
-                    or row["local_selection"] != (group == "cold_links")
+            if any(row[k] != v for k, v in expected[key].items()):
+                raise ValueError("Unexpected plan")
+            if managed:
+                if ("local_selection" in row or "offline_directory" in row
+                        or not re.fullmatch("[a-f0-9]{64}", row["plan_id"])
+                        or row["plan_id"] != row["content_sha256"]
+                        or row["plan_path"] != "@root/asset-plans/" + row["plan_id"] + ".json"
+                        or row["simulated_downloads"] != (0 if group == "shared" else len(row["entries"]))):
+                    raise ValueError("Unexpected managed deployment mode")
+            elif (row["local_selection"] != (group == "cold_links")
                     or row.get("offline_directory", False) != (group == "cold_offline")):
-                raise ValueError("Unexpected plan or deployment mode")
+                raise ValueError("Unexpected historical deployment mode")
             entries = {e["id"]: e for e in row["entries"]}
             new = {i for i, e in entries.items() if group != "shared" or e["sha256"] not in known}
             if (row["network_downloads"] != (len(new) if group == "shared" else 0)
@@ -43,7 +61,7 @@ def _assets(report, expected):
                 raise ValueError("Incomplete acquisition receipts")
             for receipt in row["installed"] + row["reused"]:
                 i = receipt["id"]
-                mode = ("download" if group == "shared" else "hardlink") if i in new else "existing"
+                mode = ("download" if managed or group == "shared" else "hardlink") if i in new else "existing"
                 if receipt["mode"] != mode or any(receipt[k] != entries[i][k] for k in ("sha256", "size")):
                     raise ValueError("Asset receipt differs from plan")
             for phase in ("before", "after"):
@@ -86,13 +104,13 @@ def _measure(row, meta, frozen):
 
 
 def _portable(row, system, expected):
-    from operon.operator_runtime_asset import SHA256
+    from operonsi.operator_runtime_asset import SHA256
 
     wheels = {r["wheel"]: r["wheel_sha256"] for r in expected.values()}
     suffix = "windows-x86_64.zip" if system == "win32" else "linux-x86_64.tar.gz"
     proof = row["proof"]
     if (row["system"] != system or proof["platform"] != system or row["product"] != "1.0.2"
-            or row["archive"] != "operon-1.0.2-portable-" + suffix or not row["empty"]
+            or row["archive"] != "operonsi-1.0.2-portable-" + suffix or not row["empty"]
             or proof["mode"] != "portable" or proof["local_operators"] != 0 or proof["host_python_on_path"]
             or row["embedded_wheels"] != 0 or row["archive_sha256"] != proof["archive_sha256"]
             or not re.fullmatch("[a-f0-9]{64}", row["archive_sha256"]) or row["wheels"] != wheels

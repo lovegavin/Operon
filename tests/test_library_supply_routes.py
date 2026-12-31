@@ -12,11 +12,11 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from operon.accounts import Accounts
-from operon.assets import blob_store, plan
-from operon.assets.install import load_readiness
-from operon.assets.store import AssetStore
-from operon.libraries import (LibraryError, deploy_assets, fetch_library_assets,
+from operonsi.accounts import Accounts
+from operonsi.assets import blob_store, plan
+from operonsi.assets.install import load_readiness
+from operonsi.assets.store import AssetStore
+from operonsi.libraries import (LibraryError, deploy_assets, fetch_library_assets,
                               fetch_status, install_library, verify_library_assets)
 from library_fixtures import legacy_wheel
 from sales_library import RUNTIME, asset_bytes, measured_sales_wheel
@@ -53,10 +53,10 @@ def _package(tmp_path, url, layout):
 
 
 def _invoke(root, *args, stdin="", ticket=None):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("OPERON_") or k == "OPERON_ASSET_CA_BUNDLE"}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("OPERONSI_") or k == "OPERONSI_ASSET_CA_BUNDLE"}
     if ticket:
-        env["OPERON_TICKET"] = ticket
-    proc = subprocess.run([sys.executable, "-B", "-X", "utf8", "-m", "operon.entry",
+        env["OPERONSI_TICKET"] = ticket
+    proc = subprocess.run([sys.executable, "-B", "-X", "utf8", "-m", "operonsi.entry",
                            "--root", str(root), "--json", *args], cwd=ROOT, env=env,
                           input=stdin.encode(), capture_output=True, timeout=30)
     if proc.stdout.strip():
@@ -422,10 +422,10 @@ def test_prefetch_only_follows_installed_sources_and_verifies_complete_downloads
 
 
 def test_malformed_library_or_changed_download_declaration_never_fetches(tmp_path, local_mirror):
-    from operon.assets import AssetError, library_files
-    from operon.assets.fetch import fetch_assets
-    from operon.libraries.installer import library_path
-    from operon.libraries.package import WHEEL_DIST
+    from operonsi.assets import AssetError, library_files
+    from operonsi.assets.fetch import fetch_assets
+    from operonsi.libraries.installer import library_path
+    from operonsi.libraries.package import WHEEL_DIST
 
     url, _, calls = local_mirror
     data, account, directory = _installed(tmp_path, url)
@@ -507,8 +507,8 @@ def test_only_library_defaults_to_highest_installed_semantic_version(tmp_path):
 
 def test_mcp_prefetch_is_admin_only_records_identity_and_does_not_grant_deployment(
         tmp_path, local_mirror, record_property):
-    from operon import mcp_server
-    from operon.receipts import ReceiptStore
+    from operonsi import mcp_server
+    from operonsi.receipts import ReceiptStore
 
     url, files, calls = local_mirror
     files.update({"/" + name + ".csv": raw for name, raw in FILES.items()})

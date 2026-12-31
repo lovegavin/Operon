@@ -8,10 +8,10 @@ from xml.etree import ElementTree
 
 import pytest
 
-from operon import analysis
-from operon.analysis import AnalysisError, Workspace
-from operon.assets import blob_store, local_files
-from operon.capsules import frozen
+from operonsi import analysis
+from operonsi.analysis import AnalysisError, Workspace
+from operonsi.assets import blob_store, local_files
+from operonsi.capsules import frozen
 from runtime_assets import install, runtime_path
 from scripts.build_operator_runtime import FILENAME, SHA256
 
@@ -36,13 +36,13 @@ def test_catalog_search_description_and_complete_examples():
     assert _names(analysis.discover("地区代码")) == {_NAME}
     assert _names(analysis.discover("bar SVG")) == {"chart.bar"}
     assert _names(analysis.discover("报告")) == {"report.summary"}
-    assert _names(analysis.discover(library_version="1.4.1")) == _BASE | {_NAME}
+    assert _names(analysis.discover(library_version="1.4.2")) == _BASE | {_NAME}
     assert _names(analysis.discover(library_version="1.0.1")) == set()
-    exact = analysis.discover("m49 column", operator_id=_NAME, library_version="1.4.1", library_id="tables")
+    exact = analysis.discover("m49 column", operator_id=_NAME, library_version="1.4.2", library_id="tables")
     assert _names(exact) == {_NAME}
     description = exact["operator_descriptions"][0]
     assert all("m49-regions.csv" in description[lang] for lang in ("en", "zh"))
-    assert exact["operators"] == [analysis._catalog()["tables", "1.4.1", _NAME][0]]
+    assert exact["operators"] == [analysis._catalog()["tables", "1.4.2", _NAME][0]]
     assert exact["example"]["graph"] == analysis._region_graph("region", "value")
     assert "source" not in exact["operators"][0]
     description.clear()
@@ -284,8 +284,8 @@ def test_invalid_csv_keeps_the_failing_region_step(workspace, text, detail):
 
 
 def test_long_working_directory_keeps_the_mounted_file_and_run_cache_private(tmp_path, monkeypatch):
-    from operon.accounts import Accounts
-    from operon.analysis_queue import LocalQueue, work_once
+    from operonsi.accounts import Accounts
+    from operonsi.analysis_queue import LocalQueue, work_once
 
     data = tmp_path / "本地 分析"
     while len(str(data)) < 263:

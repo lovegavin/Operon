@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import numpy as np
 
+from src.core import StepError
 from src.task.context import Context
+from ._observed_values import missing_mask
 from src.task.step.base import Step
 
 
@@ -14,7 +16,7 @@ class DescribeStep(Step):
 
     Params: none.
     """
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'describe.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -54,8 +56,11 @@ class DescribeStep(Step):
         """Bounded finite-cell statistics; float64 moments may differ by rounding."""
         count, mean, m2 = 0, 0.0, 0.0
         minimum = maximum = None
+        meta = stream["metadata"]
+        seen = 0
         for block in stream["chunks"]:
-            finite = block[np.isfinite(block)]
+            seen += block.size
+            finite = block[~missing_mask(block, meta["info"])]
             if finite.size:
                 values = finite.astype(np.float64, copy=False)
                 n = int(values.size)
@@ -71,7 +76,8 @@ class DescribeStep(Step):
                 maximum = high if maximum is None else max(maximum, high)
                 del values
             del finite
-        meta = stream["metadata"]
+        if seen != int(np.prod(stream["shape"])):
+            raise StepError("describe: chunk sizes do not match the stated shape")
         self._export_data = {
             "shape": list(stream["shape"]), "dims": list(meta["dims"]),
             "info": _serialize_info(meta["info"]),
@@ -89,8 +95,9 @@ class DescribeStep(Step):
     def run(self, ctx: Context, inputs) -> None:
         form = inputs[0]
 
+        form.validate()
         data = form.data
-        finite = data[np.isfinite(data)]
+        finite = data[~missing_mask(data, form.info)].astype(np.float64, copy=False)
 
         summary = {
             "shape": list(data.shape),
@@ -151,7 +158,9 @@ def _serialize_info(info: dict) -> dict:
         return str(item)
     out: dict = {}
     for k, v in info.items():
-        if k == "encoders":
+        if k == "missing_code" and isinstance(v, (float, np.floating)) and np.isnan(v):
+            out[k] = None
+        elif k == "encoders":
             out[k] = {
                 dim: {
                     label: {

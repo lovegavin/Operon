@@ -1,6 +1,6 @@
 """Actual portable subprocess gates, enabled only with a verified target store.
 
-Set OPERON_ACCEPTANCE_ENV_STORE and OPERON_ACCEPTANCE_ENV_GENERATION. Missing
+Set OPERONSI_ACCEPTANCE_ENV_STORE and OPERONSI_ACCEPTANCE_ENV_GENERATION. Missing
 target artifacts are a skip, never a synthetic runtime success.
 """
 from __future__ import annotations
@@ -15,13 +15,13 @@ import sys
 
 import pytest
 
-from operon.contracts.base import sha256_hex
-from operon.contracts.run_plan import (CodeRef, InvocationSpec, ParametersRef, PlacementPolicy,
+from operonsi.contracts.base import sha256_hex
+from operonsi.contracts.run_plan import (CodeRef, InvocationSpec, ParametersRef, PlacementPolicy,
     ResourceRequestSpec, RunPlan, UnitSpec, EnvironmentRequirement, OutputContract)
-from operon.environment_store import EnvironmentStore
-from operon.engine.fs import atomic_json
-from operon.export.service import ExportService
-from operon.bytecode import io_path
+from operonsi.environment_store import EnvironmentStore
+from operonsi.engine.fs import atomic_json
+from operonsi.export.service import ExportService
+from operonsi.bytecode import io_path
 
 
 SCRIPT = '''import argparse,json,os
@@ -30,8 +30,8 @@ p=argparse.ArgumentParser()
 p.add_argument('--input',action='append',default=[])
 p.add_argument('--output',required=True)
 a=p.parse_args()
-params=json.loads(Path(os.environ['OPERON_PARAMETERS_FILE']).read_text())
-assert int(os.environ['OPERON_MEMORY_BYTES']) > 0, 'Foreign resource hint lost its process reservation'
+params=json.loads(Path(os.environ['OPERONSI_PARAMETERS_FILE']).read_text())
+assert int(os.environ['OPERONSI_MEMORY_BYTES']) > 0, 'Foreign resource hint lost its process reservation'
 assert int(os.environ['OMP_NUM_THREADS']) > 0
 if params.get('fail_once'):
     marker=Path(params['fail_once'])
@@ -82,20 +82,20 @@ def make_plan(requirement, executable, source, *, failure_marker=None):
 
 @pytest.fixture
 def target_store():
-    root = os.environ.get('OPERON_ACCEPTANCE_ENV_STORE')
-    generation = os.environ.get('OPERON_ACCEPTANCE_ENV_GENERATION')
+    root = os.environ.get('OPERONSI_ACCEPTANCE_ENV_STORE')
+    generation = os.environ.get('OPERONSI_ACCEPTANCE_ENV_GENERATION')
     if not root or not generation:
         pytest.skip('Actual target environment not supplied; no portability acceptance claimed')
     store = EnvironmentStore(root, create=False)
     store.binding(generation)
     _, manifest, _ = store._manifest(generation)
-    executable = os.environ.get('OPERON_ACCEPTANCE_ENV_EXECUTABLE', 'runtime/python/python.exe')
+    executable = os.environ.get('OPERONSI_ACCEPTANCE_ENV_EXECUTABLE', 'runtime/python/python.exe')
     return store, generation, EnvironmentRequirement.model_validate(manifest['requirement']), executable
 
 
 def test_real_export_moved_bundle_branch_join_parameter_input_resume(target_store, tmp_path, monkeypatch):
     store, generation, requirement, executable = target_store
-    import operon.export.service as export_module
+    import operonsi.export.service as export_module
     original_probe = export_module.probe
     probes = []
     def observe_probe(root, argv, **kwargs):

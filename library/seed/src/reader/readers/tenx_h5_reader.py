@@ -53,7 +53,7 @@ from src.reader.readers._labels import unique_labels
 
 
 class TenxH5Reader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """Reader for 10x Cell Ranger h5 count matrices."""
     parameters_file = 'tenx_h5_reader.TenxH5Reader.parameters.json'
     definition = {

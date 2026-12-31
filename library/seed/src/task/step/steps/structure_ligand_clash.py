@@ -65,7 +65,7 @@ def clash_rows(
 
 
 class StructureLigandClashStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_ligand_clash.StructureLigandClashStep.parameters.json"
 
     definition = {

@@ -10,9 +10,9 @@ from tempfile import TemporaryDirectory
 
 import pytest
 
-from operon.capsules import interpreter, python_runtime
-from operon.capsules.validation import canonical
-from operon.libraries.package import wheel_filename
+from operonsi.capsules import interpreter, python_runtime
+from operonsi.capsules.validation import canonical
+from operonsi.libraries.package import wheel_filename
 from runtime_assets import install
 from test_codex_portable_peer_live import _release_sums
 from test_delivered_operator_inventory import _contents, _delivered
@@ -22,15 +22,15 @@ import test_twosample_evidence as two
 
 @pytest.fixture(scope="module")
 def alignment_wheels(tmp_path_factory):
-    if not os.environ.get("OPERON_TEST_SUMS_SHA256"):
+    if not os.environ.get("OPERONSI_TEST_SUMS_SHA256"):
         pytest.skip("Requires pinned statistics and two-sample wheels")
     root = tmp_path_factory.mktemp("alignment")
-    folder = Path(os.environ["OPERON_TEST_LIBRARY_DIR"])
+    folder = Path(os.environ["OPERONSI_TEST_LIBRARY_DIR"])
     digest = sha256((folder / "SHA256SUMS.txt").read_bytes()).hexdigest()
-    assert digest == os.environ["OPERON_TEST_SUMS_SHA256"]
+    assert digest == os.environ["OPERONSI_TEST_SUMS_SHA256"]
     pins = _release_sums(folder)
     packages = {}
-    for identity in (("operon-statistics", "1.5.0"), ("operon-twosample", "1.0.0")):
+    for identity in (("operonsi-statistics", "1.5.0"), ("operonsi-twosample", "1.0.0")):
         name = wheel_filename(*identity)
         content = (folder / name).read_bytes()
         assert sha256(content).hexdigest() == pins[name]
@@ -95,11 +95,11 @@ def _invalid(table, params):
 def test_packaged_group_alignment(name, alignment_wheels, record_property):
     packages, rows, manifest, data, runtime = alignment_wheels
     if name in two.REFERENCES:
-        key = "operon-twosample", "1.0.0", "twosample."+name
+        key = "operonsi-twosample", "1.0.0", "twosample."+name
         inputs, params = two.fixture(name, "asymmetric")
         table = inputs["form"]
     else:
-        key = "operon-statistics", "1.5.0", "statistics."+name
+        key = "operonsi-statistics", "1.5.0", "statistics."+name
         params = next(observations.settings(name))
         if "alternative" in params:
             params["alternative"] = "less"

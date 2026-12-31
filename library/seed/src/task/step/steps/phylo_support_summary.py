@@ -10,7 +10,7 @@ from src.task.step.base import Step
 class PhyloSupportSummaryStep(Step):
     """Summarise the distribution of bootstrap support values."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "phylo_support_summary.parameters.json"
     definition = {
         'protocol_revision': '1.0',

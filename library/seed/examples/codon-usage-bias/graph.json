@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Codon usage bias of Escherichia coli K-12",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/codon_usage_bias",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/codon_usage_bias",
     "nodes": [
       {
         "id": "cds",
@@ -53,7 +53,7 @@
         "id": "codon_usage_bias_1",
         "kind": "operator",
         "operator": "codon_usage_bias",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Codon usage bias",
         "position": {
@@ -72,7 +72,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -97,7 +97,7 @@
         "id": "codon_adaptation_3",
         "kind": "operator",
         "operator": "codon_adaptation",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Codon adaptation index",
         "position": {
@@ -116,7 +116,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -141,7 +141,7 @@
         "id": "rscu_table_5",
         "kind": "operator",
         "operator": "rscu_table",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Relative synonymous codon usage",
         "position": {
@@ -160,7 +160,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

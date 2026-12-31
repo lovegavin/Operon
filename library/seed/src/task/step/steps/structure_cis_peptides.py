@@ -60,7 +60,7 @@ def cis_peptide_rows(residues: list[dict], threshold: float) -> tuple[list[dict]
 class StructureCisPeptidesStep(Step):
     """Measure omega dihedrals and flag cis peptide bonds."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_cis_peptides.parameters.json"
 
     definition = {

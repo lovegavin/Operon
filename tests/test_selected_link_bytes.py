@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from operon.assets import AssetError, local_files, resolver
+from operonsi.assets import AssetError, local_files, resolver
 from test_frozen_file_assets import _FILENAME, _plan, _SHA, lookup_files, sample
 
 

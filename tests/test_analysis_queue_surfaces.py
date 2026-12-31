@@ -8,8 +8,8 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from operon import analysis
-from operon.capsules import interpreter
+from operonsi import analysis
+from operonsi.capsules import interpreter
 from src.web.v0 import create_app
 from test_analysis_stdio_live import CSV, live_root, stdio
 from test_analysis_surfaces import provisioned

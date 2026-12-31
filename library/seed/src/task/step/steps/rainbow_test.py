@@ -11,7 +11,7 @@ from ._regression54_common import ols_rss, rainbow_slice, regression_series
 
 
 class RainbowTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'rainbow_test.RainbowTestStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

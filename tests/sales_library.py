@@ -3,7 +3,7 @@
 import hashlib
 import json
 
-from operon.assets import local_files, plan
+from operonsi.assets import local_files, plan
 from runtime_assets import runtime_path
 from scripts.build_operator_runtime import FILENAME, SHA256, runtime_declaration
 
@@ -94,7 +94,7 @@ def measured_sales_wheel(folder):
 
 
 def _install(root, url, *, version=VERSION, separate=True, union=False, measured=False):
-    from operon.libraries import install_library
+    from operonsi.libraries import install_library
     from library_fixtures import legacy_wheel
 
     folder = root / ("source-" + version)

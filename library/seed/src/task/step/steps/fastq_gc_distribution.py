@@ -11,7 +11,7 @@ from ._fastq_composition_utils import fastq_path, gc_histogram
 
 
 class FastqGcDistributionStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'fastq_gc_distribution.parameters.json'
     definition = {
         'protocol_revision': '1.0',

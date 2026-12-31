@@ -272,7 +272,7 @@ def numbering_rows(
 class AntibodyNumberingKabatStep(Step):
     """Number a VH/VHH sequence with the Kabat scheme."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "antibody_numbering_kabat.AntibodyNumberingKabatStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

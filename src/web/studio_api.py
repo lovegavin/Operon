@@ -14,11 +14,11 @@ from urllib.parse import unquote
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from operon.assets.plan import ASSET_PLAN_DIR, AssetError, load_any_plan, prepare_store_plan, require_current_plan
-from operon.assets.store import AssetStore
-from operon.authorization import is_admin
-from operon.capsule.cli import history as capsule_history
-from operon.capsule.errors import CapsuleError
+from operonsi.assets.plan import ASSET_PLAN_DIR, AssetError, load_any_plan, prepare_store_plan, require_current_plan
+from operonsi.assets.store import AssetStore
+from operonsi.authorization import is_admin
+from operonsi.capsule.cli import history as capsule_history
+from operonsi.capsule.errors import CapsuleError
 
 UPLOAD_LIMIT = 1024 * 1024 * 1024
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._ -]+")
@@ -73,7 +73,7 @@ def _read_draft(path: Path) -> dict:
         value = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise HTTPException(500, f"草稿无法读取：{error}") from error
-    if not isinstance(value, dict) or value.get("schema") != "operon.asset-plan-draft/1":
+    if not isinstance(value, dict) or value.get("schema") != "operonsi.asset-plan-draft/1":
         raise HTTPException(500, "草稿格式不受支持。")
     return value
 
@@ -300,7 +300,7 @@ def mount_studio(app, service):
         return {key: value for key, value in job.items() if key != "payload"}
 
     async def _library_job_worker(app, job_id: str, payload: dict) -> None:
-        from operon.library_wheel import LibraryWheelError, build_library_wheel
+        from operonsi.library_wheel import LibraryWheelError, build_library_wheel
         job = _library_jobs_for(app)[job_id]
         if job["status"] == "cancelled":
             return
@@ -425,7 +425,7 @@ def mount_studio(app, service):
     @app.get("/api/studio/objects")
     async def studio_objects(request: Request):
         """Local summaries for the object navigator."""
-        from operon.tree_registry import TreeRegistry, TreeRegistryError
+        from operonsi.tree_registry import TreeRegistry, TreeRegistryError
 
         actor = await asyncio.to_thread(_actor_or_none, request)
         drafts_dir = _drafts_root(service)
@@ -479,7 +479,7 @@ def mount_studio(app, service):
         return {"root": str(store.root), "entries": items, "count": len(items)}
 
     def _tree_root(fingerprint: str) -> tuple[Path, dict]:
-        from operon.tree_registry import TreeRegistry, TreeRegistryError
+        from operonsi.tree_registry import TreeRegistry, TreeRegistryError
         registry = TreeRegistry(_plugins_root(service))
         try:
             record = registry.tree(fingerprint)
@@ -539,7 +539,7 @@ def mount_studio(app, service):
 
     @app.get("/api/studio/diagnostics")
     async def studio_diagnostics(request: Request):
-        from operon import __version__
+        from operonsi import __version__
         assets = AssetStore(AssetStore.default_root(service.root))
         return {
             "version": __version__,

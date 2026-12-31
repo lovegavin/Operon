@@ -3,9 +3,9 @@ import io
 from pathlib import Path
 import tarfile
 
-from operon.build_identity import build_identity, matches
-from operon.remote.library import changes
-from operon.remote.provision import source_archive
+from operonsi.build_identity import build_identity, matches
+from operonsi.remote.library import changes
+from operonsi.remote.provision import source_archive
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,13 +34,13 @@ def test_identity_is_reproducible_after_archive_transport():
 
 def test_changes_reports_same_identity_with_new_implementation():
     def entry(sha):
-        return {'id': 'operon.alpha', 'kind': 'operator', 'title': 'Alpha', 'version': '1',
+        return {'id': 'operonsi.alpha', 'kind': 'operator', 'title': 'Alpha', 'version': '1',
                 'code_sha': 'code', 'declaration_sha': 'decl',
                 'implementation': {'version': '1', 'sha256': sha}}
-    local = {'packages': [{'name': 'operon-core', 'version': '1', 'entries': [entry('a')]}]}
-    remote = {'packages': [{'name': 'operon-core', 'version': '1', 'entries': [entry('b')]}]}
+    local = {'packages': [{'name': 'operonsi-core', 'version': '1', 'entries': [entry('a')]}]}
+    remote = {'packages': [{'name': 'operonsi-core', 'version': '1', 'entries': [entry('b')]}]}
     found = changes(local, remote)
-    assert [item['id'] for item in found] == ['operon.alpha']
+    assert [item['id'] for item in found] == ['operonsi.alpha']
     assert found[0]['previous']['sha256'] == 'a'
     assert found[0]['current']['sha256'] == 'b'
     assert changes(local, local) == []

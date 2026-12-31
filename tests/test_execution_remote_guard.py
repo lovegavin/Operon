@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.documents import CommandError
+from operonsi.documents import CommandError
 from src.web.execution import ExecutionService
 from test_remote_self_connection import _manager, _profile
 

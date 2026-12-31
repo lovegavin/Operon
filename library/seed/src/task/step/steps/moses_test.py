@@ -15,7 +15,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class MosesTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Moses two-sample test for extreme reactions."""
     parameters_file = 'moses_test.MosesTestStep.parameters.json'
     definition = {

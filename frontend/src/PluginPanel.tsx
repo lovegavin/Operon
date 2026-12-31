@@ -111,7 +111,7 @@ export function PluginPanel({onClose, onChanged, initialTab = 'manage'}: {onClos
   const readers = state.descriptors.filter(item => item.kind === 'reader').length;
   // Older backends may not expose /api/libraries yet; the plugin state still describes the installed library.
   const fallback: LibraryRecord[] = state.library_release ? [{
-    name: state.library_release.name || 'operon-library',
+    name: state.library_release.name || 'operonsi-library',
     library_name: state.library_release.name || 'main',
     library_version: state.library_release.version,
     sha256: state.library_release.sha256,

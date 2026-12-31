@@ -104,7 +104,7 @@ def select_chains(params: dict, chain: np.ndarray) -> tuple[set[str], set[str]]:
 
 
 class StructureMdInterfaceOccupancyStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_md_interface_occupancy.StructureMdInterfaceOccupancyStep.parameters.json"
 
     definition = {

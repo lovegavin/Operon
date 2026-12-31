@@ -201,7 +201,7 @@ def _export_summary(form) -> dict:
 
 
 class AmrfinderPlusStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "amrfinder_plus.AmrfinderPlusStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

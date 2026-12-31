@@ -3,5 +3,6 @@ export const ROUTE_FILE_ACCEPT = '.operon.zip';
 export const WORKFLOW_FILE_ACCEPT = `${ROUTE_FILE_ACCEPT},.yaml,.yml`;
 
 export function isWorkflowBundle(name: string): boolean {
-  return name.toLowerCase().endsWith('.operon.zip') || ['.zip', '.operon'].some(suffix => name.toLowerCase().endsWith(suffix));
+  const lower = name.toLowerCase();
+  return lower.endsWith('.zip') || lower.endsWith('.operon');
 }

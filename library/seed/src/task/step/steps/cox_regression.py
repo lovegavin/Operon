@@ -58,7 +58,7 @@ _STAT_LABELS = {
 
 class CoxRegressionStep(Step):
     """Fit a Cox proportional hazards model."""
-    provider = 'operon-expression'
+    provider = 'operonsi-expression'
     parameters_file = 'cox_regression.parameters.json'
     definition = {
         'protocol_revision': '1.0',

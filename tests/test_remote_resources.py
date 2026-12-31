@@ -87,7 +87,7 @@ def test_download_without_a_body_still_forwards_empty_values():
 
 
 def test_remote_agent_dispatches_resource_methods_to_the_local_api(monkeypatch):
-    from operon.remote.server import RemoteService
+    from operonsi.remote.server import RemoteService
     from src.web import resource_api
 
     seen = []

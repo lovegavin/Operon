@@ -5,8 +5,8 @@ from types import SimpleNamespace
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from operon import nodes, updates
-from operon.headless import create_headless_app
+from operonsi import nodes, updates
+from operonsi.headless import create_headless_app
 from src.web.service import Settings
 from src.web.nodes_api import mount_nodes
 from src.web.update_api import mount_updates

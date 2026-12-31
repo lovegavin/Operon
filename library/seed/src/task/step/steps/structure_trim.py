@@ -22,7 +22,7 @@ from src.task.step.steps.structure_convert_format import (
     hetero_rows,
     residue_numbers,
 )
-from operon.bytecode import io_path
+from operonsi.bytecode import io_path
 
 
 def parse_segments(text, operator='structure_trim'):
@@ -67,7 +67,7 @@ def keep_rows(chains, numbers, segments):
 
 
 class StructureTrimStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'structure_trim.StructureTrimStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

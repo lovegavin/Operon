@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "PBMC3k trajectory: diffusion pseudotime, PAGA, gene trends and cell communication",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/pbmc_trajectory",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/pbmc_trajectory",
     "nodes": [
       {
         "id": "clusters",
@@ -117,7 +117,7 @@
         "id": "pseudotime_dpt_1",
         "kind": "operator",
         "operator": "pseudotime_dpt",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "pseudotime_dpt",
         "position": {
@@ -137,7 +137,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -162,7 +162,7 @@
         "id": "paga_connectivity_3",
         "kind": "operator",
         "operator": "paga_connectivity",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "paga_connectivity",
         "position": {
@@ -180,7 +180,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -205,7 +205,7 @@
         "id": "trajectory_gene_trends_5",
         "kind": "operator",
         "operator": "trajectory_gene_trends",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "trajectory_gene_trends",
         "position": {
@@ -223,7 +223,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -248,7 +248,7 @@
         "id": "cell_communication_7",
         "kind": "operator",
         "operator": "cell_communication",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "cell_communication",
         "position": {
@@ -267,7 +267,7 @@
         "id": "export_results_8",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

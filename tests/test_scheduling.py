@@ -1,4 +1,4 @@
-from operon.scheduling import Executor, choose_proxy, env_score_query, rank
+from operonsi.scheduling import Executor, choose_proxy, env_score_query, rank
 
 NEED = {"components": [{"id": "numpy", "bytes": 100, "kind": "python"}]}
 

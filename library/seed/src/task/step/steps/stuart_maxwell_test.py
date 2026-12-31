@@ -8,11 +8,11 @@ from src.core import StepError
 from src.task.context import Context
 from src.task.step.base import Step
 
-from ._stats20_common import scalar_form, table
+from ._stats20_common import paired_counts, scalar_form
 
 
 class StuartMaxwellTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'stuart_maxwell_test.StuartMaxwellTestStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -52,11 +52,7 @@ class StuartMaxwellTestStep(Step):
         row_dim = ctx.step_params.get("row_dim", "row")
         column_dim = ctx.step_params.get("column_dim", "column")
         out_name = ctx.step_params.get("output", self.name)
-        data, _, _ = table(inputs[0], row_dim, column_dim, self.name)
-        if data.ndim != 2 or data.shape[0] != data.shape[1]:
-            raise StepError("stuart_maxwell_test: table must be square")
-        if np.any(data < 0):
-            raise StepError("stuart_maxwell_test: table entries must be nonnegative")
+        data = paired_counts(inputs[0], row_dim, column_dim, self.name)
         row_sums = data.sum(axis=1)
         col_sums = data.sum(axis=0)
         total = float(data.sum())

@@ -6,8 +6,8 @@ import os
 
 import pytest
 
-from operon.assets.errors import AssetError
-from operon.assets.store import AssetStore
+from operonsi.assets.errors import AssetError
+from operonsi.assets.store import AssetStore
 
 
 def _entry(kind="resource", asset_id="seqkit", version="1.0.0", size=10):

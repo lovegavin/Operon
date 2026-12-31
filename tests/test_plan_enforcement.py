@@ -9,14 +9,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.assets.errors import AssetError
-from operon import source_library
+from operonsi.assets.errors import AssetError
+from operonsi import source_library
 
 REPO = Path(__file__).resolve().parents[1]
 
 
 def test_refresh_maps_missing_plan_to_asset_plan_incomplete(monkeypatch):
-    import operon.registry as registry
+    import operonsi.registry as registry
     from scripts import build_builtin_packages
 
     report = {"errors": [
@@ -31,7 +31,7 @@ def test_refresh_maps_missing_plan_to_asset_plan_incomplete(monkeypatch):
 
 
 def test_refresh_keeps_non_plan_errors_as_value_error(monkeypatch):
-    import operon.registry as registry
+    import operonsi.registry as registry
     from scripts import build_builtin_packages
 
     report = {"errors": [{"source": "src/task/step/steps/broken.py", "error": "syntax error"}]}
@@ -45,8 +45,8 @@ def test_source_refresh_requires_operator_asset_plans(tmp_path):
     steps = root / "src/task/step/steps"
     steps.mkdir(parents=True)
     (root / "src/reader/readers").mkdir(parents=True)
-    (root / "operon").mkdir()
-    (root / "operon/builtin_packages.json").write_text(
+    (root / "operonsi").mkdir()
+    (root / "operonsi/builtin_packages.json").write_text(
         json.dumps({"schema_version": 1, "protocol_version": 1, "packages": []}),
         encoding="utf-8")
     for name in ("order_axis.py", "order_axis.parameters.json"):
@@ -60,7 +60,7 @@ def test_source_refresh_requires_operator_asset_plans(tmp_path):
 
 
 def test_generated_adapters_use_the_current_protocol():
-    from operon import dropins, script_operators
+    from operonsi import dropins, script_operators
 
     assert dropins.PROTOCOL_VERSION == 1
     assert script_operators.PROTOCOL_VERSION == 1

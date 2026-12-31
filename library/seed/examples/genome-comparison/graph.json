@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Genome comparison (K-12 vs O157:H7)",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/genome_comparison",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/genome_comparison",
     "nodes": [
       {
         "id": "query",
@@ -53,7 +53,7 @@
         "id": "genome_alignment_stats_1",
         "kind": "operator",
         "operator": "genome_alignment_stats",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Genome alignment statistics",
         "position": {
@@ -83,7 +83,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -108,7 +108,7 @@
         "id": "genome_synteny_blocks_3",
         "kind": "operator",
         "operator": "genome_synteny_blocks",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Genome synteny blocks",
         "position": {
@@ -138,7 +138,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -163,7 +163,7 @@
         "id": "genome_rearrangement_summary_5",
         "kind": "operator",
         "operator": "genome_rearrangement_summary",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Genome rearrangement summary",
         "position": {
@@ -193,7 +193,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

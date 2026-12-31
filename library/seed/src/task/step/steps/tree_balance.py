@@ -11,7 +11,7 @@ from ._tree_ops_utils import balance_stats, tree_from_form
 
 
 class TreeBalanceStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "tree_balance.parameters.json"
     definition = {
         'protocol_revision': '1.0',

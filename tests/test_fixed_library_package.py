@@ -7,15 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from operon import root_maintenance
-from operon.graphs.bindings import validate_declaration
-from operon.libraries import (
+from operonsi import root_maintenance
+from operonsi.graphs.bindings import validate_declaration
+from operonsi.libraries import (
     LibraryError, build_library_wheel, install_library, list_libraries,
     list_operators, read_library_wheel, show_operator, uninstall_library,
 )
 from library_fixtures import legacy_wheel
 from scripts.build_operator_runtime import runtime_declaration
-from operon.libraries.manifest import validate_manifest
+from operonsi.libraries.manifest import validate_manifest
 
 
 def declaration(library="prices", name="count", version="2.0.0"):

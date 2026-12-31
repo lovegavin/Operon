@@ -8,18 +8,18 @@ from pathlib import Path
 
 import pytest
 
-from operon import tree_cli as tree_cli_module
-from operon.tree_cli import main as tree_main
-from operon.tree_registry import TreeRegistry
+from operonsi import tree_cli as tree_cli_module
+from operonsi.tree_cli import main as tree_main
+from operonsi.tree_registry import TreeRegistry
 
 
 def _payload(directory: Path, name: str, body: bytes) -> Path:
     archive = Path(directory) / (name + ".zip")
     archive.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(archive, "w") as handle:
-        handle.writestr("Operon Studio.exe", body)
+        handle.writestr("OperonSI Studio.exe", body)
         handle.writestr("package-manifest.json",
-                        json.dumps({"schema": "operon-package/1", "entry": "Operon Studio.exe"}))
+                        json.dumps({"schema": "operonsi-package/1", "entry": "OperonSI Studio.exe"}))
     return archive
 
 
@@ -43,7 +43,7 @@ def _install(root, version, token, slots=()):
 def test_cannot_select_or_forward_through_old_dispatcher(module):
     from importlib.util import find_spec
 
-    assert find_spec("operon." + module) is None
+    assert find_spec("operonsi." + module) is None
 
 
 @pytest.mark.parametrize("value", ["2", "9"])
@@ -70,7 +70,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 def test_no_public_tree_run_entry():
     """The tree exposes no run verb and never runs a capsule directly."""
-    tree_source = (REPO_ROOT / "operon" / "tree_cli.py").read_text(encoding="utf-8")
+    tree_source = (REPO_ROOT / "operonsi" / "tree_cli.py").read_text(encoding="utf-8")
     assert 'add_parser("run"' not in tree_source
     assert "run_capsule_local" not in tree_source
     api_source = (REPO_ROOT / "src" / "web" / "capsule_api.py").read_text(encoding="utf-8")

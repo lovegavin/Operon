@@ -13,7 +13,7 @@ from ._codon_bias_utils import clean_cds, codon_counts, enc_wright, gc3s_variant
 
 
 class CodonUsageBiasStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "codon_usage_bias.parameters.json"
     definition = {
         'protocol_revision': '1.0',

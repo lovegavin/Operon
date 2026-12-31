@@ -59,7 +59,7 @@ def implied_timescales(eigenvalues: np.ndarray, lag: int, frame_time_ps: float, 
 
 
 class StructureMdTicaStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_md_tica.StructureMdTicaStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

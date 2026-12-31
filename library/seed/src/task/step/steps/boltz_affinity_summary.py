@@ -80,7 +80,7 @@ def best_summary(summaries: list[dict]) -> dict:
 
 
 class BoltzAffinitySummaryStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "boltz_affinity_summary.BoltzAffinitySummaryStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

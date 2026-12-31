@@ -9,10 +9,10 @@ import sys
 
 import pytest
 
-from operon import analysis
-from operon.accounts import Accounts
-from operon.analysis_queue import work_once
-from operon.assets import blob_store
+from operonsi import analysis
+from operonsi.accounts import Accounts
+from operonsi.analysis_queue import work_once
+from operonsi.assets import blob_store
 from test_analysis_delegation import pair
 from test_analysis_queue import build, failure, local, snapshot, stored
 from test_analysis_sync_recovery import directory_link
@@ -128,9 +128,9 @@ def test_handoff_preparation_error_survives_cleanup(pair, monkeypatch):
 def _hard_exit(accounts, capsule, *, mode='queued', stage='_run'):
     script = """
 import os, sys
-from operon.accounts import Accounts
-from operon.analysis_queue import LocalQueue, work_once
-from operon.capsules import interpreter
+from operonsi.accounts import Accounts
+from operonsi.analysis_queue import LocalQueue, work_once
+from operonsi.capsules import interpreter
 
 accounts = Accounts(*sys.argv[1:3])
 stage = sys.argv[5]
@@ -149,7 +149,7 @@ else:
 """
     proc = subprocess.run([sys.executable, '-B', '-c', script, str(accounts.data_root), str(accounts.secrets_root),
                            mode, capsule, stage], cwd=Path(__file__).resolve().parents[1],
-                          env={k: v for k, v in os.environ.items() if not k.startswith("OPERON_")},
+                          env={k: v for k, v in os.environ.items() if not k.startswith("OPERONSI_")},
                           capture_output=True, timeout=30)
     assert proc.returncode == 42, proc.stderr
 

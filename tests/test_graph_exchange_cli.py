@@ -5,8 +5,8 @@ import io
 import json
 import os
 
-from operon import analysis, command_catalog, mcp_server, root_cli
-from operon.graphs import exchange
+from operonsi import analysis, command_catalog, mcp_server, root_cli
+from operonsi.graphs import exchange
 from test_analysis_json_stdin import BOM, _dual_graph, _json, _pipe
 from test_analysis_stdio_live import live_root
 from test_analysis_surfaces import analysts

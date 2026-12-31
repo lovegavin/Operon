@@ -9,9 +9,9 @@ import re
 
 import pytest
 
-from operon import analysis
-from operon.graphs.bindings import BindingError, normalize
-from test_analysis_surfaces import analysts, provisioned
+from operonsi import analysis
+from operonsi.graphs.bindings import BindingError, normalize
+from test_analysis_surfaces import _build, analysts, provisioned
 from test_graph_bindings import catalog, graph
 
 
@@ -100,6 +100,13 @@ def test_collected_validation_keeps_valid_revision_unused_checks_and_cycles(grap
         normalize(graph, catalog, collect_errors=True)
 
 
+def _same_error(responses):
+    cli, http, mcp = responses
+    assert cli == http
+    assert cli == {"code": mcp["code"], "message": mcp["message"], "detail": mcp["details"]}
+    return cli["detail"]
+
+
 def test_rejected_draft_returns_same_binding_locations_across_surfaces(analysts, record_property):
     alice, _ = analysts
     g = alice.cli("discover")["example"]["graph"]
@@ -111,9 +118,8 @@ def test_rejected_draft_returns_same_binding_locations_across_surfaces(analysts,
     history = alice.mcp("list")
     errors = [call("save", graph=json.dumps(g), error="invalid_graph")
               for call in (alice.cli, alice.http, alice.mcp)]
-    assert errors[0] == errors[2] and errors[1]["detail"] == errors[0]["details"]
-    assert errors[1]["message"] == errors[0]["message"] and "private-value" not in json.dumps(errors)
-    d = errors[0]["details"]
+    d = _same_error(errors)
+    assert "private-value" not in json.dumps(errors)
     assert d["misplaced_inputs"] == ["groups"] and d["node"] == "summary"
     raw, form, output = d["additional_errors"]
     assert (raw["node"], raw["field"], raw["sources"]) == ("grouped", "inputs.csv", ["input.csv"])
@@ -127,10 +133,14 @@ def test_rejected_draft_returns_same_binding_locations_across_surfaces(analysts,
         (g["outputs"], "wrong", "graph.outputs.wrong", ["writer.port"]),
     ]:
         target[key] = "private-value.extra.segment"
-        responses = [call(verb, document=json.dumps(g), error="invalid_graph") for call, verb in
-                     ((alice.cli, "import-graph"), (alice.http, "import-graph"), (alice.mcp, "import_graph"))]
-        assert responses[0] == responses[2] and responses[1]["detail"] == responses[0]["details"]
-        assert responses[0]["details"] == dict(field=where, source_formats=formats)
+        uploaded = alice.client.post(
+            "/api/workspace/upload", headers={"Authorization": "Bearer " + alice.api_key},
+            params={"directory": "~/graphs/", "name": key + ".opgraph"}, content=json.dumps(g).encode(),
+        )
+        assert uploaded.status_code == 201, uploaded.text
+        responses = [call("import-graph", source_path=uploaded.json()["path"], error="invalid_graph")
+                     for call in (alice.cli, alice.http, alice.mcp)]
+        assert _same_error(responses) == dict(field=where, source_formats=formats)
         assert "private-value" not in json.dumps(responses)
         nodes["grouped"]["inputs"]["csv"] = "input.csv"
     assert history == alice.mcp("list")
@@ -288,11 +298,9 @@ def test_declared_inputs_and_outputs_on_all_surfaces(analysts, record_property):
         target[field] = value
         errors = [call("save", graph=json.dumps(draft), error="invalid_graph")
                   for call in (alice.cli, alice.http, alice.mcp)]
-        assert errors[0] == errors[2]
-        assert errors[1]["detail"] == errors[0]["details"] and errors[1]["message"] == errors[0]["message"]
+        details = _same_error(errors)
         assert "hidden_value" not in json.dumps(errors)
         error = errors[0]
-        details = error["details"]
         assert details["field"] == expected
         if name is None:
             assert details["writer_outputs"] == ["chart.svg", "summary.report"]
@@ -308,27 +316,28 @@ def test_declared_inputs_and_outputs_on_all_surfaces(analysts, record_property):
             assert details["node_example"] == {"inputs": {"csv": "input.csv"}}
         failures[str(name) + "." + expected + "." + str(len(failures))] = error
     assert alice.cli("list") == history
-    assert alice.http("show", revision=base)["graph"] == g
-    assert alice.mcp("save", graph=json.dumps(g))["revision"] == base == analysis._digest(g)
-    cap = alice.http("build", revision=base, inputs=json.dumps(example["inputs"]))["capsule_id"]
+    stored = {**g, "inputs": {"csv": {"type": "text"}}}
+    assert alice.http("show", revision=base)["graph"] == stored
+    assert alice.mcp("save", graph=json.dumps(g))["revision"] == base == analysis._digest(stored)
+    cap = _build(alice.http, revision=base, inputs=json.dumps(example["inputs"]))["capsule_id"]
     run = alice.cli("run", capsule=cap)
     assert run["status"] == "succeeded" and set(run["result"]) == set(g["outputs"])
     record_property("graph_errors", json.dumps(dict(errors=failures, run=run["run_id"], revision=base,
                                                      capsule=cap, file_sha256=run["file_sha256"])))
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_RESEARCH_GRAPH_INDEX"), reason="Requires pinned model proposals")
+@pytest.mark.skipif(not os.getenv("OPERONSI_RESEARCH_GRAPH_INDEX"), reason="Requires pinned model proposals")
 def test_recorded_mcp_graphs_keep_their_validation_decisions(analysts, tmp_path, record_property):
-    from operon.libraries import install_library
+    from operonsi.libraries import install_library
     from test_delivered_operator_inventory import _delivered, _wheels
 
-    index = Path(os.environ["OPERON_RESEARCH_GRAPH_INDEX"])
-    assert sha256(index.read_bytes()).hexdigest() == os.environ["OPERON_RESEARCH_GRAPH_SHA256"]
+    index = Path(os.environ["OPERONSI_RESEARCH_GRAPH_INDEX"])
+    assert sha256(index.read_bytes()).hexdigest() == os.environ["OPERONSI_RESEARCH_GRAPH_SHA256"]
     calls = json.loads(index.read_bytes())["calls"]
     wheels = list(_wheels(tmp_path))
     declarations = _delivered(wheels)
     for wheel in wheels:
-        if wheel.name.startswith("operon_library-"):
+        if wheel.name.startswith("operonsi_library-"):
             install_library(tmp_path / "data", wheel)
     alice, _ = analysts
     catalog = {analysis._identity(d): d for d in alice.mcp("discover")["operators"]}

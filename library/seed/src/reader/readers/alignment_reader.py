@@ -3,7 +3,7 @@ from src.reader.base import Reader
 
 
 class AlignmentReader(Reader):
-    provider = 'operon-hic'
+    provider = 'operonsi-hic'
     parameters_file = 'alignment.parameters.json'
     definition = {
         'protocol_revision': '1.0',

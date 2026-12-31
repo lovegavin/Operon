@@ -10,10 +10,10 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from operon.storage import (BrowseLimits, BrowseRequest, LocalStorage, MountMap,
+from operonsi.storage import (BrowseLimits, BrowseRequest, LocalStorage, MountMap,
                             PreviewRequest, SFTPStorage, StorageError, StorageService, reference)
-from operon.storage.ssh import SFTPConnection
-from operon.remote.client import HostKeyRequired
+from operonsi.storage.ssh import SFTPConnection
+from operonsi.remote.client import HostKeyRequired
 
 
 def service_for(root, **kwargs):

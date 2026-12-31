@@ -72,7 +72,7 @@ def ring_row(molecule) -> list[float]:
 class RdkitRingSystemsStep(Step):
     """Ring counts, fused systems and size statistics per molecule."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "rdkit_ring_systems.RdkitRingSystemsStep.parameters.json"
 
     definition = {

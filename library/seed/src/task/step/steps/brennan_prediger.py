@@ -10,7 +10,7 @@ from src.task.step.steps._agreement68_common import coefficient, observed_agreem
 
 
 class BrennanPredigerStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'brennan_prediger.BrennanPredigerStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

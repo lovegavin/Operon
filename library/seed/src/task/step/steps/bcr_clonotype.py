@@ -1,4 +1,4 @@
-"""Operon operator bcr_clonotype."""
+"""OperonSI operator bcr_clonotype."""
 import numpy as np
 from src.core import Form
 from src.task.step.base import Step

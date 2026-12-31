@@ -10,10 +10,10 @@ import zipfile
 
 import pytest
 
-from operon.assets import materialize as materialize_module
-from operon.assets.errors import AssetError
-from operon.assets.materialize import materialize, tree_sha256
-from operon.assets.store import AssetStore
+from operonsi.assets import materialize as materialize_module
+from operonsi.assets.errors import AssetError
+from operonsi.assets.materialize import materialize, tree_sha256
+from operonsi.assets.store import AssetStore
 
 
 @pytest.fixture()

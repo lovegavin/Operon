@@ -209,7 +209,7 @@ def _distance_summary(rows) -> float:
 
 
 class MinibinderInterfaceStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Report binder residues that contact a target chain set."""
     parameters_file = 'minibinder_interface.MinibinderInterfaceStep.parameters.json'
     definition = {

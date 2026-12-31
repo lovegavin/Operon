@@ -18,7 +18,7 @@ _NAMES = [
 
 
 class IntraclassCorrelationStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'intraclass_correlation.IntraclassCorrelationStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -81,7 +81,7 @@ class IntraclassCorrelationStep(Step):
             ctx.step_params.get("model", "twoway"),
             ctx.step_params.get("type", "agreement"),
             ctx.step_params.get("unit", "single"),
-            float(ctx.step_params.get("confidence", 0.95)),
+            ctx.step_params.get("confidence", 0.95),
         )
         form = scalar_form([result[name] for name in _NAMES], _NAMES, "intraclass_correlation")
         form.info.update({

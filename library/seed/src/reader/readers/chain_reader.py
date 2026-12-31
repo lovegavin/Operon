@@ -21,7 +21,7 @@ CHAIN_COLUMNS = [
 
 
 class ChainReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """UCSC chain alignment reader."""
     parameters_file = 'chain_reader.ChainReader.parameters.json'
     definition = {

@@ -11,7 +11,7 @@ being installed.
 import json
 from pathlib import Path
 
-from operon.library_install import _compose_environments, _merged_environments
+from operonsi.library_install import _compose_environments, _merged_environments
 
 
 class _Manager:

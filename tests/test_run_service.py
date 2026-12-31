@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from operon import history_files, run_service as history
+from operonsi import history_files, run_service as history
 
 
 RUN = "run1_" + "a" * 32
@@ -237,8 +237,8 @@ def test_record_replaced_before_open_does_not_cross_accounts(tmp_path, monkeypat
 
 
 def test_cli_history_survives_account_switches_restart_and_repair(tmp_path):
-    from operon.accounts import Accounts
-    from operon.root_state import root_fingerprint
+    from operonsi.accounts import Accounts
+    from operonsi.root_state import root_fingerprint
 
     data = tmp_path / "data"
     accounts = Accounts(data, tmp_path / "secrets")
@@ -251,8 +251,8 @@ def test_cli_history_survives_account_switches_restart_and_repair(tmp_path):
     journal = _journal(data, *events)
     original = path.read_bytes()
     encoded_events = journal.read_bytes()
-    env = {k: v for k, v in os.environ.items() if not k.startswith("OPERON_")}
-    base = [sys.executable, "-B", "-m", "operon.entry", "--root", str(tmp_path), "--json"]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("OPERONSI_")}
+    base = [sys.executable, "-B", "-m", "operonsi.entry", "--root", str(tmp_path), "--json"]
 
     def cli(*args, stdin="", fail=False):
         reply = subprocess.run([*base, *args], input=stdin, capture_output=True, encoding="utf-8",

@@ -10,9 +10,9 @@ import time
 
 import pytest
 
-from operon import analysis
-from operon.capsules import exchange
-from operon.graphs import exchange as graphs
+from operonsi import analysis
+from operonsi.capsules import exchange
+from operonsi.graphs import exchange as graphs
 from runtime_assets import supply_portable
 from scripts import build_official_library as seed_library, build_spatial_library as spatial_library
 from test_analysis_exchange_flow import analysis_cli, check_reference, compare_cli
@@ -137,7 +137,7 @@ def _verify(record, candidate, data, folder, *, graph_source=None):
 
 
 def _inputs():
-    folder = Path(os.environ["OPERON_SPATIAL_INPUTS"])
+    folder = Path(os.environ["OPERONSI_SPATIAL_INPUTS"])
     data = {k: (folder / (k + ".csv")).read_bytes().decode("utf-8") for k in ("counts", "reference")}
     assert analysis._digest(data) == INPUT_DIGEST
     return data
@@ -186,7 +186,7 @@ def _replay(app, peer, directory, item, data):
     original = json.loads((source / "record.json").read_bytes())["record"]
     trail = json.loads((source / "proof.json").read_bytes())
     assert trail["package"]["platform"] == ("win32" if sys.platform == "linux" else "linux")
-    assert trail["package"]["archive_sha256"] == os.environ["OPERON_TEST_SPATIAL_PEER_SHA256"]
+    assert trail["package"]["archive_sha256"] == os.environ["OPERONSI_TEST_SPATIAL_PEER_SHA256"]
     assert trail["run"] == original["run_id"] and trail["capsule"] == original["capsule_id"]
     hashes = {n: _hash(source / n) for n in ("record.json", "result.csv", exchange.NAME, "spatial_domains.opgraph")}
     assert hashes == trail["files"]
@@ -208,10 +208,10 @@ def _replay(app, peer, directory, item, data):
     return _evidence(folder, item, app, run, start)
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_SPATIAL_SERIES_OUT"), reason="Needs two packaged roots and 151673 inputs")
+@pytest.mark.skipif(not os.getenv("OPERONSI_SPATIAL_SERIES_OUT"), reason="Needs two packaged roots and 151673 inputs")
 def test_portable_spatial_series(tmp_path, record_property):
-    destination = Path(os.environ["OPERON_SPATIAL_SERIES_OUT"])
-    other = os.getenv("OPERON_SPATIAL_SERIES_PEER")
+    destination = Path(os.environ["OPERONSI_SPATIAL_SERIES_OUT"])
+    other = os.getenv("OPERONSI_SPATIAL_SERIES_PEER")
     assert sys.platform in {"linux", "win32"}
     design = _design()
     data = _inputs()
@@ -227,7 +227,7 @@ def test_portable_spatial_series(tmp_path, record_property):
         app = _application(tmp_path, record_property)
         for lib in (seed_library, spatial_library):
             wheel = lib.build(tmp_path / "dist")
-            delivered = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"]).resolve().parent / wheel.name
+            delivered = Path(os.environ["OPERONSI_TEST_INITIATOR_ARCHIVE"]).resolve().parent / wheel.name
             assert wheel.read_bytes() == delivered.read_bytes()
             assert _change(app, "install", "--file", str(delivered))["digest"] == _hash(delivered)
         app.call("logout")

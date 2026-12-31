@@ -13,7 +13,7 @@ from src.task.step.steps._causal_utils import column, matched_samples, treatment
 class PsmEffectStep(Step):
     """Estimate the ATT and its OLS standard error on matched units."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "psm_effect.parameters.json"
     definition = {
         'protocol_revision': '1.0',

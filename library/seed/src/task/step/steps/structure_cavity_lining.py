@@ -78,7 +78,7 @@ def lining_rows(
 
 
 class StructureCavityLiningStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_cavity_lining.StructureCavityLiningStep.parameters.json"
 
     definition: dict[str, Any] = {

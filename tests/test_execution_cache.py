@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.analysis_queue import work_once
-from operon.capsules import interpreter
+from operonsi.analysis_queue import work_once
+from operonsi.capsules import interpreter
 from src.web.execution import ExecutionService
 from test_analysis_queue import build, failure, local, snapshot, stored
 from test_execution_resume_product import archived_job, KEY, LOCAL

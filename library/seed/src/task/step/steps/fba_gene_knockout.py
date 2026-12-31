@@ -11,7 +11,7 @@ _FIELDS = ["growth_rate", "growth_ratio", "is_essential"]
 
 
 class FbaGeneKnockoutStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "fba_gene_knockout.parameters.json"
     definition = {
         'protocol_revision': '1.0',

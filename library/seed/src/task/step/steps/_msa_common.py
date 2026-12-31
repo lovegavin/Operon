@@ -27,7 +27,7 @@ _REQUIRED_SUFFIXES = (".dbtype", ".index")
 
 def _resource_roots() -> list[Path]:
     roots: list[Path] = []
-    configured = os.environ.get("OPERON_COLABFOLD_MSA", "").strip()
+    configured = os.environ.get("OPERONSI_COLABFOLD_MSA", "").strip()
     if configured:
         roots.append(Path(configured).expanduser())
     resource: Resource | None = None
@@ -45,7 +45,7 @@ def _resource_roots() -> list[Path]:
             roots.append(Path(root))
         for candidate in resource.roots:
             roots.append(Path(candidate).expanduser())
-    roots.append(Path.home() / ".local/share/operon/resources" / RESOURCE_ID)
+    roots.append(Path.home() / ".local/share/operonsi/resources" / RESOURCE_ID)
     seen: set[Path] = set()
     unique: list[Path] = []
     for root in roots:
@@ -96,19 +96,19 @@ def database_root() -> tuple[Path, str, str]:
 
 def _managed_roots() -> list[Path]:
     roots: list[Path] = []
-    configured = os.environ.get("OPERON_MANAGED_ROOT", "").strip()
+    configured = os.environ.get("OPERONSI_MANAGED_ROOT", "").strip()
     if configured:
         roots.append(Path(configured).expanduser())
     home = Path.home()
-    roots.append(home / "Operon" / "managed-v1")
-    roots.append(home / ".operon" / "managed-v1")
+    roots.append(home / "OperonSI" / "managed-v1")
+    roots.append(home / ".operonsi" / "managed-v1")
     return roots
 
 
 def mmseqs_binary() -> Path:
     """Locate the MMseqs2 binary (the colabfold environment ships one)."""
 
-    explicit = os.environ.get("OPERON_MMSEQS", "").strip()
+    explicit = os.environ.get("OPERONSI_MMSEQS", "").strip()
     candidates: list[Path] = [Path(explicit)] if explicit else []
     located = shutil.which("mmseqs")
     if located:
@@ -123,7 +123,7 @@ def mmseqs_binary() -> Path:
             return candidate
     raise StepError(
         "mmseqs was not found; add mmseqs2 to the colabfold environment "
-        "(conda install -c bioconda mmseqs2) or set OPERON_MMSEQS"
+        "(conda install -c bioconda mmseqs2) or set OPERONSI_MMSEQS"
     )
 
 

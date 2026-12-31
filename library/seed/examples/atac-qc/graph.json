@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "GM12878 ATAC-seq fragment, TSS and peak quality",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/atac_qc",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/atac_qc",
     "nodes": [
       {
         "id": "bam",
@@ -80,7 +80,7 @@
         "id": "atac_fragment_size_1",
         "kind": "operator",
         "operator": "atac_fragment_size",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "atac_fragment_size",
         "position": {
@@ -102,7 +102,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -127,7 +127,7 @@
         "id": "atac_tss_enrichment_3",
         "kind": "operator",
         "operator": "atac_tss_enrichment",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "atac_tss_enrichment",
         "position": {
@@ -155,7 +155,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -180,7 +180,7 @@
         "id": "atac_peak_quality_5",
         "kind": "operator",
         "operator": "atac_peak_quality",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "atac_peak_quality",
         "position": {
@@ -206,7 +206,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

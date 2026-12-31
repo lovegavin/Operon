@@ -10,11 +10,11 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from operon.environments import resolve
-from operon.guidance import guide, TOPICS
-from operon.agent_views import wait_job
-from operon.headless import create_headless_app
-from operon.operator_docs import OperatorDocs
+from operonsi.environments import resolve
+from operonsi.guidance import guide, TOPICS
+from operonsi.agent_views import wait_job
+from operonsi.headless import create_headless_app
+from operonsi.operator_docs import OperatorDocs
 from src.web.service import Settings
 from test_headless_application import auth, graph, environment
 
@@ -31,7 +31,7 @@ def test_guides_are_offline_cached_bounded_and_cli_readable(tmp_path):
         assert cached['not_modified'] and 'content' not in cached
     with pytest.raises(ValueError, match='Unknown guide'):
         guide('../client')
-    result = subprocess.run([sys.executable, '-c', 'from operon.cli import main; main()', '--workspace', str(tmp_path),
+    result = subprocess.run([sys.executable, '-c', 'from operonsi.cli import main; main()', '--workspace', str(tmp_path),
                              'help', 'workflow', '--compact'], cwd=ROOT,
                             capture_output=True, encoding='utf-8', timeout=15)
     assert result.returncode == 0, result.stderr
@@ -42,7 +42,7 @@ def test_guides_are_offline_cached_bounded_and_cli_readable(tmp_path):
 
 def test_ranked_brief_search_and_selected_docs_are_metadata_first(tmp_path, monkeypatch):
     from test_operator_docs import extension
-    from operon_sdk.declarations import source_declarations, compile_declaration
+    from operonsi_sdk.declarations import source_declarations, compile_declaration
     path, _ = extension(tmp_path, unsafe=True)
     base = compile_declaration(source_declarations(path, 'answer')[0], tmp_path)
     def item(key, title, description, aliases=None):
@@ -55,7 +55,7 @@ def test_ranked_brief_search_and_selected_docs_are_metadata_first(tmp_path, monk
         item('structure_interface_core', 'Structure interface core', 'Analyse an interface', ['结构界面分析']),
         item('aaa', 'Something else', 'Find sequence liability in an example')]}
     docs = OperatorDocs(SimpleNamespace(directory=tmp_path, state=lambda: state))
-    monkeypatch.setattr('operon.operator_docs.document_bytes', lambda *a: pytest.fail('metadata imported Markdown'))
+    monkeypatch.setattr('operonsi.operator_docs.document_bytes', lambda *a: pytest.fail('metadata imported Markdown'))
     full = docs.search('liability')
     brief = docs.search('liability', view='brief')
     assert [i['id'] for i in brief['items']] == ['sequence_liability_scan', 'aaa']
@@ -73,7 +73,7 @@ def test_ranked_brief_search_and_selected_docs_are_metadata_first(tmp_path, monk
 
 
 def test_wait_keeps_receipt_timeout_and_does_not_resubmit(monkeypatch):
-    from operon import agent_views
+    from operonsi import agent_views
     current = [0.0]
     monkeypatch.setattr(agent_views.time, 'monotonic', lambda: current[0])
     monkeypatch.setattr(agent_views.time, 'sleep', lambda n: current.__setitem__(0, current[0] + n))
@@ -93,7 +93,7 @@ def test_wait_keeps_receipt_timeout_and_does_not_resubmit(monkeypatch):
                     reason='requires a prepared core environment')
 def test_api_guide_permissions_openapi_and_real_third_party_example(environment):
     from examples.api_client.run_workflow import run_workflow, copy_result
-    from operon.client import Client
+    from operonsi.client import Client
     root = environment
     app = create_headless_app(Settings(root, root / '.studio', root / 'no-ui', testing=True, code_root=ROOT))
     with TestClient(app, base_url='http://127.0.0.1') as http:
@@ -103,7 +103,7 @@ def test_api_guide_permissions_openapi_and_real_third_party_example(environment)
         assert http.get('/api/v1/guides/workflow').json() == guide('workflow')
         spec = http.get('/api/v1/openapi.json').json()
         assert '/api/v1/jobs' in spec['paths'] and all(p.startswith('/api/v1/') for p in spec['paths'])
-        assert spec['security'] == [{'OperonToken': []}]
+        assert spec['security'] == [{'OperonSIToken': []}]
         assert http.post('/api/v1/jobs', json={'graph': graph(root)}).status_code == 403
         http.headers.update(auth(http, app, ['context', 'run']))
         def request(path, payload=None):
@@ -139,8 +139,8 @@ def test_api_guide_permissions_openapi_and_real_third_party_example(environment)
 
 def test_mcp_guidance_uses_current_catalog_and_can_discover_without_running(tmp_path):
     from mcp.shared.memory import create_connected_server_and_client_session
-    from operon import mcp_server
-    from operon.accounts import Accounts
+    from operonsi import mcp_server
+    from operonsi.accounts import Accounts
 
     accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
     accounts.create("observer", "agent")

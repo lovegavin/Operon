@@ -22,7 +22,7 @@ _NAMES = [
 
 
 class PeakWidthStatsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "peak_width_stats.PeakWidthStatsStep.parameters.json"
 
     definition = {

@@ -7,7 +7,7 @@ import json
 import os
 from pathlib import Path
 
-from operon.capsules import interpreter
+from operonsi.capsules import interpreter
 from scripts.build_official_library import SEED
 from test_delivered_operator_inventory import _contents, _delivered, _wheels
 
@@ -107,7 +107,7 @@ def _census(wheels):
                        current_validation_sha256=files["validation.json"])
         snapshots.append(row)
     for entry in sources:
-        matches = [key for key in current if key[0] == "operon-seed" and key[2] == "operon-seed." + entry["id"]]
+        matches = [key for key in current if key[0] == "operonsi-seed" and key[2] == "operonsi-seed." + entry["id"]]
         entry["name_matches"] = sorted(matches)
         for key in matches:
             assert current[key]["files"]["operator.py"] != entry["entry_file_sha256"]
@@ -132,7 +132,7 @@ def test_all_legacy_entry_points_match_files_and_current_evidence_is_not_inherit
     }
     summary = {k: v for k, v in report.items() if k not in ("original", "registered")}
     payload = json.dumps(report, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False).encode()
-    if path := os.getenv("OPERON_CENSUS_OUT"):
+    if path := os.getenv("OPERONSI_CENSUS_OUT"):
         with Path(path).open("xb") as stream:
             stream.write(payload)
     record_property("source_and_release_counts", json.dumps(dict(summary, sha256=sha256(payload).hexdigest())))
@@ -152,7 +152,7 @@ def test_development_bindings_keep_downloaded_release_distinct(tmp_path, record_
     from scripts import build_alignment_library as alignment
     from scripts import build_annotation_library as annotation
     from scripts import build_glm_library as glm
-    from scripts import build_forecast_library as forecast
+    from scripts import build_forecast_library as forecast, build_bivariate_library as bivariate
     from scripts import build_association_library as association, build_diagnostics_library as diagnostics
     from scripts import build_matrix_library as matrix, build_statistics_library as stats
 
@@ -164,42 +164,61 @@ def test_development_bindings_keep_downloaded_release_distinct(tmp_path, record_
     base.append(twosample.build(tmp_path / "new"))
     base.append(association.build(tmp_path / "new"))
     released = _delivered(base)
-    assert len(released) == 85 and sum(len(v["comparisons"]) for v in released.values()) == 243
+    assert len(released) == 85 and sum(len(v["comparisons"]) for v in released.values()) == 245
     wheels = [*base, diagnostics.build(tmp_path / "new"), agreement.build(tmp_path / "new"),
               calibration.build(tmp_path / "new"), grayscale.build(tmp_path / "new"),
               similarity.build(tmp_path / "new"), partial.build(tmp_path / "new"), probability.build(tmp_path / "new"),
               posthoc.build(tmp_path / "new"), binomial.build(tmp_path / "new"),
               alignment.build(tmp_path / "new"), annotation.build(tmp_path / "new"),
-              glm.build(tmp_path / "new"), forecast.build(tmp_path / "new")]
+              glm.build(tmp_path / "new"), forecast.build(tmp_path / "new"), bivariate.build(tmp_path / "new")]
     combined = _delivered(wheels)
     assert {key: combined[key] for key in released} == released
     extra = combined.keys() - released.keys()
-    expected = {("operon-diagnostics", "1.0.0", "diagnostics." + name) for name in diagnostics.METHODS}
-    expected.update(("operon-agreement", "1.0.0", "agreement." + name) for name in agreement.METHODS)
-    expected.update(("operon-calibration", "1.0.0", "calibration." + name) for name in calibration.METHODS)
-    expected.update(("operon-grayscale", "1.0.0", "grayscale." + name) for name in grayscale.METHODS)
-    expected.update(("operon-similarity", "1.0.0", "similarity." + name) for name in similarity.METHODS)
-    expected.update(("operon-partial", "1.0.0", "partial." + name) for name in partial.METHODS)
-    expected.update(("operon-probability", "1.0.0", "probability." + name) for name in probability.METHODS)
-    expected.update(("operon-posthoc", "1.0.0", "posthoc." + name) for name in posthoc.METHODS)
-    expected.add(("operon-binomial", "1.0.0", "binomial.interval"))
-    expected.add(("operon-alignment", "1.0.0", "alignment.join"))
-    expected.add(("operon-annotation", "1.0.0", "annotation.expand"))
-    expected.update(("operon-glm", "1.0.0", "glm." + k) for k in glm.METHODS)
-    expected.update(("operon-forecast", "1.0.0", "forecast." + k) for k in forecast.METHODS)
+    expected = {("operonsi-diagnostics", "1.0.0", "diagnostics." + name) for name in diagnostics.METHODS}
+    expected.update(("operonsi-agreement", "1.0.0", "agreement." + name) for name in agreement.METHODS)
+    expected.update(("operonsi-calibration", "1.0.0", "calibration." + name) for name in calibration.METHODS)
+    expected.update(("operonsi-grayscale", "1.0.0", "grayscale." + name) for name in grayscale.METHODS)
+    expected.update(("operonsi-similarity", "1.0.0", "similarity." + name) for name in similarity.METHODS)
+    expected.update(("operonsi-partial", "1.0.0", "partial." + name) for name in partial.METHODS)
+    expected.update(("operonsi-probability", "1.0.0", "probability." + name) for name in probability.METHODS)
+    expected.update(("operonsi-posthoc", "1.0.0", "posthoc." + name) for name in posthoc.METHODS)
+    expected.add(("operonsi-binomial", "1.0.0", "binomial.interval"))
+    expected.add(("operonsi-alignment", "1.0.0", "alignment.join"))
+    expected.add(("operonsi-annotation", "1.0.0", "annotation.expand"))
+    expected.update(("operonsi-glm", "1.0.0", "glm." + k) for k in glm.METHODS)
+    expected.update(("operonsi-forecast", "1.0.0", "forecast." + k) for k in forecast.METHODS)
+    expected.update(("operonsi-bivariate", "1.0.0", "bivariate." + k) for k in bivariate.METHODS)
     assert extra == expected
-    assert len(combined) == 117 and sum(len(v["comparisons"]) for v in combined.values()) == 812
+    assert len(combined) == 123 and sum(len(v["comparisons"]) for v in combined.values()) == 862
     report = _census(wheels)
-    assert report["current_roles"] == {"reader": 5, "computation": 108, "writer": 4}
-    assert report["registered_outside_current_delivery"] == 322
-    assert report["registered_identities"] == 439
+    assert report["current_roles"] == {"reader": 5, "computation": 114, "writer": 4}
+    # The asset-source update retained the prior ten releases as distinct bindings.
+    from test_packaged_scientific_replay import OPERONAI_RELEASES, PRE_MIGRATION, REFERENCE_SERIES, _reference_key
+
+    def baseline(key):
+        if key[:2] == ("operonsi-matrix", "1.3.2"):
+            return ("operonsi-matrix", "1.3.1")
+        return key[:2]
+
+    superseded = {(*baseline(k), k[2]) for k in released if baseline(k) != k[:2]}
+    assert len(superseded) == 5 and superseded <= interpreter.PUBLISHED_IDENTITIES - combined.keys()
+    prior = {_reference_key(key, REFERENCE_SERIES[key[:2]]) for key in released}
+    originals = {_reference_key(k, PRE_MIGRATION[k[:2]]) for k in combined}
+    previous = {_reference_key(k, OPERONAI_RELEASES[k[:2]]) for k in combined if k[:2] in OPERONAI_RELEASES}
+    assert len(originals) == 123 and originals.isdisjoint(prior | combined.keys())
+    assert len(prior) == 85 and prior.isdisjoint(combined)
+    assert len(previous) == 119 and previous.isdisjoint(prior | originals | combined.keys())
+    assert prior | originals | previous <= interpreter.PUBLISHED_IDENTITIES
+    archived = 322 + len(superseded) + len(prior) + len(originals) + len(previous)
+    assert report["registered_outside_current_delivery"] == archived
+    assert report["registered_identities"] == archived + len(combined)
     assert not any(x["evidence_in_current_wheels"] for x in report["original"])
     original = report.pop("original")
     registered = report.pop("registered")
     report.update(stage="development", released_identities=len(released), additional=[combined[k] for k in sorted(extra)],
                   original_sha256=sha256(json.dumps(original, sort_keys=True).encode()).hexdigest(),
                   registered_sha256=sha256(json.dumps(registered, sort_keys=True).encode()).hexdigest())
-    if path := os.getenv("OPERON_DEVELOPMENT_CENSUS"):
+    if path := os.getenv("OPERONSI_DEVELOPMENT_CENSUS"):
         with Path(path).open("xb") as stream:
             stream.write(json.dumps(dict(report, original=original, registered=registered), sort_keys=True,
                                     ensure_ascii=False, indent=2, allow_nan=False).encode())

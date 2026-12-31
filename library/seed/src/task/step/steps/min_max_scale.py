@@ -1,17 +1,17 @@
-"""Min-max scaling to a configurable interval.
-
-NaNs are replaced with the axis minimum and constant axes become zero."""
+"""Numeric transformation with explicit missing cells. See docs/protocol/form-info.md."""
 from __future__ import annotations
 
 import numpy as np
 
 from src.core import Form, StepError
+from src.core.forms.metadata import project_metadata
 from src.task.context import Context
 from src.task.step.base import Step
+from ._matrix_common import numeric_values
 
 
 class MinMaxScaleStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'min_max_scale.MinMaxScaleStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -48,7 +48,7 @@ class MinMaxScaleStep(Step):
 
     def run(self, ctx: Context, inputs) -> None:
         form = inputs[0]
-        data = np.asarray(form.data, dtype=np.float64)
+        data = numeric_values(form)
         if data.ndim != 2:
             raise StepError(f"expected a 2D form, got ndim={data.ndim}")
         sample_dim = ctx.step_params.get("sample_dim", "sample")
@@ -57,18 +57,22 @@ class MinMaxScaleStep(Step):
             raise StepError("sample_dim and feature_dim must be different")
         if sample_dim not in form.dims or feature_dim not in form.dims:
             raise StepError(f"expected dims {sample_dim!r} and {feature_dim!r}, got {form.dims}")
-        dim = ctx.step_params.get("dim", "feature")
+        dim = ctx.step_params.get("dim", "sample")
         if dim not in form.dims:
             raise StepError(f"dim {dim!r} not in {form.dims}")
         axis = form.dims.index(dim)
+        if (np.isfinite(data).sum(axis=axis) < 1).any():
+            raise StepError("insufficient observed entries along the requested dimension")
         if data.shape[axis] < 2:
             raise StepError(f"{self.name} needs at least two entries along {dim!r}")
         out = self._transform(data, axis, ctx.step_params)
+        info, axis_info = project_metadata(form, derived=True)
+        info.update(missing_code=np.nan, transform="min_max_scale")
         ctx[ctx.step_params.get("output", self.name)] = Form(
             data=np.asarray(out, dtype=np.float32),
             dims=list(form.dims),
             labels={name: dict(values) for name, values in form.labels.items()},
-            info={"missing_code": np.nan},
+            info=info, axis_info=axis_info,
         )
         self._export = {
             "dim": dim,
@@ -84,5 +88,4 @@ class MinMaxScaleStep(Step):
         lo = np.nanmin(data, axis=axis, keepdims=True)
         hi = np.nanmax(data, axis=axis, keepdims=True)
         span = hi - lo
-        scaled = np.where(span > 0, (data - lo) / span, 0.0)
-        return np.where(np.isfinite(scaled), scaled, 0.0)
+        return (data - lo) / np.where(span > 0, span, 1.0)

@@ -1,6 +1,6 @@
 """Shared-mode dependency requirements must name the distribution, not the module."""
 
-from operon.library_install import _shared_dependency_specs
+from operonsi.library_install import _shared_dependency_specs
 
 
 def _d(ident, imports, deps, mode="shared"):

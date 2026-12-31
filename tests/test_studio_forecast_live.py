@@ -6,8 +6,8 @@ import json
 import pytest
 
 from csv_workflow import csv_text
-from operon.capsules import frozen, interpreter, validation
-from operon.libraries import install_library
+from operonsi.capsules import frozen, interpreter, validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_forecast_library as library
 from scripts.build_operator_runtime import runtime_declaration
@@ -39,7 +39,7 @@ def canvas(name):
 def test_forecast_csv(forecast_root, live_studio, name, tmp_path, record_property):
     seen = live_studio[0].get(timeout=90)
     assert "csv" in seen, seen
-    assert sorted(seen["catalog"]) == [["operon-forecast", "1.0.0", "forecast." + k] for k in sorted(library.METHODS)]
+    assert sorted(seen["catalog"]) == [["operonsi-forecast", "1.0.0", "forecast." + k] for k in sorted(library.METHODS)]
     for lang, text in zip(("zh", "en"), ("唯一文本编号", "unique text IDs"), strict=True):
         hint = seen["hints"][lang]
         assert text in hint["argument"]

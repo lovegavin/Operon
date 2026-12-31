@@ -1,5 +1,6 @@
 """Live menu hit testing and result previews under docs/protocol/{graph,capsule-run}.md."""
 
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -9,11 +10,13 @@ import subprocess
 
 import pytest
 
-from operon.accounts import Accounts
-from operon.analysis import Workspace
-from src.web.v0 import create_app
+from operonsi import account_settings
+from operonsi.accounts import Accounts
+from operonsi.analysis import Workspace
+from operonsi.lan_identity import ensure_identity
+from operonsi.serve import create_gateway
 from test_analysis_queue import build
-from test_studio_analysis_live import _serve_studio, live_studio, studio_chrome
+from test_studio_analysis_live import _serve_studio, live_studio, operator_runtime, studio_chrome
 from test_studio_canvas_validation_live import DRIVER
 from test_studio_operator_catalog_live import official_library, tables
 
@@ -82,7 +85,7 @@ try {
   await page((q, lang, secret) => {
     q('#login-lang').value = lang;
     q('#login-lang').dispatchEvent(new Event('change'));
-    q('#login-account').value = 'alice';
+    q('#login-account').value = 'account_' + 'x'.repeat(56);
     q('#login-password').value = secret;
   }, locale, password);
   await click('#login-form button');
@@ -92,8 +95,29 @@ try {
   await wait('capsule list', () => page(q => q('#capsule-rows [data-capsule-open]')?.checkVisibility()));
   const afterLink = await page(q => q('#workspace-navigation').open);
   await click('#capsule-rows [data-capsule-open="' + capsule + '"]');
-  await wait('analysis', () => page((q, id) => q('#analysis-capsule')?.value === id &&
-    q('#analysis-capsule').checkVisibility() && !q('#analysis-controls').disabled, capsule));
+  await wait('canvas review', () => page((q, id) => {
+    const review = q('#canvas-review-dialog[open]');
+    return review?.textContent.includes(id) && q('#canvas-close-review')?.checkVisibility();
+  }, capsule));
+  await click('#canvas-close-review');
+  const widths = [];
+  for (const width of [320, 375, 768, 1536]) {
+    await send('Emulation.setDeviceMetricsOverride', {width, height:960, deviceScaleFactor:1.25, mobile:false});
+    const layout = await wait('responsive navigation', () => page((q, width) => {
+      if (window.innerWidth !== width || q('#canvas-review-dialog').open) return;
+      const buttons = [q('#workspace-navigation > summary'), q('#profile-menu-toggle')];
+      const boxes = buttons.map(el => el.getBoundingClientRect());
+      return {width, gap:boxes[1].left - boxes[0].right,
+        hits:boxes.map((r,i) => r.width > 0 && r.left >= 0 && r.right <= width + 0.5 &&
+          buttons[i].contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)))};
+    }, width));
+    widths.push(layout);
+    await click(menu);
+    await click('#profile-menu-toggle');
+    await wait('only profile open', () => page(q =>
+      !q('#workspace-navigation').open && q('#profile-menu-toggle').ariaExpanded === 'true'));
+    await click('#profile-menu-toggle');
+  }
   // Also exercise a direct switch, without following a navigation link.
   if (!await page(q => q('#workspace-navigation').open)) await click(menu);
   await click('#profile-menu-toggle');
@@ -110,7 +134,7 @@ try {
     await wait('sign out', () => page(q => q('#login-account').checkVisibility() && !q('#whoami').textContent));
   }
   const signedOut = await page(q => q('#app-view').hidden && !q('#login-view').hidden);
-  console.log(JSON.stringify({afterLink, ...state, signedOut}));
+  console.log(JSON.stringify({afterLink, ...state, signedOut, widths}));
 } finally {
   ws.close();
 }
@@ -122,16 +146,26 @@ def test_workspace_navigation_does_not_cover_sign_out(studio_chrome, tables, tmp
     node = shutil.which('node') or Path.home() / '.local/node/bin/node'
     if not Path(node).is_file() or subprocess.run([node, '-e', 'process.exit(typeof WebSocket === "function" ? 0 : 1)']).returncode:
         pytest.skip('Node with built-in WebSocket required for Chromium mouse events')
-    user = Accounts(tmp_path / 'data', tmp_path / 'secrets').create('alice')
+    user = Accounts(tmp_path / 'data', tmp_path / 'secrets').create('account_' + 'x' * 56)
+    account_settings.update_preferences(tmp_path / 'data', user['account'], {'language': locale})
     capsule = build(Workspace(tmp_path / 'data', user['account']))
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+
     profile = tmp_path / 'chrome'
+    cert, key, _ = ensure_identity(tmp_path, ['127.0.0.1'])
+    public = x509.load_pem_x509_certificate(cert.read_bytes()).public_key()
+    spki = public.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    pin = base64.b64encode(hashlib.sha256(spki).digest()).decode('ascii')
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
-        url = f'http://127.0.0.1:{sock.getsockname()[1]}/'
+        url = f'https://127.0.0.1:{sock.getsockname()[1]}/'
         inputs = dict(url=url, profile=str(profile), password=user['password'], capsule=capsule, locale=locale)
-        with _serve_studio(create_app(tmp_path), sock):
+        app = create_gateway(tmp_path, advertised_endpoint=url + 'mcp')
+        with _serve_studio(app, sock, ssl_certfile=cert, ssl_keyfile=key):
             with subprocess.Popen([studio_chrome, '--headless', '--no-first-run', '--disable-background-networking',
                                    '--disable-component-update', '--no-proxy-server', '--remote-debugging-port=0',
+                                   '--ignore-certificate-errors-spki-list=' + pin,
                                    f'--user-data-dir={profile}', url]) as browser:
                 try:
                     result = subprocess.run([node, '--input-type=module', '-e', MENU], input=json.dumps(inputs),
@@ -142,6 +176,8 @@ def test_workspace_navigation_does_not_cover_sign_out(studio_chrome, tables, tmp
     seen = json.loads(result.stdout)
     record_property('workspace_profile_click', json.dumps(seen))
     assert seen['locale'].startswith(locale)
+    assert [row['width'] for row in seen['widths']] == [320, 375, 768, 1536]
+    assert all(row['gap'] >= 0 and all(row['hits']) for row in seen['widths']), seen
     assert not seen['afterLink'] and not seen['workspaceOpen'], seen
     assert seen['profileExpanded'] == 'true' and seen['logoutHit'] and seen['signedOut'], seen
 
@@ -150,18 +186,18 @@ SUMMARY = DRIVER + r"""
   win.frameElement.width = 1366;
   win.frameElement.height = 920;
   const id = '0'.repeat(700) + '甲,"乙';
-  edit(raw(), '001,9007199254740993\n"' + id.replaceAll('"', '""') + '",8\n');
   q('#canvas-sources [data-source="reader"]').click();
-  op('operon-seed.read_table').click();
-  edit(port('text'), 'input.csv1', 'change');
+  op('operonsi-seed.read_table').click();
+  await bindFixture('text', '001,9007199254740993\n"' + id.replaceAll('"', '""') + '",8\n');
   for (const [key, value] of Object.entries({format:'csv_no_header', column_names:'id,x',
       columns:'x', info_columns:'id', representation:'counts'})) edit(param(key), value);
-  edit(output('form'), 'counts');
+  check(!output('form'), 'intermediate values belong to the computation log');
   await saveGraph();
   await perform('build');
   await wait('preview', () => enabled(c('confirm-submit')));
+  c('retain-forms').click();
   c('confirm-submit').click();
-  const card = () => q('#canvas-output-cards [data-output="counts"]');
+  const card = () => q('#canvas-log-cards [data-source="n1.form"]');
   await wait('Form card', () => enabled(card()));
   const samples = [];
   for (const locale of ['zh', 'en']) {
@@ -183,7 +219,7 @@ SUMMARY = DRIVER + r"""
 
 
 @pytest.mark.parametrize('live_studio', [SUMMARY], indirect=True, ids=['form'])
-def test_form_summary_opens_complete_output(official_library, live_studio, tmp_path, record_property):
+def test_form_summary_opens_complete_output(operator_runtime, official_library, live_studio, tmp_path, record_property):
     seen = live_studio[0].get(timeout=45)
     assert 'samples' in seen, seen
     path, = (tmp_path / 'data/analysis').glob('*/capsules/*/runs/*.json')
@@ -193,7 +229,8 @@ def test_form_summary_opens_complete_output(official_library, live_studio, tmp_p
     assert [s['locale'] for s in seen['samples']] == list(labels)
     for sample in seen['samples']:
         full, preview = sample.pop('full'), sample.pop('preview')
-        assert json.loads(full) == record['result']['counts']
+        assert record['retain_forms'] is True and record['result'] == {}
+        assert json.loads(full) == record['steps'][0]['outputs']['form']
         assert json.loads(full)['info']['id'] == ['001', '0' * 700 + '甲,"乙']
         assert len(preview) < len(full) and '9007199254740993' in preview
         sample.update(full_sha256=hashlib.sha256(full.encode()).hexdigest(), preview_chars=len(preview))

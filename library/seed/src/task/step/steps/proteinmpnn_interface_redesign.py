@@ -136,7 +136,7 @@ def fixed_payload(
 class ProteinmpnnInterfaceRedesignStep(Step):
     """Redesign the binder interface with the official ProteinMPNN runner."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "proteinmpnn_interface_redesign.ProteinmpnnInterfaceRedesignStep.parameters.json"
 
     @classmethod
@@ -188,7 +188,7 @@ class ProteinmpnnInterfaceRedesignStep(Step):
         if inputs:
             params['structure_path'] = _port_inputs.structure(inputs[0], params.get('structure_path'), self.name)
         structure = Path(str(params.get("structure_path") or "")).expanduser()
-        repo = Path(str(params.get("proteinmpnn_path") or os.environ.get("OPERON_PROTEINMPNN_PATH") or "")).expanduser()
+        repo = Path(str(params.get("proteinmpnn_path") or os.environ.get("OPERONSI_PROTEINMPNN_PATH") or "")).expanduser()
         model = str(params.get("model_name") or "v_48_020")
         binder = split_chains(params.get("binder_chains", "A"))
         target = split_chains(params.get("target_chains", ""))
@@ -250,7 +250,7 @@ class ProteinmpnnInterfaceRedesignStep(Step):
             raise StepError(f"proteinmpnn_interface_redesign: weights_path '{weights}' is not a directory")
 
         started = time.time()
-        work = Path(tempfile.mkdtemp(prefix="operon-interface-redesign-"))
+        work = Path(tempfile.mkdtemp(prefix="operonsi-interface-redesign-"))
         try:
             fixed_path = work / "fixed.jsonl"
             fixed_path.write_text(

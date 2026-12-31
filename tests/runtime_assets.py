@@ -7,19 +7,19 @@ from pathlib import Path
 
 import pytest
 
-from operon.assets import blob_store
-from operon.capsules import python_runtime
+from operonsi.assets import blob_store
+from operonsi.capsules import python_runtime
 from scripts import build_operator_runtime
 
 
 def runtime_path():
-    configured = os.getenv("OPERON_TEST_OPERATOR_RUNTIME")
+    configured = os.getenv("OPERONSI_TEST_OPERATOR_RUNTIME")
     if configured:
         path = Path(configured)
-    elif directory := os.getenv("OPERON_TEST_LIBRARY_DIR"):
+    elif directory := os.getenv("OPERONSI_TEST_LIBRARY_DIR"):
         path = Path(directory) / build_operator_runtime.FILENAME
     else:
-        pytest.skip("Set OPERON_TEST_OPERATOR_RUNTIME to the independently built operator ZIP")
+        pytest.skip("Set OPERONSI_TEST_OPERATOR_RUNTIME to the independently built operator ZIP")
     assert path.stat().st_size == build_operator_runtime.SIZE
     assert sha256(path.read_bytes()).hexdigest() == build_operator_runtime.SHA256
     return path
@@ -45,8 +45,8 @@ def supply_portable(app, tmp_path):
     """Add the separate release artifact via an authenticated owner's CLI."""
     from test_codex_portable_peer_live import _release_sums
 
-    folder = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"]).resolve().parent
-    assert sha256((folder / "SHA256SUMS.txt").read_bytes()).hexdigest() == os.environ["OPERON_TEST_SUMS_SHA256"]
+    folder = Path(os.environ["OPERONSI_TEST_INITIATOR_ARCHIVE"]).resolve().parent
+    assert sha256((folder / "SHA256SUMS.txt").read_bytes()).hexdigest() == os.environ["OPERONSI_TEST_SUMS_SHA256"]
     runtime = folder / build_operator_runtime.FILENAME
     digest = build_operator_runtime.SHA256
     assert _release_sums(folder)[runtime.name] == digest == sha256(runtime.read_bytes()).hexdigest()
@@ -71,7 +71,7 @@ def declare(metadata, asset, version, payload):
 
 
 def archive(version):
-    key = "OPERON_TEST_CPYTHON_" + version.replace(".", "")
+    key = "OPERONSI_TEST_CPYTHON_" + version.replace(".", "")
     if not os.environ.get(key):
         pytest.skip(f"{key} and its SHA256 are needed for the real runtime pair")
     data = Path(os.environ[key]).read_bytes()

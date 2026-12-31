@@ -7,8 +7,8 @@ from random import Random
 
 import pytest
 
-from operon.capsules import interpreter, validation
-from operon.libraries.manifest import operator_declaration
+from operonsi.capsules import interpreter, validation
+from operonsi.libraries.manifest import operator_declaration
 from runtime_assets import install
 from scripts import build_twosample_library as library
 from scripts.check_form_info import check_writes
@@ -115,7 +115,7 @@ def prepare(name, root, *, reviewed=True):
     assert raw == library.source(name)
     pair = meta, raw.decode()
     if reviewed:
-        interpreter.check_trusted({("operon-twosample", "1.0.0", "twosample." + name): pair})
+        interpreter.check_trusted({("operonsi-twosample", "1.0.0", "twosample." + name): pair})
     data = root / "data"
     data.mkdir()
     receipt = install(data)

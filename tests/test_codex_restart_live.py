@@ -1,4 +1,4 @@
-"""Real Codex client reconnection after losing a running Operon gateway."""
+"""Real Codex client reconnection after losing a running OperonSI gateway."""
 
 from contextlib import ExitStack, contextmanager
 import json
@@ -13,9 +13,9 @@ import time
 import httpx
 import pytest
 
-from operon.accounts import Accounts
-from operon.mcp_service import endpoint_path
-from operon.root_maintenance import tls_rotate
+from operonsi.accounts import Accounts
+from operonsi.mcp_service import endpoint_path
+from operonsi.root_maintenance import tls_rotate
 from test_codex_mcp_live import CSV, _payload, _read_groups, native_client
 from test_codex_tls_live import _client
 
@@ -34,8 +34,9 @@ def wait_for_endpoint(server, root, url, deadline, previous_pid=None):
             pid = published["pid"]
             assert type(pid) is int
             if pid == server.pid:
-                assert published["url"] == url
-                return
+                assert published["listeners"]["studio"]["url"] == url
+                assert published["url"] == published["listeners"]["mcp"]["url"]
+                return published["url"]
             assert pid == previous_pid
         time.sleep(.05)
 
@@ -64,8 +65,8 @@ def test_codex_service_loss_and_restart(tls, tmp_path, record_property):
     accounts.create("owner", "owner", password="Owner-Test-12345")
     accounts.create("alice", "agent", password="Alice-Test-12345")
     cwd = Path(__file__).resolve().parents[1]
-    env = {k: v for k, v in os.environ.items() if not k.startswith("OPERON_")}
-    base = [sys.executable, "-B", "-m", "operon.entry", "--root", str(root)]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("OPERONSI_")}
+    base = [sys.executable, "-B", "-m", "operonsi.entry", "--root", str(root)]
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -92,7 +93,7 @@ def test_codex_service_loss_and_restart(tls, tmp_path, record_property):
             started = time.monotonic()
             server = stack.enter_context(subprocess.Popen(serve, cwd=cwd, env=env))
             stack.callback(server.terminate)
-            wait_for_endpoint(server, root, origin + "/mcp", started + 30, previous_pid)
+            wait_for_endpoint(server, root, origin, started + 30, previous_pid)
             with httpx.Client(base_url=origin, trust_env=False, timeout=5, verify=verify) as web:
                 while True:
                     assert server.poll() is None and time.monotonic() - started < 30
@@ -122,8 +123,8 @@ def test_codex_service_loss_and_restart(tls, tmp_path, record_property):
         owner = login("owner", "Owner-Test-12345")
         cli("login", "--user", "owner", "--password-stdin", stdin="Owner-Test-12345\n")
         issued = cli("mcp-token", "issue", "--account", "alice", "--scope", "@analysis")
-        config = issued["mcp_config"]["mcpServers"]["operon"]
-        assert config["url"] == origin + "/mcp"
+        config = issued["mcp_config"]["mcpServers"]["operonsi"]
+        assert config["url"] == json.loads(endpoint_path(root).read_bytes())["listeners"]["mcp"]["url"]
         owner.post("/api/mcp-service", json={"key_id": issued["key_id"]}).raise_for_status()
         columns = {"group": "门店", "value": "实收"}
         with _timed_client(config, tmp_path / "original", ca, record_property) as (_, call):

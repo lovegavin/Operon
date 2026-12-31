@@ -52,8 +52,8 @@ def normal_p(z):
     return np.clip(2.0 * stats.norm.sf(np.abs(z)), 0.0, 1.0)
 
 
-def make_form(data, dims, labels, info=None):
-    form = Form(data=np.asarray(data, dtype=np.float32), dims=list(dims), labels=labels,
+def make_form(data, dims, labels, info=None, *, dtype=np.float32):
+    form = Form(data=np.asarray(data, dtype=dtype), dims=list(dims), labels=labels,
                 info={"missing_code": np.nan, **(info or {})})
     form.validate()
     return form

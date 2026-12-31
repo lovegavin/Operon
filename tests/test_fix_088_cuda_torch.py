@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from operon import environment_install as env
+from operonsi import environment_install as env
 
 ALIYUN_PYPI = "https://mirrors.aliyun.com/pypi/simple"
 CUDA121 = "https://download.pytorch.org/whl/cu121"
@@ -20,7 +20,7 @@ def _no_network(monkeypatch):
     monkeypatch.setattr(env, "_PIP_INDEX_ORDER", None)
     monkeypatch.setattr(env, "_CUDA_PROBES", {})
     monkeypatch.setattr(env, "_CUDA_ORDERS", {})
-    monkeypatch.delenv("OPERON_PIP_INDEX", raising=False)
+    monkeypatch.delenv("OPERONSI_PIP_INDEX", raising=False)
 
 
 def _command():

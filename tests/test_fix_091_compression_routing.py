@@ -1,7 +1,7 @@
 """Compression routing: a wrapper must never silently change the Reader."""
 from __future__ import annotations
 
-from operon.file_formats import (
+from operonsi.file_formats import (
     COMPRESSION_SUFFIXES,
     compression_extensions,
     primary_ext,

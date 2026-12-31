@@ -56,7 +56,7 @@ def _revcomp(seq: str) -> str:
 
 class FindOrfsStep(Step):
     """Locate complete ATG..stop ORFs on both strands."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'find_orfs.parameters.json'
     definition = {
         'protocol_revision': '1.0',

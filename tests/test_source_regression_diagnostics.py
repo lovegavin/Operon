@@ -34,9 +34,9 @@ HELPERS = {
 
 @pytest.fixture(scope="module", autouse=True)
 def isolated_runtime():
-    if not os.getenv("OPERON_SOURCE_CHECK_INPUTS"):
+    if not os.getenv("OPERONSI_SOURCE_CHECK_INPUTS"):
         pytest.skip("Requires verified independent source-test assets")
-    settings = json.loads(os.environ["OPERON_SOURCE_CHECK_INPUTS"])
+    settings = json.loads(os.environ["OPERONSI_SOURCE_CHECK_INPUTS"])
     assert sys.flags.isolated and sys.flags.no_site and sys.version.split()[0] == settings["python"]
     assert settings["wheels"] and settings["asset_sha256"]
     return settings
@@ -51,6 +51,12 @@ def _fixture(name, case):
     data = np.column_stack([x, y, z])
     ids = ["001", "1", "s,3", "甲"] + [f"s{n}" for n in range(4, 24)]
     cols = [X, Y, Z]
+    if case == "huairou":
+        from field_observations import ID, observations
+        _, table, _, _, _ = observations("huairou")
+        data = table[["DEWP", "TEMP", "WSPM"]].to_numpy()
+        ids = table[ID].tolist()
+        assert np.isfinite(data).all() and len(ids) == 168
     if case == "reversed":
         ids.reverse()
         data = data[::-1].copy()
@@ -149,7 +155,7 @@ def _check(name, observed, log, reference, expected_log, info):
     axis, other, column = ("feature", "statistic", "vif") if name == VIF else ("statistic", "value", "value")
     assert observed["dims"] == [axis, other]
     assert observed["labels"] == {axis: {k: i for i, k in enumerate(reference)}, other: {column: 0}}
-    assert observed["info"] == info and observed["dtype"] == "float32" and not observed["axis_info"]
+    assert observed["info"] == info and observed["dtype"] == ("float64" if name == BG else "float32") and not observed["axis_info"]
     observed_data = np.array(observed["data"], dtype=float)
     assert observed_data.shape == (len(reference), 1)
     errors = np.abs(observed_data[:, 0] - list(reference.values()))
@@ -165,12 +171,14 @@ def _check(name, observed, log, reference, expected_log, info):
     return dict(form=float(errors.max()), log=max(numeric.values(), default=0.))
 
 
-@pytest.mark.parametrize("name", METHODS)
-@pytest.mark.parametrize("case", ["complete", "transpose", "reversed", "missing_y", "missing_x",
-                                  "too_short", "wrong_axis"])
+@pytest.mark.parametrize("name,case", [(n, c) for n in METHODS for c in (
+    "complete", "transpose", "reversed", "missing_y", "missing_x", "too_short", "wrong_axis", "huairou")]
+    + [(BG, "fractional_lags"), (BG, "boolean_lags")])
 def test_source_regression_diagnostic(name, case, isolated_runtime, record_property):
     step, proof = _source(name)
     params, form, columns = _fixture(name, case)
+    if case.endswith("_lags"):
+        params["lags"] = True if case == "boolean_lags" else 1.5
     folder = (SEED / proof["source"]).parent
     proof.update(test_sha256=_sha(Path(__file__)), case=case, parameters=deepcopy(params),
                  input=_snapshot(form), input_arity=1, python=isolated_runtime["python"],
@@ -179,8 +187,12 @@ def test_source_regression_diagnostic(name, case, isolated_runtime, record_prope
                  versions={k: version(k) for k in ("scipy", "statsmodels", "numpy", "pandas")},
                  limitations="Synthetic numeric inputs only. VIF uses column means, regressions use complete "
                              "cases. Full-rank designs with an intercept. No protocol or release credit.")
+    if case == "huairou":
+        from field_observations import SOURCES
+        proof.update(provenance=dict(SOURCES["huairou"], columns={X: "DEWP", Y: "TEMP", Z: "WSPM"}),
+                     limitations="One week of hourly measurements. Numerical comparisons only, no inference claim.")
     ctx = _Context(**params)
-    if case in ("too_short", "wrong_axis"):
+    if case in ("too_short", "wrong_axis", "fractional_lags", "boolean_lags"):
         with pytest.raises(StepError) as error:
             step.run(ctx, [form])
         assert not ctx
@@ -189,30 +201,21 @@ def test_source_regression_diagnostic(name, case, isolated_runtime, record_prope
         expected, expected_log, info, target = _reference(name, params, columns)
         proof.update(expected=expected, reference_log=expected_log, reference=target, expected_info=info,
                      metric="max_abs", tolerance=dict(form=FORM_ATOL, log=LOG_ATOL))
-        if case == "missing_x" and name in (BG, RESET):
-            # Record the historical failure separately. Verify its complete-case control on the same rows.
-            with pytest.raises(np.linalg.LinAlgError, match="SVD did not converge") as error:
-                step.run(ctx, [form])
-            assert not ctx and _snapshot(form) == proof["input"] and ctx.step_params == proof["parameters"]
-            proof.update(conclusion="discrepancy", observed_error=str(error.value),
-                         reason="matrix_rank_before_complete_case_filter", observed=None, observed_log=None)
-            keep = np.isfinite(form.data).all(axis=1)
-            ids = [s for s, valid in zip(form.info["origin"], keep, strict=True) if valid]
-            assert len(ids) == 20
-            control = _matrix(form.data[keep], ids, "feature", list(columns), False)
-            step, _ = _source(name)
-            ctx = _Context(**params)
-            proof["control"] = dict(input=_snapshot(control))
-            step.run(ctx, [control])
-            assert _snapshot(control) == proof["control"]["input"]
-        else:
-            step.run(ctx, [form])
+        step.run(ctx, [form])
         assert list(ctx) == ["checked"]
         observed, log = _snapshot(ctx["checked"]), step.export(ctx)
         deviation = _check(name, observed, log, expected, expected_log, info)
-        target_record = proof.get("control", proof)
-        target_record.update(observed=observed, observed_log=log, deviation=deviation)
+        if name == BG:
+            proof["tolerance"].update(form=LOG_ATOL, positive_tail_rtol=2e-11)
+            proof["metric"] += " and relative error on nonzero LM and F probabilities"
+            for key in ("lm_p", "f_p"):
+                r = expected[key]
+                cell = observed["data"][observed["labels"]["statistic"][key]][0]
+                assert cell == log[key] and r > 0
+                deviation[key + "_relative"] = abs(cell-r) / r
+                assert deviation[key + "_relative"] <= proof["tolerance"]["positive_tail_rtol"]
+            assert deviation["form"] <= LOG_ATOL
+        proof.update(observed=observed, observed_log=log, deviation=deviation, conclusion="pass")
         assert deviation["form"] <= FORM_ATOL and deviation["log"] <= LOG_ATOL
-        target_record.update(conclusion="pass")
     assert ctx.step_params == proof["parameters"] and _snapshot(form) == proof["input"]
     record_property("source_diagnostic", json.dumps(proof, ensure_ascii=False, sort_keys=True, allow_nan=False))

@@ -65,7 +65,7 @@ def packing_rows(
 class StructurePackingDensityStep(Step):
     """Per-residue local packing density of heavy atoms."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
 
     parameters_file = "structure_packing_density.StructurePackingDensityStep.parameters.json"
 

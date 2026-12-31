@@ -22,7 +22,7 @@ from src.task.step.steps._atac_utils import bam_path, bed_records, iter_fragment
 
 class AtacTssEnrichmentStep(Step):
     """Count ATAC-seq fragment midpoints around transcription start sites."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'atac_tss_enrichment.parameters.json'
     definition = {
         'protocol_revision': '1.0',

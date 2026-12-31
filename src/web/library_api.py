@@ -77,7 +77,7 @@ def mount_library(app, service):
 
     @app.get("/api/libraries")
     async def list_libraries_route():
-        from operon.library_install import libraries_view
+        from operonsi.library_install import libraries_view
         return await asyncio.to_thread(libraries_view, service.plugins)
 
     package_jobs = getattr(app.state, "library_package_jobs", None)
@@ -88,7 +88,7 @@ def mount_library(app, service):
     @app.post("/api/libraries/install")
     @app.post("/api/v1/libraries/install")
     async def install_library_route(request: Request):
-        from operon.library_install import (
+        from operonsi.library_install import (
             LegacyLibrary, LibraryConflict, LibraryFormatError, install_library,
         )
         path, temporary, name, version = await receive(request, "算子库")
@@ -120,13 +120,13 @@ def mount_library(app, service):
 
     @app.post("/api/v1/libraries/package")
     async def package_library_route(request: Request):
-        """Package a library root or one operator into an Operon wheel (v1).
+        """Package a library root or one operator into an OperonSI wheel (v1).
 
         The builder is synchronous; the route still returns a job envelope so
         the UI can poll the same shape a future worker-backed implementation
         will expose.
         """
-        from operon.library_wheel import LibraryWheelError, build_library_wheel
+        from operonsi.library_wheel import LibraryWheelError, build_library_wheel
 
         try:
             payload = await request.json()
@@ -185,7 +185,7 @@ def mount_library(app, service):
 
     @app.delete("/api/libraries/{name}")
     async def remove_library_route(name: str):
-        from operon.library_install import uninstall_library
+        from operonsi.library_install import uninstall_library
         try:
             result = await asyncio.to_thread(uninstall_library, service.plugins, name)
         except ValueError as exc:
@@ -198,12 +198,12 @@ def mount_library(app, service):
 
     @app.get("/api/route-collections")
     async def list_route_collections_route():
-        from operon.library_install import route_collections
+        from operonsi.library_install import route_collections
         return await asyncio.to_thread(route_collections, service)
 
     @app.delete("/api/route-collections/{slug}")
     async def remove_route_collection_route(slug: str):
-        from operon.library_install import uninstall_routes_collection
+        from operonsi.library_install import uninstall_routes_collection
         try:
             result = await asyncio.to_thread(uninstall_routes_collection, service, slug)
         except ValueError as exc:
@@ -228,7 +228,7 @@ def mount_library(app, service):
         return JSONResponse(status_code=status, content=content)
 
     async def _catalogue(offline=False, refresh=False):
-        from operon import library_catalog
+        from operonsi import library_catalog
         return await asyncio.to_thread(
             library_catalog.fetch_index, workspace=service.root,
             offline=offline, refresh=refresh,
@@ -238,7 +238,7 @@ def mount_library(app, service):
     async def library_catalogue_route(q: str = "", tag: str = "", category: str = "",
                                       limit: int = 25, compatible: bool = False,
                                       offline: bool = False, refresh: bool = False):
-        from operon import library_catalog
+        from operonsi import library_catalog
         try:
             index = await _catalogue(offline=offline, refresh=refresh)
         except library_catalog.CatalogDisabled as exc:
@@ -249,7 +249,7 @@ def mount_library(app, service):
             return _catalogue_error(exc, 502, "catalog_error")
         installed = {}
         try:
-            from operon.library_install import libraries_view
+            from operonsi.library_install import libraries_view
             view = await asyncio.to_thread(libraries_view, service.plugins)
             installed = {str(entry.get("name")): str(entry.get("version") or "")
                          for entry in view.get("libraries", []) if entry.get("name")}
@@ -264,8 +264,8 @@ def mount_library(app, service):
 
     @app.post("/api/library/catalog/install")
     async def library_catalogue_install_route(request: Request):
-        from operon import library_catalog
-        from operon.library_install import install_library
+        from operonsi import library_catalog
+        from operonsi.library_install import install_library
         payload = {}
         if request.headers.get("content-length") not in (None, "", "0"):
             try:
@@ -305,7 +305,7 @@ def mount_library(app, service):
     @app.get("/api/library/catalog/{name}")
     async def library_catalogue_entry_route(name: str, offline: bool = False,
                                             refresh: bool = False):
-        from operon import library_catalog
+        from operonsi import library_catalog
         try:
             index = await _catalogue(offline=offline, refresh=refresh)
         except library_catalog.CatalogDisabled as exc:
@@ -321,7 +321,7 @@ def mount_library(app, service):
 
     @app.post("/api/routes/import-collection")
     async def import_collection_route(request: Request):
-        from operon.library_install import RoutePinMismatch, install_routes_collection
+        from operonsi.library_install import RoutePinMismatch, install_routes_collection
         path, temporary, _name, _version = await receive(request, "路线包")
         try:
             try:

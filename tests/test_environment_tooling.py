@@ -1,7 +1,7 @@
 """A tool that imports pkg_resources gets setuptools installed beside it."""
 from pathlib import Path
 
-from operon.environment_store import acquisition
+from operonsi.environment_store import acquisition
 
 
 def test_tooling_installs_extra_requirements_and_records_them(tmp_path, monkeypatch):

@@ -28,7 +28,7 @@ from ._ext_common import (
 
 
 class PseudobulkStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'pseudobulk.PseudobulkStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

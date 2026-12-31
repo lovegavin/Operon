@@ -10,11 +10,11 @@ import threading
 import numpy as np
 import pytest
 
-from operon.application import Application
-from operon.contracts import FrozenParameters, WorkflowSpec
-from operon.execution import InvocationRunner
-from operon.planning import WorkflowCompiler
-from operon.planning.legacy import LegacyPlanAdapter
+from operonsi.application import Application
+from operonsi.contracts import FrozenParameters, WorkflowSpec
+from operonsi.execution import InvocationRunner
+from operonsi.planning import WorkflowCompiler
+from operonsi.planning.legacy import LegacyPlanAdapter
 from src.web.operator_catalog import catalog_from_descriptors
 from src.web.service import Settings
 
@@ -144,15 +144,15 @@ def test_worker_refuses_an_unaccepted_exit(tmp_path, app):
     unit, prepared = runner.prepare(plan, run_id='fail')
     # Simulate a worker that exits cleanly but produces no summary.  The
     # adapter must validate the declared output, not trust the exit code.
-    from operon.execution.adapters.native import NativeInvocationAdapter
-    from operon.execution.invocation import ExitReceipt
+    from operonsi.execution.adapters.native import NativeInvocationAdapter
+    from operonsi.execution.invocation import ExitReceipt
     output = NativeInvocationAdapter().collect(prepared, ExitReceipt(exit_code=0, state='succeeded'))
     assert output.status == 'failed'
     assert output.run_summary is None
 
 
 def test_real_script_cancellation_stops_owned_tree(app, tmp_path):
-    from operon.script_operators import inspect_source
+    from operonsi.script_operators import inspect_source
     script = inspect_source('sleep.py', '# output: out file.txt\n'
                                         'import time\ntime.sleep(8)\n'
                                         'open("out.txt", "w").write("done")\n')
@@ -207,7 +207,7 @@ def test_real_script_cancellation_stops_owned_tree(app, tmp_path):
 
 
 def test_unbound_runner_never_launches(app, tmp_path, monkeypatch):
-    from operon.contracts import ContractError
+    from operonsi.contracts import ContractError
     import subprocess
     plan = app.compile_plan(graph(tmp_path))
     def forbidden(*args, **kwargs):
@@ -228,7 +228,7 @@ def test_unavailable_task_authority_has_no_launch_fallback(app, tmp_path, monkey
 
 
 def test_rehashed_executable_payload_cannot_override_live_compile(app, tmp_path, monkeypatch):
-    from operon.contracts import RunPlan, ContractError
+    from operonsi.contracts import RunPlan, ContractError
     plan = app.compile_plan(graph(tmp_path)).model_dump(mode='json')
     plan['units'][0]['payload']['task_manifest']['steps'][0]['params']['n_components'] = 1
     changed = RunPlan.model_validate(plan).with_identity()
@@ -251,9 +251,9 @@ def test_unconfirmed_stop_is_not_reported_as_cancelled(app, tmp_path, monkeypatc
 
 
 def test_output_collection_verifies_worker_inventory(app, tmp_path):
-    from operon.execution.adapters.native import NativeInvocationAdapter
-    from operon.execution.context_bridge import write_output_manifest
-    from operon.execution.invocation import ExitReceipt
+    from operonsi.execution.adapters.native import NativeInvocationAdapter
+    from operonsi.execution.context_bridge import write_output_manifest
+    from operonsi.execution.invocation import ExitReceipt
     plan = app.compile_plan(graph(tmp_path))
     _, prepared = InvocationRunner(tmp_path / 'integrity').prepare(plan, run_id='check')
     (prepared.output_dir / 'run_summary.json').write_text('{"status":"complete"}', encoding='utf-8')
@@ -274,11 +274,11 @@ def test_output_collection_verifies_worker_inventory(app, tmp_path):
 
 
 def test_real_pool_owns_plan_worker_and_releases_lease(tmp_path, monkeypatch):
-    from operon.pool_service import PoolService, PoolControlServer
+    from operonsi.pool_service import PoolService, PoolControlServer
     workspace = tmp_path / 'workspace'
     workspace.mkdir()
     gate = tmp_path / 'gate.json'
-    monkeypatch.setenv('OPERON_ENVIRONMENT_GATE', str(gate))
+    monkeypatch.setenv('OPERONSI_ENVIRONMENT_GATE', str(gate))
     pool = PoolService(root=tmp_path / 'pool', admission_dir=tmp_path / 'admission',
         workspaces=[{'root': workspace, 'principal': 'k02-test'}], code_root=ROOT,
         capacity_bytes=2 * 1024 ** 3, cpu_threads=4, environment_gate=gate)

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from operon.tree_registry import TreeRegistry, compute_tree_fp, machine_id
+from operonsi.tree_registry import TreeRegistry, compute_tree_fp, machine_id
 from src.web.api import create_app
 from src.web.service import Settings
 
@@ -46,7 +46,7 @@ def make_tree(root, install_uuid_value, version="6.0.0", legacy_state="active"):
     if legacy_state:
         entries[tree_fp]["state"] = legacy_state
         entries[tree_fp]["current"] = legacy_state == "active"
-    document.update({"schema": "operon-trees/1", "fixed_root": str(Path(root)),
+    document.update({"schema": "operonsi-trees/1", "fixed_root": str(Path(root)),
                      "machine_id": machine_id(root), "trees": entries})
     document_path.write_text(json.dumps(document), encoding="utf-8")
     return tree_fp, tree_dir

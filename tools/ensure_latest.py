@@ -1,4 +1,4 @@
-"""Ensure the installed Operon Studio matches the newest shipped installer.
+"""Ensure the installed OperonSI Studio matches the newest shipped installer.
 
 Agent workflow (run this first in every session):
     python tools/ensure_latest.py --apply
@@ -17,9 +17,9 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(r"D:\Operon Studio\Operon")
+ROOT = Path(r"D:\OperonSI Studio\OperonSI")
 DOWNLOAD = Path(r"D:\download")
-EXE_NAME = re.compile(r"^Operon_Setup-(\d+)\.(\d+)\.(\d+)\.exe$")
+EXE_NAME = re.compile(r"^OperonSI_Setup-(\d+)\.(\d+)\.(\d+)\.exe$")
 BACKEND_READY = re.compile(r"Backend ready; (http://127\.0\.0\.1:\d+)")
 VERSION_LINE = re.compile(r'__version__\s*=\s*"([^"]+)"')
 
@@ -30,7 +30,7 @@ def _key(version: str) -> tuple[int, ...]:
 
 def latest_installer() -> tuple[str, Path] | None:
     found = []
-    for path in DOWNLOAD.glob("Operon_Setup-*.exe"):
+    for path in DOWNLOAD.glob("OperonSI_Setup-*.exe"):
         match = EXE_NAME.match(path.name)
         if match:
             found.append(((int(match[1]), int(match[2]), int(match[3])), path))
@@ -43,7 +43,7 @@ def latest_installer() -> tuple[str, Path] | None:
 def installed_versions() -> list[tuple[str, Path]]:
     versions = []
     for directory in (ROOT / "versions").glob("5.*"):
-        init = directory / "operon" / "__init__.py"
+        init = directory / "operonsi" / "__init__.py"
         if not init.is_file():
             continue
         match = VERSION_LINE.search(init.read_text(encoding="utf-8", errors="replace"))
@@ -58,7 +58,7 @@ def current_version() -> str | None:
         return None
     current = (ROOT / "current")
     if current.exists():
-        init = current / "operon" / "__init__.py"
+        init = current / "operonsi" / "__init__.py"
         if init.is_file():
             match = VERSION_LINE.search(init.read_text(encoding="utf-8", errors="replace"))
             if match:
@@ -67,7 +67,7 @@ def current_version() -> str | None:
 
 
 def newest_log() -> Path | None:
-    logs = list((Path.home() / ".operon" / "profiles").glob("*/logs/desktop-*.log"))
+    logs = list((Path.home() / ".operonsi" / "profiles").glob("*/logs/desktop-*.log"))
     return max(logs, key=lambda p: p.stat().st_mtime) if logs else None
 
 
@@ -81,7 +81,7 @@ def backend_url(log: Path | None) -> str | None:
 
 def restart(installer: Path) -> str | None:
     """Silently install, then launch the new build and wait for its backend."""
-    subprocess.run(["taskkill", "/F", "/IM", "Operon Studio.exe"], capture_output=True)
+    subprocess.run(["taskkill", "/F", "/IM", "OperonSI Studio.exe"], capture_output=True)
     time.sleep(2)
     install = subprocess.Popen([str(installer), "--install", "--quiet", "--install-dir", str(ROOT),
                                 "--result", str(DOWNLOAD / "ensure-latest-result.json")])
@@ -90,7 +90,7 @@ def restart(installer: Path) -> str | None:
     except subprocess.TimeoutExpired:
         install.kill()
     started = time.time()
-    subprocess.Popen([str(ROOT / "current" / "Operon Studio.exe")])
+    subprocess.Popen([str(ROOT / "current" / "OperonSI Studio.exe")])
     while time.time() - started < 240:
         time.sleep(3)
         log = newest_log()

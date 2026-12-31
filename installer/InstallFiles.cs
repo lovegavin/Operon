@@ -6,7 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
-namespace Operon.Setup;
+namespace OperonSI.Setup;
 
 internal sealed record PayloadSpec(string Version, string Sha256, long Bytes, long UnpackedBytes, int Files);
 internal sealed record ManifestFile(string Path, long Bytes, string Sha256);
@@ -17,9 +17,9 @@ internal static class InstallFiles
 {
     internal static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         PropertyNameCaseInsensitive = true, WriteIndented = true };
-    internal static readonly byte[] FooterMagic = Encoding.ASCII.GetBytes("OPERON-SETUP-V1");
-    internal const string Owner = "Operon.Studio.Install.v1";
-    internal const string PayloadRoot = "Operon Studio/";
+    internal static readonly byte[] FooterMagic = Encoding.ASCII.GetBytes("OPERONSI-SETUP-1");
+    internal const string Owner = "OperonSI.Studio.Install.v1";
+    internal const string PayloadRoot = "OperonSI Studio/";
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool GetDiskFreeSpace(string root, out uint sectorsPerCluster,
@@ -35,7 +35,7 @@ internal static class InstallFiles
 
     internal static PayloadSpec EmbeddedSpec()
     {
-        using var input = Assembly.GetExecutingAssembly().GetManifestResourceStream("Operon.Payload.json")
+        using var input = Assembly.GetExecutingAssembly().GetManifestResourceStream("OperonSI.Payload.json")
             ?? throw new InvalidDataException("安装包缺少版本信息。");
         var spec = JsonSerializer.Deserialize<PayloadSpec>(input, Json) ?? throw new InvalidDataException("安装包版本信息无效。");
         if (spec.Bytes <= 0 || spec.UnpackedBytes <= 0 || spec.Files <= 0 || spec.Sha256.Length != 64 ||
@@ -152,7 +152,7 @@ internal static class InstallFiles
             using var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
             await input.CopyToAsync(output, token);
             if (output.Length != entry.Length) throw new InvalidDataException("安装文件长度无效。");
-            if (count % 100 == 0) progress.Report(new("正在安装 Operon 和运行环境…", 15 + (int)(total * 60 / spec.UnpackedBytes)));
+            if (count % 100 == 0) progress.Report(new("正在安装 OperonSI 和运行环境…", 15 + (int)(total * 60 / spec.UnpackedBytes)));
         }
         if (count != spec.Files || total != spec.UnpackedBytes) throw new InvalidDataException("安装包文件清单不完整。");
     }
@@ -172,7 +172,7 @@ internal static class InstallFiles
                 Hash(path) != item.GetProperty("sha256").GetString())
                 throw new InvalidDataException("安装文件损坏：" + Path.GetFileName(path));
         }
-        foreach (var required in new[] { "Operon Studio.exe", "runtime/python/python.exe", "scripts/install_maintenance.py", "frontend/index.html" })
+        foreach (var required in new[] { "OperonSI Studio.exe", "runtime/python/python.exe", "scripts/install_maintenance.py", "frontend/index.html" })
             if (!seen.Contains(Inside(directory, required))) throw new InvalidDataException("安装包缺少组件：" + required);
     }
 
@@ -184,7 +184,7 @@ internal static class InstallFiles
                 StringComparison.OrdinalIgnoreCase) || !Path.GetFileName(source).StartsWith(".install-", StringComparison.Ordinal))
             throw new InvalidDataException("安装暂存目录与目标目录不匹配。");
         NoLinks(source); NoLinks(destination);
-        using (var marker = JsonDocument.Parse(File.ReadAllText(Path.Combine(source, ".operon-install.json"))))
+        using (var marker = JsonDocument.Parse(File.ReadAllText(Path.Combine(source, ".operonsi-install.json"))))
             if (marker.RootElement.GetProperty("owner").GetString() != Owner)
                 throw new InvalidDataException("暂存目录不属于此安装程序。");
         var elapsed = Stopwatch.StartNew();
@@ -222,7 +222,7 @@ internal static class InstallFiles
         if (!string.Equals(Path.GetDirectoryName(candidate), root, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("拒绝清理目标目录之外的文件。");
         NoLinks(candidate);
-        var marker = Path.Combine(candidate, ".operon-install.json");
+        var marker = Path.Combine(candidate, ".operonsi-install.json");
         using var json = JsonDocument.Parse(File.ReadAllText(marker));
         if (json.RootElement.GetProperty("owner").GetString() != Owner) throw new InvalidDataException("目录不属于此安装程序。");
         // Never traverse a reparse point, even if it appeared after installation.

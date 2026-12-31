@@ -183,7 +183,7 @@ def boundary_rows(
 class StructureDomainBoundaryStep(Step):
     """Split a CA contact graph into domains and flag the boundary residues."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
 
     parameters_file = "structure_domain_boundary.StructureDomainBoundaryStep.parameters.json"
 

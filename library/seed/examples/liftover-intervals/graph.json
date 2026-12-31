@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "liftOver intervals and variants",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/liftover_intervals",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/liftover_intervals",
     "nodes": [
       {
         "id": "chain",
@@ -76,7 +76,7 @@
         "id": "liftover_intervals_1",
         "kind": "operator",
         "operator": "liftover_intervals",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "liftOver intervals",
         "position": {
@@ -99,7 +99,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -124,7 +124,7 @@
         "id": "liftover_variants_3",
         "kind": "operator",
         "operator": "liftover_variants",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "liftOver variants",
         "position": {
@@ -141,7 +141,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -166,7 +166,7 @@
         "id": "chain_coverage_summary_5",
         "kind": "operator",
         "operator": "chain_coverage_summary",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Chain coverage summary",
         "position": {
@@ -184,7 +184,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

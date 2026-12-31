@@ -16,7 +16,7 @@ from ._sequence_common import decode_sequences
 
 
 class ProteinNGlycSequonsStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'protein_nglyc_sequons.ProteinNGlycSequonsStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

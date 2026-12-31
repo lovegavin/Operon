@@ -33,7 +33,7 @@ class PcnmStep(Step):
     convention used by ``vegan::pcnm``.
     """
 
-    provider = 'operon-core'
+    provider = 'operonsi-core'
 
     parameters_file = 'pcnm.PcnmStep.parameters.json'
     definition = {

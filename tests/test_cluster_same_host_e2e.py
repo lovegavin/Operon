@@ -1,6 +1,6 @@
 """Actual one-host native/Form/Python invocation and owned cancellation gate.
 
-Opt in with the existing OPERON_ACCEPTANCE_ENV_STORE/GENERATION variables.
+Opt in with the existing OPERONSI_ACCEPTANCE_ENV_STORE/GENERATION variables.
 Uses real PoolService TCP RPC, immutable runtime bytes, worker processes,
 supervisor containment and artifact publication. This does not claim SSH,
 multiple hosts or the PostgreSQL controller's end-to-end acceptance.
@@ -17,20 +17,20 @@ import shutil
 import time
 import uuid
 
-from operon.bytecode import io_path
-from operon.cluster.executors.ssh_pool import SSHPoolExecutor
-from operon.cluster.host import stopped_attempt_proof
-from operon.cluster.invocation import CONSUMER_CAPABILITY, ConsumerTemplate, consumer_intent, project_unit
-from operon.cluster.receipts import Dispatch
-from operon.contracts.base import sha256_hex
-from operon.contracts.run_plan import (CodeRef, InvocationSpec, OutputContract, ParametersRef,
+from operonsi.bytecode import io_path
+from operonsi.cluster.executors.ssh_pool import SSHPoolExecutor
+from operonsi.cluster.host import stopped_attempt_proof
+from operonsi.cluster.invocation import CONSUMER_CAPABILITY, ConsumerTemplate, consumer_intent, project_unit
+from operonsi.cluster.receipts import Dispatch
+from operonsi.contracts.base import sha256_hex
+from operonsi.contracts.run_plan import (CodeRef, InvocationSpec, OutputContract, ParametersRef,
     PlacementPolicy, ResourceRequestSpec, RunPlan, UnitSpec)
-from operon.engine.artifacts import ArtifactCommitter
-from operon.engine.fs import atomic_json
-from operon.environment_store import EnvironmentStore
-from operon.export.collector import collect, kernel_files
-from operon.planning.authoring_v2 import normalize
-from operon.pool_service import PoolClient, PoolControlServer, PoolService
+from operonsi.engine.artifacts import ArtifactCommitter
+from operonsi.engine.fs import atomic_json
+from operonsi.environment_store import EnvironmentStore
+from operonsi.export.collector import collect, kernel_files
+from operonsi.planning.authoring_v2 import normalize
+from operonsi.pool_service import PoolClient, PoolControlServer, PoolService
 
 from test_native_runtime_snapshot import provider
 from test_run_plan_portable_e2e import target_store
@@ -215,9 +215,9 @@ def test_actual_same_host_native_form_to_python_and_owned_cancel(target_store, p
             'generation': verified.model_dump(mode='json'), 'result': result, 'attempts': completed,
             'environment_leases': leases, 'calls': calls, 'native_provider': 'test-owned fixture',
             'source_sha256': {path: hashlib.sha256((ROOT / path).read_bytes()).hexdigest() for path in (
-                'tests/test_cluster_same_host_e2e.py', 'operon/cluster/host.py', 'operon/cluster/invocation.py',
-                'operon/cluster/artifact_bindings.py', 'operon/cluster/prepared_bindings.py',
-                'operon/execution/unit_executor.py', 'operon/engine/supervisor.py')},
+                'tests/test_cluster_same_host_e2e.py', 'operonsi/cluster/host.py', 'operonsi/cluster/invocation.py',
+                'operonsi/cluster/artifact_bindings.py', 'operonsi/cluster/prepared_bindings.py',
+                'operonsi/execution/unit_executor.py', 'operonsi/engine/supervisor.py')},
             'limits': ['Local TCP transport, not SSH', 'No PostgreSQL controller in this gate', 'One physical host']})
     finally:
         for dispatch in submitted:

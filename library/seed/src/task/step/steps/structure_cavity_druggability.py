@@ -59,7 +59,7 @@ def druggability_score(enclosure: float, hydrophobicity: float) -> float:
 class StructureCavityDruggabilityStep(Step):
     """Score the largest cavity by enclosure and lining hydrophobicity."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_cavity_druggability.StructureCavityDruggabilityStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

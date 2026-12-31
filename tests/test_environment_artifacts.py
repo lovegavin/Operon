@@ -1,7 +1,7 @@
 """Isolated steps must keep the files they produce after the bridge exits."""
 import os
 
-from operon import environments
+from operonsi import environments
 
 
 def test_files_written_inside_the_bridge_are_copied_out(tmp_path):

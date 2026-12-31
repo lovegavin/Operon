@@ -3,15 +3,15 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "operon-builtin-library"
+name = "operonsi-builtin-library"
 version = "3.0.0"
-description = "Independent Operon reference operators, Readers and route templates"
+description = "Independent OperonSI reference operators, Readers and route templates"
 requires-python = ">=3.11"
 
 [tool.setuptools]
-packages = ["operon_builtin_library"]
-package-dir = {operon_builtin_library = "seed"}
+packages = ["operonsi_builtin_library"]
+package-dir = {operonsi_builtin_library = "seed"}
 include-package-data = false
 
 [tool.setuptools.package-data]
-operon_builtin_library = ["operator_index.json", "reader_index.json", "src/**/*.py", "src/**/*.json", "src/**/*.md", "src/**/*.xml", "src/**/*.pdb", "src/**/*.png", "src/**/*.jpg", "src/**/*.jpeg", "src/**/*.svg", "src/**/*.webp", "src/**/*.gif", "operon/*.json", "routes/**/*.json", "routes/**/*.yaml", "routes/**/*.yml"]
+operonsi_builtin_library = ["operator_index.json", "reader_index.json", "src/**/*.py", "src/**/*.json", "src/**/*.md", "src/**/*.xml", "src/**/*.pdb", "src/**/*.png", "src/**/*.jpg", "src/**/*.jpeg", "src/**/*.svg", "src/**/*.webp", "src/**/*.gif", "operonsi/*.json", "routes/**/*.json", "routes/**/*.yaml", "routes/**/*.yml"]

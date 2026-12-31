@@ -14,7 +14,7 @@ homogeneity_completeness_v_measure normalized_mutual_info pair_confusion_matrix
 variation_of_information""".split()
 
 desc = {}
-bp = json.loads((REPO / "library/seed/operon/builtin_packages.json").read_text())
+bp = json.loads((REPO / "library/seed/operonsi/builtin_packages.json").read_text())
 for pkg in bp["packages"]:
     for d in pkg.get("descriptors", []):
         desc.setdefault(d["id"], d)
@@ -89,7 +89,7 @@ for op in IDS:
     inputs = ["truth", "preds"] if op in agreement else ["features", "truth"]
     steps = [{"name": op, "inputs": inputs, "params": params},
              {"name": "export_results", "inputs": [op], "params": {"filename": op}}]
-    task = {"format": "operon.task", "version": 1, "name": op,
+    task = {"format": "operonsi.task", "version": 1, "name": op,
             "sources": sources, "steps": steps}
     par = {"format": "biopipe.task-parameters", "schema_version": 1,
            "params": {},

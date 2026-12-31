@@ -16,7 +16,7 @@ def connect(tmp_path):
                         testing=True, code_root=root, instance_url="http://127.0.0.1:9")
     app = create_app(settings)
     with TestClient(app) as client:
-        client.headers["x-operon-bridge"] = app.state.bridge.secret
+        client.headers["x-operonsi-bridge"] = app.state.bridge.secret
         yield client, tmp_path / ".studio" / "config.json"
 
 

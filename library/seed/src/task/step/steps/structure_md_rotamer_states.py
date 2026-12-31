@@ -97,7 +97,7 @@ def rotamer_rows(records: list[dict], angles: np.ndarray, codes: np.ndarray) -> 
 
 
 class StructureMdRotamerStatesStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_md_rotamer_states.StructureMdRotamerStatesStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

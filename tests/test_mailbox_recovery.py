@@ -12,20 +12,20 @@ import time
 
 import pytest
 
-from operon import root_loop
-from operon.host import Host
-from operon.mailbox import Mailbox, MailboxError
-from operon.receipts import HistoryAccess, sha256_of
-from operon.root_loop import RootLoop
+from operonsi import root_loop
+from operonsi.host import Host
+from operonsi.mailbox import Mailbox, MailboxError
+from operonsi.receipts import HistoryAccess, sha256_of
+from operonsi.root_loop import RootLoop
 from test_host import make_root
 
 
 _CHILD = """
 import os, sys, time
 from pathlib import Path
-from operon import root_loop
-from operon.host import Host
-from operon.receipts import ReceiptStore
+from operonsi import root_loop
+from operonsi.host import Host
+from operonsi.receipts import ReceiptStore
 
 root, phase, mode, account_created = sys.argv[1:]
 root = Path(root)
@@ -417,7 +417,7 @@ def test_same_plan_id_from_independent_clients_enters_mailbox_once(tmp_path):
 @pytest.mark.parametrize("rejected", [False, True])
 def test_receipt_io_failure_never_creates_a_second_cli_outcome(
         tmp_path, monkeypatch, persistent, failed_write, rejected, record_property):
-    from operon.receipts import ReceiptError, ReceiptStore
+    from operonsi.receipts import ReceiptError, ReceiptStore
     from test_root_cli import bootstrap, invoke, login
 
     assert login(tmp_path, bootstrap(tmp_path)).code == 0

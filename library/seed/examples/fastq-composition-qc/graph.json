@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "FASTQ composition QC: duplication, over-representation and GC",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/fastq_composition_qc",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/fastq_composition_qc",
     "nodes": [
       {
         "id": "reads",
@@ -30,7 +30,7 @@
         "id": "fastq_duplication_profile_1",
         "kind": "operator",
         "operator": "fastq_duplication_profile",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "fastq_duplication_profile",
         "position": {
@@ -48,7 +48,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -73,7 +73,7 @@
         "id": "fastq_overrepresented_3",
         "kind": "operator",
         "operator": "fastq_overrepresented",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "fastq_overrepresented",
         "position": {
@@ -93,7 +93,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -118,7 +118,7 @@
         "id": "fastq_gc_distribution_5",
         "kind": "operator",
         "operator": "fastq_gc_distribution",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "fastq_gc_distribution",
         "position": {
@@ -136,7 +136,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

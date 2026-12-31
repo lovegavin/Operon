@@ -3,7 +3,7 @@ from src.reader.base import Reader
 
 
 class CoolerReader(Reader):
-    provider = 'operon-hic'
+    provider = 'operonsi-hic'
     parameters_file = 'cooler.parameters.json'
     definition = {
         'protocol_revision': '1.0',

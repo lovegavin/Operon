@@ -11,19 +11,20 @@ import zipfile
 
 import pytest
 
-from operon import analysis, selfcheck
-from operon.assets import AssetError, blob_store, plan as asset_plan
-from operon.version import APP_VERSION
+from operonsi import analysis, selfcheck
+from operonsi.assets import AssetError, blob_store, plan as asset_plan
+from operonsi.version import APP_VERSION
 from scripts import install_server, portable_tables
+from runtime_assets import install as install_runtime
 from test_install_wheels import wheels
 from test_installer import archives
 
 
 @pytest.fixture(autouse=True)
 def isolated_root(tmp_path, monkeypatch):
-    monkeypatch.delenv("OPERON_DATA", raising=False)
-    monkeypatch.delenv("OPERON_STABLE_ROOT", raising=False)
-    monkeypatch.setenv("OPERON_ROOT", str(tmp_path / "runtime"))
+    monkeypatch.delenv("OPERONSI_DATA", raising=False)
+    monkeypatch.delenv("OPERONSI_STABLE_ROOT", raising=False)
+    monkeypatch.setenv("OPERONSI_ROOT", str(tmp_path / "runtime"))
 
 
 def _finding(report, check):
@@ -36,8 +37,8 @@ def _snapshot(root):
 
 
 def _copy_application(root):
-    for name in ("operon/capsules/interpreter.py", "operon/capsules/frozen.py",
-                 "operon/capsules/sources.py", "operon/graphs/bindings.py", "pyproject.toml"):
+    for name in ("operonsi/capsules/interpreter.py", "operonsi/capsules/frozen.py",
+                 "operonsi/capsules/sources.py", "operonsi/graphs/bindings.py", "pyproject.toml"):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(selfcheck.DEFAULT_ROOT / name, root / name)
 
@@ -52,7 +53,7 @@ def test_source_has_one_embedded_interpreter_and_the_live_catalog():
     assert _finding(report, "interpreter")["status"] == "ok"
     assert not any("protocol" in item["check"] for item in report["findings"])
     text = selfcheck.render(report)
-    assert "Operon selfcheck: ok" in text and "Result: ok (0 broken)" in text
+    assert "OperonSI selfcheck: ok" in text and "Result: ok (0 broken)" in text
 
 
 def test_missing_installation_record_is_broken_and_exits_2(tmp_path):
@@ -124,7 +125,7 @@ def test_version_constant_mismatch_is_broken(monkeypatch):
 def test_cli_prints_json_and_exits_2_on_breakage(tmp_path, capsys):
     assert selfcheck.cli(json_output=True, code_root=tmp_path) == 2
     payload = json.loads(capsys.readouterr().out)
-    assert payload["schema"] == "operon.selfcheck/1"
+    assert payload["schema"] == "operonsi.selfcheck/1"
     assert payload["status"] == "broken"
 
 
@@ -134,15 +135,15 @@ def test_installed_wheel_and_frozen_replay_without_library(tmp_path, wheels):
     tables = site / "library/tables"
     with zipfile.ZipFile(app) as archive:
         archive.extractall(site)
-    env = {key: value for key, value in os.environ.items() if not key.startswith(("PYTHONPATH", "OPERON_"))}
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("PYTHONPATH", "OPERONSI_"))}
 
-    env["OPERON_ROOT"] = str(tmp_path / "runtime")
+    env["OPERONSI_ROOT"] = str(tmp_path / "runtime")
 
     def installed(code, *args):
         program = """
 import json, sys
 from pathlib import Path
-from operon import analysis, selfcheck
+from operonsi import analysis, selfcheck
 assert selfcheck.DEFAULT_ROOT == Path.cwd().resolve()
 workspace = analysis.Workspace(Path('../data'), {'username': 'alice', 'created_at': 'test'})
 """ + code
@@ -159,23 +160,29 @@ workspace = analysis.Workspace(Path('../data'), {'username': 'alice', 'created_a
         assert _finding(report, "interpreter")["status"] == "ok"
         return _finding(report, "table_library")["actual"]
 
-    assert check("degraded")["state"] == "absent"
+    assert check("ok")["state"] == "absent"
     candidate = selfcheck.run(site, bundle=wheel)
     assert _finding(candidate, "library.bundle")["status"] == "ok"
     assert "4 verified operators" in _finding(candidate, "library.bundle")["detail"]
     assert _finding(candidate, "table_library")["actual"]["operators"] == []
-    assert candidate["status"] == "degraded" and not tables.exists()
+    assert candidate["status"] == "ok" and not tables.exists()
+    assert not _finding(candidate, "table_library")["repairable"]
     portable_tables.install(wheel, tables)
     assert check("ok")["state"] == "ready"
+    install_runtime(tmp_path / "data")
     first = installed(r"""
-print(json.dumps(workspace.group('部门,金额\n研发,3\n研发,5\n', '部门', '金额')))
+graph = analysis.discover(operator_id='table.group')['example']['graph']
+graph['nodes'][0]['params'] = {'group': '部门', 'value': '金额'}
+saved = workspace.save(json.dumps(graph))
+built = workspace.build(saved['revision'], json.dumps({'csv': '部门,金额\n研发,3\n研发,5\n'}))
+print(json.dumps(workspace.run(built['capsule_id'])))
 """)
     assert first["result"].keys() == {"chart", "report"}
     assert first["steps"][0]["outputs"]["groups"] == [{"group": "研发", "count": 2, "sum": 8, "mean": 4}]
     plan, = (tmp_path / "data").rglob("plan.json")
     frozen = plan.read_bytes()
     portable_tables.remove(tables)
-    assert check("degraded")["state"] == "absent"
+    assert check("ok")["state"] == "absent"
     replay = installed("""
 try:
     workspace.build(sys.argv[1], json.dumps({'csv': 'a,b'}))
@@ -189,11 +196,11 @@ print(json.dumps(workspace.run(sys.argv[2])))
     assert replay["run_id"] != first["run_id"] and replay["steps"] == first["steps"]
     assert plan.read_bytes() == frozen and not tables.exists()
     tables.mkdir()
-    assert check("degraded")["state"] == "incomplete"
-    embedded = site / "operon/capsules/interpreter.py"
+    assert check("ok")["state"] == "incomplete"
+    embedded = site / "operonsi/capsules/interpreter.py"
     embedded.write_bytes(embedded.read_bytes() + b"\n")
     assert _finding(selfcheck.run(site), "interpreter")["status"] == "broken"
-    record, = site.glob("operon_studio-*.dist-info/RECORD")
+    record, = site.glob("operonsi_studio-*.dist-info/RECORD")
     record.write_bytes(b"malformed,too,many,columns")
     assert _finding(selfcheck.run(site), "interpreter")["status"] == "broken"
 
@@ -211,7 +218,7 @@ def test_server_release_upgrade_does_not_reuse_a_previous_catalog(archives, whee
     before = _snapshot(tmp_path)
     report = selfcheck.run(owner)
     assert report == selfcheck.run(second)
-    assert report["status"] == "degraded" and report["stable_root"] == str(data.resolve())
+    assert report["status"] == "ok" and report["stable_root"] == str(data.resolve())
     assert _finding(report, "table_library")["actual"]["state"] == "absent"
     assert _finding(selfcheck.run(first), "installation")["status"] == "broken"
     assert _snapshot(tmp_path) == before
@@ -246,7 +253,7 @@ def test_read_only_checks_respect_each_root_during_damage_and_repair(tmp_path, w
     report = selfcheck.run(two, bundle=wheel)
     assert report["status"] == "broken" and selfcheck.exit_code(report) == 2
     assert _finding(report, "table_library")["actual"] == {
-        "library_id": "tables", "library_version": "1.3.0",
+        "library_id": "tables", "library_version": wheel.name.split("-")[1],
         "state": "invalid", "operators": ["report.summary", "table.m49_region"],
         "missing": ["chart.bar"], "invalid": ["table.group"], "portable": None}
     assert analysis.TABLES == live and analysis.discover() == expected
@@ -259,10 +266,10 @@ def test_seed_registry_and_old_bundles_are_not_installed_libraries(tmp_path):
     _copy_application(tmp_path)
     library = tmp_path / "library"
     seed = library / "seed"
-    (seed / "operon").mkdir(parents=True)
+    (seed / "operonsi").mkdir(parents=True)
     (seed / "operator_index.json").write_bytes(b'[{"name":"table.group"}]')
     (seed / "reader_index.json").write_bytes(b"[]")
-    (seed / "operon/builtin_packages.json").write_bytes(b'{"packages":[]}')
+    (seed / "operonsi/builtin_packages.json").write_bytes(b'{"packages":[]}')
     stable = tmp_path / "data"
     (stable / "library").mkdir(parents=True)
     (stable / "library/registry.json").write_bytes(b"{}")
@@ -271,14 +278,14 @@ def test_seed_registry_and_old_bundles_are_not_installed_libraries(tmp_path):
     member, payload = "packages/example.whl", b"old"
     with zipfile.ZipFile(bundle, "w") as archive:
         archive.writestr("library.json", json.dumps({
-            "format": "operon.library", "version": "1.0.0", "protocol_version": 1,
+            "format": "operonsi.library", "version": "1.0.0", "protocol_version": 1,
             "minimum_application": APP_VERSION, "files": {member: hashlib.sha256(payload).hexdigest()},
             "packages": [{"name": "example", "runtime": {"slot": "python"}}],
         }))
         archive.writestr(member, payload)
     before = _snapshot(tmp_path)
     report = selfcheck.run(tmp_path, stable_root=stable)
-    assert report["status"] == "degraded"
+    assert report["status"] == "ok"
     assert _finding(report, "table_library")["actual"]["state"] == "absent"
     assert not any(item["check"].startswith("library.") for item in report["findings"])
     invalid = selfcheck.run(tmp_path, stable_root=stable, bundle=bundle)
@@ -302,7 +309,7 @@ def test_unusable_wheel_cannot_substitute_for_the_catalog(damage, wheels, tmp_pa
                 if damage == "missing-info" and ".dist-info/" in name:
                     continue
                 if damage == "wrong-name" and name.endswith("/METADATA"):
-                    payload = payload.replace(b"operon-table-library", b"unrelated-package")
+                    payload = payload.replace(b"operonsi-table-library", b"unrelated-package")
                 if damage in {"runtime", "protocol_version"} and name.endswith("table.group/operator.json"):
                     declaration = json.loads(payload)
                     declaration[damage] = {"slot": "python"} if damage == "runtime" else 1
@@ -319,8 +326,8 @@ def test_isolated_identity_and_application_version_are_read_from_disk(tmp_path):
     _copy_application(root)
     (tmp_path / "data").mkdir()
     (tmp_path / "data/installation.json").write_bytes(b'{"current":"versions/current"}')
-    locator = tmp_path / "operon-install.json"
-    identity = {"schema_version": 1, "profile_id": "a" * 32, "isolated": True, "product": "Operon"}
+    locator = tmp_path / "operonsi-install.json"
+    identity = {"schema_version": 1, "profile_id": "a" * 32, "isolated": True, "product": "OperonSI"}
     locator.write_text(json.dumps(identity), encoding="utf-8")
     assert _finding(selfcheck.run(root), "installation")["status"] == "ok"
     locator.write_text(json.dumps(dict(identity, profile_id="../outside")), encoding="utf-8")
@@ -332,7 +339,7 @@ def test_isolated_identity_and_application_version_are_read_from_disk(tmp_path):
 @pytest.mark.parametrize("damage", ["missing", "syntax", "entrypoint"])
 def test_malformed_interpreter_is_reported_without_importing_it(tmp_path, damage):
     _copy_application(tmp_path)
-    path = tmp_path / "operon/capsules/interpreter.py"
+    path = tmp_path / "operonsi/capsules/interpreter.py"
     if damage == "missing":
         path.unlink()
     elif damage == "syntax":
@@ -348,7 +355,7 @@ def test_malformed_interpreter_is_reported_without_importing_it(tmp_path, damage
 @pytest.mark.parametrize("damage", ["missing", "bytes", "invalid", "duplicate"])
 def test_data_store_bytes_are_verified_without_any_repairs(tmp_path, monkeypatch, damage):
     data = tmp_path / "自定义 数据"
-    monkeypatch.setenv("OPERON_DATA", str(data))
+    monkeypatch.setenv("OPERONSI_DATA", str(data))
     source = tmp_path / "input"
     source.write_bytes(b"example")
     record = blob_store.add_asset(data, str(source))

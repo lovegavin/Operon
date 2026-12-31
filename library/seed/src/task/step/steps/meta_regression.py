@@ -23,7 +23,7 @@ _COLUMNS = ("coef", "se", "z", "P", "CI_low", "CI_high")
 
 
 class MetaRegressionStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'meta_regression.MetaRegressionStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

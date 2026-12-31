@@ -3,7 +3,7 @@
 set -eu
 
 BASE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MARK="operon-github-proxy"
+MARK="operonsi-github-proxy"
 LINE1="@reboot $BASE/service.sh ensure >/dev/null 2>&1 # $MARK"
 LINE2="*/5 * * * * $BASE/service.sh ensure >/dev/null 2>&1 # $MARK"
 

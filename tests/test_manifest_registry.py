@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from operon.plugins import PluginManager
+from operonsi.plugins import PluginManager
 from src.web.models import Graph
 
 
@@ -17,44 +17,44 @@ def write_operator(root, name='example'):
                   'required_assets': [],
                   'inputs_arity': 0, 'outputs': [], 'output_parameter': None}
     source = root / 'src/task/step/steps' / (name + '.py')
-    source.write_text('from operon_sdk import Step\nclass Example(Step):\n'
+    source.write_text('from operonsi_sdk import Step\nclass Example(Step):\n'
                       f'    definition = {definition!r}\n'
                       '    provider = "lab-example"\n'
                       '    def run(self, ctx, inputs): pass\n'
                       '    def export(self, ctx): return {"value": 1}\n', encoding='utf-8')
     source.with_suffix('.parameters.json').write_text('{"type": "object"}', encoding='utf-8')
-    from operon.assets.plan import build_operator_plan
+    from operonsi.assets.plan import build_operator_plan
     plan = build_operator_plan(definition['id'], [], created_at='2026-12-10T00:00:00Z')
     source.with_suffix('.asset-plan.json').write_text(json.dumps(plan), encoding='utf-8')
     return source
 
 
 def publish_manifest(root):
-    from operon.registry import package_manifest, scan_sources
+    from operonsi.registry import package_manifest, scan_sources
     records, errors = scan_sources(root)
     assert not errors
     manifest = package_manifest(records, {'packages': []}, root)
-    (root / 'operon/builtin_packages.json').write_text(json.dumps(manifest), encoding='utf-8')
+    (root / 'operonsi/builtin_packages.json').write_text(json.dumps(manifest), encoding='utf-8')
     return manifest
 
 
 @pytest.fixture
 def source_tree(tmp_path, monkeypatch):
-    import operon.packages as packages
+    import operonsi.packages as packages
     root = tmp_path / 'source'
-    for folder in ('operon', 'src/task/step/steps', 'src/reader/readers'):
+    for folder in ('operonsi', 'src/task/step/steps', 'src/reader/readers'):
         (root / folder).mkdir(parents=True)
     write_operator(root)
     publish_manifest(root)
-    monkeypatch.setattr('operon.library_location.source_root', lambda candidate=None: root if candidate is None else Path(candidate))
+    monkeypatch.setattr('operonsi.library_location.source_root', lambda candidate=None: root if candidate is None else Path(candidate))
     return root
 
 
 def forbid_provider_access(guard, source, manager):
     """Allow registry/manifests, never provider paths or declaration rebuilding."""
-    import operon.dropins
-    import operon.registry
-    import operon_sdk.declarations
+    import operonsi.dropins
+    import operonsi.registry
+    import operonsi_sdk.declarations
     roots = [source / 'src', manager.directory / 'packages', manager.directory / 'inbox']
     environments = manager.directory / 'environments'
 
@@ -74,9 +74,9 @@ def forbid_provider_access(guard, source, manager):
     guard.setattr(Path, 'rglob', forbidden)
     for name in ('code_hash', 'verify_code', 'verify_archive', 'source_declarations',
                  'compile_declaration', 'load_class'):
-        guard.setattr(operon_sdk.declarations, name, forbidden)
-    guard.setattr(operon.registry, 'scan_sources', forbidden)
-    guard.setattr(operon.dropins, 'source_files', forbidden)
+        guard.setattr(operonsi_sdk.declarations, name, forbidden)
+    guard.setattr(operonsi.registry, 'scan_sources', forbidden)
+    guard.setattr(operonsi.dropins, 'source_files', forbidden)
 
 
 def graph():
@@ -138,8 +138,8 @@ def test_source_edits_are_deferred_only_in_manifest_mode(source_tree, tmp_path):
 
 @pytest.mark.parametrize('enabled', [True, False])
 def test_existing_profile_keeps_overlays_and_pins_on_manifest_only_transition(source_tree, tmp_path, monkeypatch, enabled):
-    from operon_sdk.declarations import declaration_hash
-    monkeypatch.setattr('operon_sdk.declarations.implementation_root', lambda entry: source_tree)
+    from operonsi_sdk.declarations import declaration_hash
+    monkeypatch.setattr('operonsi_sdk.declarations.implementation_root', lambda entry: source_tree)
     ordinary = PluginManager(tmp_path / 'profile', source_root=source_tree)
     descriptor = ordinary.state()['descriptors'][0]
     overlay = deepcopy(descriptor)
@@ -166,7 +166,7 @@ def test_existing_profile_keeps_overlays_and_pins_on_manifest_only_transition(so
         assert restarted.state() == migrated
         assert restarted.snapshot(pinned)['descriptors'][0]['code_sha'] == saved['code_sha']
     # Subsequent canonical manifest changes still replace compiled declarations.
-    index = source_tree / 'operon/builtin_packages.json'
+    index = source_tree / 'operonsi/builtin_packages.json'
     manifest = json.loads(index.read_text(encoding='utf-8'))
     shipped = manifest['packages'][0]['descriptors'][0]
     shipped['title'] = 'Updated shipped title'
@@ -200,7 +200,7 @@ def test_republished_manifest_updates_generation_and_code_identity(source_tree, 
 def test_manifest_only_refresh_discovers_added_source_and_publishes_generation(source_tree, tmp_path, monkeypatch):
     manager = PluginManager(tmp_path / 'profile', source_root=source_tree, manifest_only=True)
     before = manager.state()
-    shipped = (source_tree / 'operon/builtin_packages.json').read_bytes()
+    shipped = (source_tree / 'operonsi/builtin_packages.json').read_bytes()
     write_operator(source_tree, 'added')
     assert manager.state() == before
     result = manager.refresh()
@@ -209,7 +209,7 @@ def test_manifest_only_refresh_discovers_added_source_and_publishes_generation(s
     assert result['updated'] == ['lab-example']
     assert {d['id'] for d in after['descriptors']} == {'lab.example', 'lab.added'}
     assert after['packages'][0]['origin'] == 'wheel'
-    assert (source_tree / 'operon/builtin_packages.json').read_bytes() == shipped
+    assert (source_tree / 'operonsi/builtin_packages.json').read_bytes() == shipped
     with monkeypatch.context() as guard:
         forbid_provider_access(guard, source_tree, manager)
         assert manager.state()['generation'] == after['generation']
@@ -217,12 +217,12 @@ def test_manifest_only_refresh_discovers_added_source_and_publishes_generation(s
 
 
 def test_manifest_only_registry_does_not_relax_runtime_code_validation(source_tree, tmp_path, monkeypatch):
-    from operon_sdk.declarations import load_class
+    from operonsi_sdk.declarations import load_class
     manager = PluginManager(tmp_path / 'profile', source_root=source_tree, manifest_only=True)
     descriptor = manager.state()['descriptors'][0]
     source = source_tree / 'src/task/step/steps/example.py'
     source.write_text(source.read_text(encoding='utf-8') + '\n# stale compiled manifest\n', encoding='utf-8')
-    monkeypatch.setattr('operon_sdk.declarations.implementation_root', lambda entry: source_tree)
+    monkeypatch.setattr('operonsi_sdk.declarations.implementation_root', lambda entry: source_tree)
     with pytest.raises(ValueError, match='Implementation code hash mismatch'):
         load_class(descriptor)
 

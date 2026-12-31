@@ -45,20 +45,20 @@ def main():
     source = args.source.resolve()
     sys.path.insert(0, str(source))
     import os
-    os.environ['OPERON_REGISTRY_MAINTENANCE'] = '1'
-    os.environ['OPERON_ENGINE_METRICS'] = '1'
+    os.environ['OPERONSI_REGISTRY_MAINTENANCE'] = '1'
+    os.environ['OPERONSI_ENGINE_METRICS'] = '1'
     import psutil
-    from operon.engine.control import ControlLoop, ControlLimits
-    from operon.engine.state import StateStore
-    from operon.engine.contracts import PoolSpec
+    from operonsi.engine.control import ControlLoop, ControlLimits
+    from operonsi.engine.state import StateStore
+    from operonsi.engine.contracts import PoolSpec
     from src.web.graph import compile_graph
     from src.web.models import Graph
     from src.web.operator_catalog import catalog_from_descriptors
     from src.web.service import JobService, Settings
     root = (args.output.parent / '.scratch' / ('.benchmark-' + uuid.uuid4().hex)).resolve()
     root.mkdir(parents=True)
-    os.environ['OPERON_ADMISSION_DIR'] = str(root / 'admission')
-    os.environ['OPERON_ENGINE_DIR'] = str(root / 'engine')
+    os.environ['OPERONSI_ADMISSION_DIR'] = str(root / 'admission')
+    os.environ['OPERONSI_ENGINE_DIR'] = str(root / 'engine')
     import numpy as np
     np.save(root / 'input.npy', np.random.default_rng(42).normal(size=(1000, 16)))
     started = time.perf_counter()

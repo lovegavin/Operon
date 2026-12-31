@@ -13,7 +13,7 @@ from field_classification import published
 from field_controls import digest
 from field_observations import ID, MASS, PREDICTORS, observations
 from field_reference import Case, form
-from operon import analysis
+from operonsi import analysis
 from scripts import build_matrix_library as matrix
 from test_official_form_formats import _node
 
@@ -95,8 +95,8 @@ def sparse_matrix():
     from test_matrix_market import CASES, WRITE
     from test_matrix_market_exchange import NAMES, _prepare
 
-    if not os.getenv("OPERON_SPATIAL_INPUTS"):
-        pytest.skip("Set OPERON_SPATIAL_INPUTS to the reviewed DLPFC 151673 data")
+    if not os.getenv("OPERONSI_SPATIAL_INPUTS"):
+        pytest.skip("Set OPERONSI_SPATIAL_INPUTS to the reviewed DLPFC 151673 data")
     case = Case("sparse_matrix")
     counts, case.raw, design, decoded = _prepare()
     case.details = dict(source=design, url=SOURCES[MATRIX], section="151673", reference_versions=design["versions"],

@@ -7,11 +7,11 @@ from types import SimpleNamespace
 import pytest
 
 from test_native_runtime_snapshot import provider, graph
-from operon.canvas_plans import CanvasPlans
-from operon.contracts.base import ContractError
-from operon.export.automatic import collect_canvas_code
-from operon.planning import WorkflowCompiler
-from operon.documents import CommandError
+from operonsi.canvas_plans import CanvasPlans
+from operonsi.contracts.base import ContractError
+from operonsi.export.automatic import collect_canvas_code
+from operonsi.planning import WorkflowCompiler
+from operonsi.documents import CommandError
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,7 +34,7 @@ def test_collector_includes_provider_data_without_import_and_rejects_code_drift(
 
 
 def test_provider_src_imports_join_the_frozen_kernel(tmp_path):
-    from operon.export.automatic import local_import_modules, provider_kernel_modules
+    from operonsi.export.automatic import local_import_modules, provider_kernel_modules
     app = tmp_path / 'app'
     (app / 'src/core').mkdir(parents=True)
     (app / 'src/core/__init__.py').write_text('', encoding='utf-8')
@@ -77,7 +77,7 @@ def test_preparation_or_replay_cannot_submit_an_archived_canvas(tmp_path):
 
 
 def test_archive_rejects_outside_alias_and_cancel(tmp_path):
-    from operon.environment_store.canvas import archive_tree
+    from operonsi.environment_store.canvas import archive_tree
     root = tmp_path / 'runtime'; root.mkdir()
     (root / 'data').write_text('x')
     with pytest.raises(InterruptedError):
@@ -99,7 +99,7 @@ def test_remote_plan_reference_cannot_escape_or_name_unowned_run(tmp_path):
 
 
 def test_abandoned_owner_is_terminal_without_rewriting_history(tmp_path):
-    from operon.contracts.base import sha256_hex
+    from operonsi.contracts.base import sha256_hex
     canvas = CanvasPlans(minimal_app(tmp_path))
     canvas.directory.mkdir()
     record = {'request_id': 'crashed', 'graph_digest': 'old', 'status': 'preparing', 'owner': None}
@@ -115,7 +115,7 @@ def test_abandoned_owner_is_terminal_without_rewriting_history(tmp_path):
 
 
 def test_remote_canvas_capabilities_and_writes_are_consistent(monkeypatch):
-    from operon.remote.server import RemoteService
+    from operonsi.remote.server import RemoteService
 
     remote = RemoteService.__new__(RemoteService)
     monkeypatch.setattr(remote, '_purge_transport_leases', lambda: None)
@@ -127,13 +127,13 @@ def test_remote_canvas_capabilities_and_writes_are_consistent(monkeypatch):
 
 
 def test_resource_paths_packaged_without_guessing_strings(provider):
-    from operon.export.automatic import bind_declared_resources
+    from operonsi.export.automatic import bind_declared_resources
     root, catalog = provider
     (root / 'reference.txt').write_text('reference data')
     plan = WorkflowCompiler().compile(graph(root), None, catalog, root=root, freeze_defaults=False)
     data = plan.model_dump(mode='json')
     descriptor = data['diagnostics']['native_descriptor_audit']['owned.identity']
-    descriptor['parameters_schema']['properties']['reference'] = {'type': 'string', 'x-operon-path': 'workflow'}
+    descriptor['parameters_schema']['properties']['reference'] = {'type': 'string', 'x-operonsi-path': 'workflow'}
     values = data['units'][0]['payload']['task_manifest']['steps'][0]['params']
     values.update(reference='reference.txt', title='not-a-file.txt')
     files = bind_declared_resources(data, workspace=root, base_dir=str(root), input_roots=[root])
@@ -146,18 +146,18 @@ def test_resource_paths_packaged_without_guessing_strings(provider):
 
 
 def test_native_isolation_uses_frozen_targets_not_shared_import(provider, monkeypatch):
-    from operon.execution.native_bootstrap import NativeRuntimeSnapshot, register_native_runtime
+    from operonsi.execution.native_bootstrap import NativeRuntimeSnapshot, register_native_runtime
     from src.task.step import STEPS
-    from operon.planning.descriptor_snapshot import execution_descriptor
-    import operon.isolation
+    from operonsi.planning.descriptor_snapshot import execution_descriptor
+    import operonsi.isolation
     root, catalog = provider
     plan = WorkflowCompiler().compile(graph(root), None, catalog, root=root, freeze_defaults=False)
     audit = deepcopy(plan.diagnostics['native_descriptor_audit'])
     audit['owned.identity']['execution'] = {'mode': 'isolated', 'paths': ['original-target']}
     descriptors = [execution_descriptor(d) for d in audit.values()]
     seen = []
-    monkeypatch.setattr(operon.isolation, 'proxy_step', lambda d, state: seen.append((d, state)) or type('Owned', (), {}))
-    monkeypatch.setenv('OPERON_ENVIRONMENT_ROOT', str(root))
+    monkeypatch.setattr(operonsi.isolation, 'proxy_step', lambda d, state: seen.append((d, state)) or type('Owned', (), {}))
+    monkeypatch.setenv('OPERONSI_ENVIRONMENT_ROOT', str(root))
     snapshot = NativeRuntimeSnapshot(descriptors=descriptors, implementations=plan.units[0].payload['native_implementations'],
         audit_descriptors=audit, isolation_targets={'owned.identity': ['targets/one']}, environment_requirement_digest='a' * 64)
     register_native_runtime(snapshot, plan.units[0].payload['task_manifest'])
@@ -167,11 +167,11 @@ def test_native_isolation_uses_frozen_targets_not_shared_import(provider, monkey
 
 
 def test_application_compiles_imported_script_canvas_without_library(tmp_path, monkeypatch):
-    from operon.application import Application
-    from operon.workflow_spec import load_workflow
-    from operon.execution.native_bootstrap import validate_native_descriptors
+    from operonsi.application import Application
+    from operonsi.workflow_spec import load_workflow
+    from operonsi.execution.native_bootstrap import validate_native_descriptors
     from src.web.service import Settings
-    monkeypatch.setenv('OPERON_REGISTRY_MAINTENANCE', '1')
+    monkeypatch.setenv('OPERONSI_REGISTRY_MAINTENANCE', '1')
     app = Application(Settings(tmp_path, tmp_path / '.studio', tmp_path / 'no-ui',
                                testing=True, code_root=ROOT),
                       catalog={'operators': [], 'readers': []})
@@ -189,7 +189,7 @@ def test_application_compiles_imported_script_canvas_without_library(tmp_path, m
 
 
 def test_historical_preparation_never_captures_python_or_touches_remote(tmp_path, monkeypatch):
-    import operon.environment_store.canvas as environment_module
+    import operonsi.environment_store.canvas as environment_module
 
     def forbidden(*args, **kwargs):
         pytest.fail("Attempted to prepare an environment or contact a remote host")

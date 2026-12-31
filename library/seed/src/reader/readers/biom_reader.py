@@ -28,7 +28,7 @@ def _text(value):
 
 
 class BiomReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """Reader for .biom tables (JSON or HDF5)."""
     parameters_file = 'biom_reader.BiomReader.parameters.json'
     definition = {

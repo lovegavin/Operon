@@ -20,7 +20,7 @@ _STATISTICS = (
 
 
 class RdkitConformerEnergyStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Multi-conformer embedding scored with an RDKit force field."""
     parameters_file = 'rdkit_conformer_energy.RdkitConformerEnergyStep.parameters.json'
     definition = {

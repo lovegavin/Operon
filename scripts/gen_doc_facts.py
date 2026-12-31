@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-SCHEMA = "operon.doc-facts/1"
+SCHEMA = "operonsi.doc-facts/1"
 DEFAULT_SEED = Path(__file__).resolve().parents[1] / "library" / "seed"
 OUTPUT_RELATIVE = Path("generated") / "counts.md"
 
@@ -47,9 +47,9 @@ def collect(seed: Path | str = DEFAULT_SEED) -> dict[str, int]:
     seed = Path(seed)
     operators = _load(seed / "operator_index.json", list)
     readers = _load(seed / "reader_index.json", list)
-    packages = _load(seed / "operon" / "builtin_packages.json", dict)
-    environments = _load(seed / "operon" / "environments.json", dict)
-    assignments = _load(seed / "operon" / "environment_assignments.json", dict)
+    packages = _load(seed / "operonsi" / "builtin_packages.json", dict)
+    environments = _load(seed / "operonsi" / "environments.json", dict)
+    assignments = _load(seed / "operonsi" / "environment_assignments.json", dict)
     asset_plan = _load(seed / "asset-plan.json", dict)
 
     package_list = packages.get("packages")
@@ -103,15 +103,15 @@ def collect(seed: Path | str = DEFAULT_SEED) -> dict[str, int]:
 
 ROWS = (
     ("operators", "算子 (Operator)", "`operator_index.json`"),
-    ("descriptors", "Descriptor (算子 + Reader)", "`operon/builtin_packages.json`"),
+    ("descriptors", "Descriptor (算子 + Reader)", "`operonsi/builtin_packages.json`"),
     ("readers", "Reader", "`reader_index.json`"),
-    ("environments", "环境 (Environment)", "`operon/environments.json`"),
-    ("resources", "环境资源 (去重)", "`operon/environments.json`"),
-    ("packages", "内置包 (Package)", "`operon/builtin_packages.json`"),
+    ("environments", "环境 (Environment)", "`operonsi/environments.json`"),
+    ("resources", "环境资源 (去重)", "`operonsi/environments.json`"),
+    ("packages", "内置包 (Package)", "`operonsi/builtin_packages.json`"),
     ("route_directories", "模板路由目录", "`routes/`"),
     ("asset_plan_entries", "资产计划条目", "`asset-plan.json`"),
     ("asset_plan_operators", "资产计划算子", "`asset-plan.json`"),
-    ("environment_assignments", "算子环境指派", "`operon/environment_assignments.json`"),
+    ("environment_assignments", "算子环境指派", "`operonsi/environment_assignments.json`"),
 )
 
 

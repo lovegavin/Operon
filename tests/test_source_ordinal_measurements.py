@@ -35,7 +35,7 @@ def _key_orders(forms):
     return [{axis: list(keys) for axis, keys in form.labels.items()} for form in forms]
 
 
-def _run(name, forms, params, case, reject=None, *, index_error=False):
+def _run(name, forms, params, case, reject=None):
     step, source = _source(name)
     before = list(map(_snapshot, forms))
     path = SEED / Path(source["source"]).parent
@@ -51,12 +51,7 @@ def _run(name, forms, params, case, reject=None, *, index_error=False):
                  versions={p: version(p) for p in ("numpy", "scipy", "scikit-learn")},
                  limitations="Small synthetic source comparisons only. No operator identity or capsule execution.")
     ctx = _Context(**params)
-    if index_error:
-        with pytest.raises(IndexError, match="axis 0") as exc:
-            step.run(ctx, forms)
-        assert not ctx
-        proof.update(error=str(exc.value), outputs=[])
-    elif reject:
+    if reject:
         with pytest.raises(StepError, match=reject) as exc:
             step.run(ctx, forms)
         assert not ctx
@@ -169,15 +164,7 @@ def test_ordered_counts(name, case, record_property):
 def test_fractional_total_in_source_log(name, record_property):
     counts = [[2.5, 1], [3, 2]]
     form, p = _table(counts)
-    proof = _run(name, [form], p, "fractional_total")
-    out = proof["observed"]
-    form_n = out["data"][out["labels"]["statistic"]["n"]][0]
-    log_n = proof["observed_log"]["n"]
-    total = math.fsum(value for row in counts for value in row)
-    assert form_n == total == 8.5 and log_n == 8
-    proof.update(conclusion="discrepancy", reference="math.fsum of all input cells against both reported totals",
-                 reason="form_and_log_total_differ", expected_total=total, observed_totals=[form_n, log_n],
-                 differences=dict(tolerance=0, log_abs=abs(log_n - total), form_abs=abs(form_n - total)))
+    proof = _run(name, [form], p, "fractional_total", reject="counts must be integers")
     _record(record_property, proof)
 
 
@@ -304,7 +291,7 @@ def test_tau_b_by_sample_and_feature(case, record_property):
     _record(record_property, proof)
 
 
-@pytest.mark.parametrize("name", TABLES)
+@pytest.mark.parametrize("name", (*TABLES, "theil_u"))
 @pytest.mark.parametrize("case,counts,error", [
     ("missing", [[1, np.nan], [2, 1]], "finite"),
     ("negative", [[1, -1], [2, 1]], "non-negative"),
@@ -315,6 +302,9 @@ def test_tau_b_by_sample_and_feature(case, record_property):
 ])
 def test_reject_invalid_contingency(name, case, counts, error, record_property):
     form, p = _table(counts)
+    if name == "theil_u":
+        error = {"single_row": "at least 2 rows", "empty_column": "positive total",
+                 "empty_row": "positive total"}.get(case, error)
     _record(record_property, _run(name, [form], p, case, error))
 
 
@@ -363,7 +353,7 @@ def test_invalid_settings_or_values(name, case, error, record_property):
     _record(record_property, _run(name, forms, p, case, error))
 
 
-@pytest.mark.parametrize("case", ["ordered", "transposed", "independent", "perfect", "fractional"])
+@pytest.mark.parametrize("case", ["ordered", "transposed", "independent", "perfect", "fractional", "palmer"])
 def test_uncertainty_from_expanded_categories(case, record_property):
     from scipy.stats import entropy
     from sklearn.metrics import mutual_info_score, normalized_mutual_info_score
@@ -375,8 +365,21 @@ def test_uncertainty_from_expanded_categories(case, record_property):
         data = [[0, 1], [4, 0]]
     elif case == "fractional":
         data = [[2.5, 1], [3, 2]]
-    form, p = _table(data, case == "transposed")
+    if case == "palmer":
+        import pandas as pd
+        from field_observations import observations
+        _, raw, _, _, details = observations("penguins")
+        counts = pd.crosstab(raw.Species, raw.Island)
+        data = counts.to_numpy().tolist()
+        assert counts.shape == (3, 3) and sum(map(sum, data)) == 344
+        form = _matrix(data, counts.index.tolist(), "level", counts.columns.tolist(), True)
+        p = dict(output="result", row_dim="sample", column_dim="level")
+    else:
+        form, p = _table(data, case == "transposed")
     proof = _run("theil_u", [form], p, case)
+    if case == "palmer":
+        proof.update(provenance=dict(details["source"], row="Species", column="Island"),
+                     limitations="Uncertainty coefficients of observed categories only.")
     points = [(i, j) for i, row in enumerate(data) for j, count in enumerate(row) for _ in range(int(2 * count))]
     a, b = zip(*points, strict=True)
     mi = float(mutual_info_score(a, b))
@@ -465,7 +468,7 @@ def test_mutual_information_by_label_position(task, case, record_property):
     params = dict(output="result", task=task, target_label="absent" if case == "invalid" else "target",
                   n_neighbors=3, random_state=13)
     reject = {"invalid": "target_label", "short": "shared samples"}.get(case)
-    proof = _run("mutual_information", forms, params, case, reject, index_error=case == "transposed")
+    proof = _run("mutual_information", forms, params, case, reject)
     if reject:
         return _record(record_property, proof)
     method = mutual_info_regression if task == "regression" else mutual_info_classif
@@ -477,7 +480,7 @@ def test_mutual_information_by_label_position(task, case, record_property):
         data = method(a, b, random_state=13, n_neighbors=3).reshape(-1, 1).tolist()
         return dict(data=data, dims=["feature", "statistic"], dtype="float32", axis_info={},
                     labels={"feature": _indexed(["z", "a"]), "statistic": {"score": 0}},
-                    info=dict(task=task, n_neighbors=3)), dict(n_samples=len(indices), n_features=2, task=task)
+                    info=dict(missing_code=None, task=task, n_neighbors=3)), dict(n_samples=len(indices), n_features=2, task=task)
 
     expected, log = scores(target)
     reference = "sklearn.feature_selection." + method.__name__ + " using declared label indices"
@@ -493,19 +496,7 @@ def test_mutual_information_by_label_position(task, case, record_property):
             assert proof["inputs"] == baseline["inputs"] and proof["label_key_orders"] != baseline["label_key_orders"]
         else:
             assert np.array_equal(np.asarray(proof["inputs"][1]["data"]).T, baseline["inputs"][1]["data"])
-    if case == "transposed":
-        proof.update(conclusion="discrepancy", reason="sample_positions_taken_from_axis_zero",
-                     expected=expected, expected_log=log, reference=reference)
-    elif case == "reindexed":
-        # The historical implementation enumerates dictionary keys instead of using their indices.
-        offsets = {k: i for i, k in enumerate(forms[1].labels["sample"])}
-        alternate, altlog = scores([target[order[offsets[k]]] for k in keys])
-        _compare(proof, alternate, altlog, reference)
-        error = _difference(expected, proof["observed"])
-        assert error > ATOL and proof["observed"]["data"] != baseline["observed"]["data"]
-        proof.update(conclusion="discrepancy", reason="mapping_iteration_instead_of_position",
-                     expected=expected, expected_log=log, expected_max_abs=error, diagnostic_expected=alternate,
-                     deviation_basis="mapping_iteration")
-    else:
-        _compare(proof, expected, log, reference)
+    _compare(proof, expected, log, reference)
+    if case in ("reindexed", "transposed"):
+        assert proof["observed"] == baseline["observed"] and proof["observed_log"] == baseline["observed_log"]
     _record(record_property, proof)

@@ -21,7 +21,7 @@ from ._ext_common import axis_labels, labels_in_order, make_form, reorder, requi
 
 
 class SsgseaStep(Step):
-    provider = 'operon-expression'
+    provider = 'operonsi-expression'
     parameters_file = 'ssgsea.SsgseaStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

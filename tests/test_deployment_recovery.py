@@ -11,9 +11,9 @@ import time
 from fastapi.testclient import TestClient
 import pytest
 
-from operon import command_tasks
-from operon.accounts import DEPLOY_ASSETS
-from operon.receipts import ReceiptStore
+from operonsi import command_tasks
+from operonsi.accounts import DEPLOY_ASSETS
+from operonsi.receipts import ReceiptStore
 from src.web.v0 import create_app
 from test_deployment_requests import approve, lookup, material, submit
 from test_workspace_materials import site
@@ -23,9 +23,9 @@ _STOP = """
 import json, sys, time
 from pathlib import Path
 from fastapi.testclient import TestClient
-from operon import command_tasks
-from operon.accounts import DEPLOY_ASSETS
-from operon.receipts import ReceiptStore
+from operonsi import command_tasks
+from operonsi.accounts import DEPLOY_ASSETS
+from operonsi.receipts import ReceiptStore
 from src.web.v0 import commands, create_app
 
 root, point, marker = sys.argv[1:]
@@ -72,7 +72,7 @@ def stopped_worker(root, point, auth, request):
     with subprocess.Popen(
         [sys.executable, "-B", "-c", _STOP, str(root), point, str(marker)],
         cwd=Path(__file__).resolve().parents[1],
-        env={k: v for k, v in os.environ.items() if not k.startswith("OPERON_")},
+        env={k: v for k, v in os.environ.items() if not k.startswith("OPERONSI_")},
         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     ) as worker:
         try:

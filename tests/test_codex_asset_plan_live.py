@@ -11,7 +11,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from operon.assets.plan import list_plans, plan_path
+from operonsi.assets.plan import list_plans, plan_path
 from test_analysis_http_mcp import gateway
 from test_codex_mcp_live import _codex, _payload, native_client
 
@@ -123,7 +123,7 @@ def test_codex_extracts_provisions_and_reconnects_readonly(gateway, tmp_path, tm
     assert json.loads(plan_path(data, frozen["plan_id"]).read_bytes()) == frozen
     path = plan_path(data, full["plan_id"])
     assert json.loads(path.read_bytes()) == full
-    from operon.accounts import Accounts
+    from operonsi.accounts import Accounts
 
     password = "Supplier-Test-12345"
     Accounts(data, tmp_path / "secrets").create("supplier", "admin", password=password)
@@ -167,7 +167,7 @@ def test_codex_extracts_provisions_and_reconnects_readonly(gateway, tmp_path, tm
     admin.post("/api/mcp-service", json={"key_id": readonly["key_id"]}).raise_for_status()
     cli("mcp-token", "revoke", key_id)
     assert admin.post("/mcp", headers=config["headers"], json={}).status_code == 401
-    config = readonly["mcp_config"]["mcpServers"]["operon"]
+    config = readonly["mcp_config"]["mcpServers"]["operonsi"]
     with _codex(config, client / "复核") as (tools, call):
         assert set(tools) == {"analysis__list", "analysis__result", "analysis__export"}
         row, = _payload(call("list"))["capsules"]
@@ -198,7 +198,7 @@ def test_codex_extracts_provisions_and_reconnects_readonly(gateway, tmp_path, tm
 
 @contextmanager
 def _supplier_deployments(config, folder, admin, password, path, plan):
-    from operon.accounts import DEPLOY_ASSETS
+    from operonsi.accounts import DEPLOY_ASSETS
 
     def issue():
         response = admin.post("/api/elevated", json={"purpose": DEPLOY_ASSETS, "password": password})
@@ -246,7 +246,7 @@ def _supplier_deployments(config, folder, admin, password, path, plan):
 @native_client
 @pytest.mark.parametrize("gateway", [("asset.resolve,analysis.assets", False)], indirect=True)
 def test_codex_administrator_verifies_hardlinks_and_requires_fresh_approval(gateway, tmp_path, record_property):
-    from operon.accounts import Accounts, DEPLOY_ASSETS
+    from operonsi.accounts import Accounts, DEPLOY_ASSETS
     from test_codex_queue_live import _select
 
     reader, owner, cli, reader_key = gateway
@@ -322,9 +322,9 @@ def test_codex_administrator_verifies_hardlinks_and_requires_fresh_approval(gate
 
 
 def _saved_selection(root, user="alice", *, names=("table.m49_region",)):
-    from operon.accounts import Accounts
-    from operon.analysis import Workspace
-    from operon.assets import saved
+    from operonsi.accounts import Accounts
+    from operonsi.analysis import Workspace
+    from operonsi.assets import saved
 
     data = root / "data"
     accounts = Accounts(data, root / "secrets")
@@ -410,14 +410,14 @@ def _ask_about_files(config, folder, prompt, record_property):
     return calls, answer
 
 
-@pytest.mark.skipif(not os.environ.get("OPERON_TEST_CODEX_MODEL"),
+@pytest.mark.skipif(not os.environ.get("OPERONSI_TEST_CODEX_MODEL"),
                     reason="Signed-in client required for a conversation about synthetic test assets")
 @native_client
 @pytest.mark.parametrize("gateway", [("asset.list,analysis.verify-assets", False)], indirect=True)
 def test_codex_selects_current_plan_bytes_without_provisioning(gateway, tmp_path, record_property):
     from copy import deepcopy
-    from operon import command_tasks
-    from operon.assets import saved
+    from operonsi import command_tasks
+    from operonsi.assets import saved
     from test_stage_table_file import RAW, DIGEST
 
     config, admin, cli, key_id = gateway
@@ -484,12 +484,12 @@ def test_codex_selects_current_plan_bytes_without_provisioning(gateway, tmp_path
         assert admin.post("/mcp", headers=config["headers"], json={}).status_code == 401
 
 
-@pytest.mark.skipif(not os.environ.get("OPERON_TEST_CODEX_MODEL"),
+@pytest.mark.skipif(not os.environ.get("OPERONSI_TEST_CODEX_MODEL"),
                     reason="Signed-in client required for a conversation about synthetic test assets")
 @native_client
 @pytest.mark.parametrize("gateway", [("asset.list,analysis.verify-assets", False)], indirect=True)
 def test_codex_defers_ambiguous_or_incomplete_plan_selection(gateway, tmp_path, record_property):
-    from operon import command_tasks
+    from operonsi import command_tasks
 
     config, admin, cli, key_id = gateway
     _, first = _saved_selection(tmp_path)

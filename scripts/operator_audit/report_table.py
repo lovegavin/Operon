@@ -16,7 +16,7 @@ from pathlib import Path
 import yaml
 
 REPO = Path(__file__).resolve().parents[2]
-VERSION = os.environ.get("OPERON_AUDIT_VERSION", "7.0.7")
+VERSION = os.environ.get("OPERONSI_AUDIT_VERSION", "7.0.7")
 EVIDENCE = REPO / "verification" / f"operator-audit-{VERSION}"
 ROUTES = REPO / "library" / "seed" / "routes"
 

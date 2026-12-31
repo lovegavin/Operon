@@ -12,7 +12,7 @@ from ._ext_common import group_values, make_form
 
 
 class RmstStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'rmst.RmstStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

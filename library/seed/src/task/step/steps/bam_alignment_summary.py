@@ -29,7 +29,7 @@ _LABELS = [
 
 
 class BamAlignmentSummaryStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "bam_alignment_summary.parameters.json"
 
     definition = {

@@ -16,7 +16,7 @@ from src.task.step.steps._sequence_common import decode_sequences
 class EsmEmbeddingStep(Step):
     """Embed protein sequences with a local ESM checkpoint."""
 
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'esm_embedding.EsmEmbeddingStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

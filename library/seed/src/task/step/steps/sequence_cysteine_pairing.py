@@ -41,7 +41,7 @@ def pairing_rows(positions: list[int], *, scheme: str = "adjacent") -> list[dict
 
 
 class SequenceCysteinePairingStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "sequence_cysteine_pairing.SequenceCysteinePairingStep.parameters.json"
 
     definition = {

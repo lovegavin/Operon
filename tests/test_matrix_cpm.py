@@ -8,7 +8,7 @@ import runpy
 
 import pytest
 
-from operon.capsules.validation import canonical
+from operonsi.capsules.validation import canonical
 from scripts.build_matrix_library import SOURCES
 from scripts.check_form_info import check_output
 

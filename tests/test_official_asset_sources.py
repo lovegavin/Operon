@@ -1,4 +1,4 @@
-"""Public acquisition and private overrides for docs/protocol/asset-plan.md."""
+"""Public acquisition and managed selections for docs/protocol/asset-plan.md."""
 
 from copy import deepcopy
 from hashlib import sha256
@@ -8,9 +8,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from operon.assets import AssetError, fetch, library_files, local_files, official, plan, saved
-from operon.assets.inspection import reference
-from operon.libraries import LibraryError, deploy_assets
+from operonsi.assets import AssetError, fetch, library_files, local_files, managed, official, plan, saved
+from operonsi.assets.inspection import reference
 from scripts import verify_operator_assets
 from test_asset_file_selection import SOURCE, selection
 
@@ -39,7 +38,7 @@ def test_all_current_operator_plans_have_only_reviewed_downloads(record_property
         for entry in document["entries"]:
             assert all(set(s) == {"kind", "url"} and s["kind"] == "https" for s in entry["sources"])
             assert len(set(s["url"] for s in entry["sources"])) >= 2
-    assert len(rows) == 117
+    assert len(rows) == 123
     record_property("operator_plans", json.dumps(rows, sort_keys=True))
 
 
@@ -92,6 +91,39 @@ def test_official_endpoints_are_alternatives_even_in_a_raw_operator_plan(tmp_pat
         assert [item["url"], *item["mirrors"]] == [source["url"] for source in entry["sources"]]
 
 
+@pytest.mark.parametrize("previous", ["/Operon/", "/OperonAI/"])
+def test_old_frozen_sources_resolve_only_to_the_same_reviewed_attachment(previous):
+    old = deepcopy(REGION)
+    for item in old["sources"]:
+        item["url"] = item["url"].replace("/OperonSI/", previous)
+    original = deepcopy(old)
+    assert official.same_artifact(old, old["sources"])
+    assert not official.same_artifact(old, old["sources"][::-1])
+    assert not official.same_artifact(old, [old["sources"][0], REGION["sources"][1]])
+    changed = dict(old, sha256="9" * 64)
+    assert not official.same_artifact(changed, old["sources"])
+    assert not official._official(changed, old["sources"][0]["url"])
+    called = []
+
+    def redirect(request):
+        called.append(str(request.url))
+        if str(request.url) == ATTACHMENT:
+            return httpx.Response(200, content=SOURCE.read_bytes())
+        assert str(request.url) in (PUBLIC, API)
+        return httpx.Response(302, headers={"Location": ATTACHMENT})
+
+    with httpx.Client(transport=httpx.MockTransport(redirect)) as client:
+        for entry in old["sources"]:
+            with official.stream(client, old, entry["url"], {}) as response:
+                assert response.read() == SOURCE.read_bytes()
+    assert called == [PUBLIC, ATTACHMENT, API, ATTACHMENT]
+    assert old == original
+    plan = json.loads(TABLE.read_bytes())
+    plan["entries"][1] = old
+    with pytest.raises(ValueError):
+        official.check_plan(plan)
+
+
 def test_independent_fallback_verifies_api_bytes_and_range_headers(monkeypatch, tmp_path):
     calls = []
     payload = SOURCE.read_bytes()
@@ -140,34 +172,39 @@ def test_only_one_exact_release_redirect_is_allowed(target):
     assert "temporary" not in str(exc.value)
 
 
-def test_edited_workspace_file_is_private_and_never_silently_downloaded(selection, monkeypatch):
-    data, owner, workspace, access, doc = selection
-    path = plan.publish_plan(data, doc)
-    original = plan.load_plan(path)
-    changed = deepcopy(original)
-    changed["entries"][0]["sources"].insert(0, dict(kind="local", path="missing.zip", mode="hardlink"))
-    edited = saved.save_plan(data, changed, access)
+def test_edited_sources_and_private_material_never_silently_download(selection, monkeypatch):
+    data, owner, _, access, doc = selection
+    args = (data.parent, access.accounts, owner)
+    path, original = managed.resolve(*args, **reference(doc))
+    assert original == doc
+    raw = path.read_bytes()
     monkeypatch.setattr(library_files, "_download", lambda *args: pytest.fail("unexpected network"))
-    with pytest.raises(LibraryError) as missing:
-        deploy_assets(data, plan=str(path), account=owner, expected_plan=reference(edited))
-    assert missing.value.code in {"asset_path_denied", "asset_source_missing", "asset_not_found", "asset_unavailable"}
-    files, links = fetch._plan_files(edited["entries"], data / "offline", limits=fetch._file_limits(edited))
-    assert links == 1 and len(files) == 1 and files[0]["entry"] == "m49_regions"
-    assert workspace.asset_plan(access.creator(), version="1.4.1", names=["table.m49_region"])["entries"] == doc["entries"]
-    for mutate in (lambda sources: sources.reverse(), lambda sources: sources.pop(),
+    for mutate in (lambda sources: sources.insert(0, dict(kind="local", path="missing.zip", mode="hardlink")),
+                   lambda sources: sources.reverse(), lambda sources: sources.pop(),
                    lambda sources: sources[1].update(url="https://other.invalid/changed")):
-        candidate = deepcopy(edited)
+        candidate = deepcopy(doc)
         mutate(candidate["entries"][1]["sources"])
-        with pytest.raises(AssetError):
+        with pytest.raises(AssetError, match="read-only"):
             saved.save_plan(data, candidate, access)
-    reset = saved.save_plan(data, {**edited, "entries": original["entries"]}, access)
-    assert reset["entries"] == doc["entries"]
-    with pytest.raises(LibraryError) as stale:
-        deploy_assets(data, plan=str(path), account=owner, expected_plan=reference(edited))
-    assert stale.value.code == "asset_plan_changed"
-    with pytest.raises(LibraryError) as denied:
-        deploy_assets(data, plan=str(path), account=owner)
-    assert denied.value.code == "permission_denied"
+        assert path.read_bytes() == raw
+        path.write_bytes(json.dumps(candidate).encode())
+        with pytest.raises(AssetError) as rejected:
+            managed.deploy(*args, **reference(doc), confirm=True)
+        assert rejected.value.code == "asset_plan_invalid"
+        assert managed.inventory(*args) == {"plans": [], "plans_incomplete": True}
+        path.write_bytes(raw)
+    private = data / "personal.json"
+    private.write_bytes(raw)
+    for material in (str(private), "~/data/" + path.name, "@root/capsules/" + path.name):
+        with pytest.raises(AssetError) as denied:
+            managed.deploy(*args, **reference(doc), material=material, confirm=True)
+        assert denied.value.code == "asset_plan_changed"
+    private.unlink()
+    private.hardlink_to(path)
+    with pytest.raises(AssetError) as alias:
+        managed.deploy(*args, **reference(doc), confirm=True)
+    assert alias.value.code == "asset_plan_invalid"
+    assert not (data / "assets/blobs").exists()
 
 
 def test_verify_every_operator_exercises_acquisition_once_per_digest(tmp_path, monkeypatch):
@@ -186,15 +223,26 @@ def test_verify_every_operator_exercises_acquisition_once_per_digest(tmp_path, m
     monkeypatch.setattr(library_files, "_download", copy)
     report = verify_operator_assets.verify(table.parent)
     assert report["operators"] == 4 and report["references"] == 5 and report["network_downloads"] == 2
-    assert len(report["shared"]) == len(report["cold_links"]) == 4 and report["reused"] == 3
+    from scripts import library_maintenance
+
+    assert report["acquisition"] == "managed-download"
+    cold = report["cold_downloads"]
+    assert len(report["shared"]) == len(cold) == 4 and report["reused"] == 3
     assert [len(urls) for _, urls in transfers] == [2, 2, 1, 1, 1, 1]
     assert len(report["urls"]) == 4
-    assert len(report["cold_offline"]) == 4
-    assert all(item["offline_directory"] and not item["local_selection"] and
-               item["plan_id"] == item["content_sha256"] for item in report["cold_offline"])
-    assert all(item["local_selection"] and not item["offline_directory"] and
-               item["plan_id"] != item["content_sha256"] for item in report["cold_links"])
-    cold = report["cold_links"] + report["cold_offline"]
-    assert all(not item["reused"] and not item["network_downloads"] for item in cold)
+    assert all(item["plan_id"] == item["content_sha256"] for item in report["shared"] + cold)
+    assert all(not item["reused"] and not item["network_downloads"] and
+               item["simulated_downloads"] == len(item["entries"]) for item in cold)
+    expected = verify_operator_assets.inventory(table.parent)
+    assert library_maintenance._assets(report, expected) == 4
+    for field in ({"simulated_downloads": 0}, {"network_downloads": 1}, {"local_selection": True},
+                  {"content_sha256": "0" * 64}, {"plan_path": "~/data/plan.json"}):
+        changed = deepcopy(report)
+        changed["cold_downloads"][0].update(field)
+        with pytest.raises(ValueError):
+            library_maintenance._assets(changed, expected)
+    for old in ({"cold_links": []}, {"cold_offline": []}, {"acquisition": "offline"}):
+        with pytest.raises(ValueError):
+            library_maintenance._assets({**report, **old}, expected)
     assert all(check["state"] == plan.STATUS_READY and check["observed"]["pinned"]
                for item in report["shared"] + cold for check in item["after"])

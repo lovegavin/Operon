@@ -1,8 +1,8 @@
-# Capsule run protocol
+# OperonSI capsule run protocol
 
 The executing root embeds the only operator interpreter. It is fixed, has no
 version identifier, and cannot be installed, replaced, selected, or upgraded. All
-operators run through this interpreter. It enforces the Operon execution
+operators run through this interpreter. It enforces the OperonSI execution
 contract across all Python runtimes.
 
 ## Admission and ordering
@@ -11,22 +11,32 @@ Before a run is accepted, the root verifies the capsule manifest, paths, and all
 plan digests. Any invalid capsule is rejected without assembling an environment or
 executing an operator.
 
+For a [local-only capsule](capsule.md#local-inputs), run only on the originating root.
+Before admission and again at queued dispatch, verify the original
+root, account and frozen revision's local bindings. Read the files directly
+at those addresses and verify every length and digest. Use only the bytes
+just verified. Missing, changed or unsafe bindings or data prevent execution
+and checkpoint reuse. This applies equally to recomputation and resume.
+Inspection of the plan and prior records requires no input file access.
+
 For an accepted capsule, the first runtime action is:
 
 1. Read every operator's declared environment requirements from the capsule.
    Reject a missing or empty Python runtime declaration, version or asset
-   reference, or a runtime absent from the operator's requirements or plan.
-   This check applies to fresh runs, delegated runs, recomputations and resumes.
+   reference, or a runtime absent from the operator's requirements.
+   This check applies to fresh runs, recomputations and resumes.
 2. Assemble all of those operator environments and place them in a cache belonging
    only to this run. Artifacts required for assembly are obtained and verified
-   through the installed asset library carrying out the asset plan.
+   through the installed asset library. Missing assets must be reported
+   without network access or installation. Enforce trusted implementation
+   checks even on administrator-approved material.
 3. For every operator, verify that its runtime asset provides the declared
    Python version and required standard library modules. Check all dependencies
    and external resources against that operator's declaration. The dependency
    and external resource lists may be empty. Other operators may use different
    Python and dependency versions in the same run. The executing root must use
    only the verified runtime and packages assembled from the declared assets.
-   It must never use Python or packages bundled with Operon or installed on
+   It must never use Python or packages bundled with OperonSI or installed on
    the host, even if the versions match.
 
 No operator may execute until every operator environment has been assembled and
@@ -41,7 +51,7 @@ By default a new run starts at the beginning of the frozen graph with the
 capsule's raw inputs. For each step it executes, the root uses the operator source
 from the capsule, that operator's cached environment, and the root's one embedded
 interpreter. The root enforces the declared number of input and output Forms
-at every step. A reader receives the frozen raw files it needs. All data
+at every step. A reader receives the verified raw files it needs. All data
 passed from one operator to another must be Forms. The step receives its
 declared parameters and returns exactly its declared outputs.
 
@@ -63,10 +73,12 @@ and distinguishes reused steps from steps executed here. The source record and
 its checkpoint remain unchanged. Independent recomputation always starts with
 the raw inputs and reuses no step.
 
-The initiating root polls the executing root for the same run and refreshes
-its local receipt with the number of completed and total steps and the current
-operator when one is running. The progress bar reflects completed steps.
-Reconnecting or checking progress does not resubmit the computation.
+Bind each accepted request to the creation identity, a unique run and a
+personal receipt under `~/receipts/`. Retrying the identical request returns
+that run. Reject conflicting reuse of its request ID. Continue accepted work
+after disconnect. Refresh the receipt from the run with the completed and
+total steps and the current operator. Reconnect by request or run ID without
+resubmission. A received historical record cannot authorize checkpoint reuse.
 
 The root passes outputs along graph connections in dependency order. A failing
 step stops subsequent steps. Partial outputs are never reported as success.
@@ -95,11 +107,17 @@ for the entire reused prefix. If any were discarded, require an explicit new
 run from the raw inputs for a complete audit. Digests support comparison but
 cannot recover discarded values. Recomputed values belong to the new run.
 Never backfill, rewrite or remove a previous run's record or results.
-Keep existing capsule originals and records intact. Historical inspection
+Historical inspection
 does not authorize execution of a graph with non-Form connections.
 
 When the run finishes, whether it succeeded or failed, the root deletes the
 environment cache assembled for that run. The cache is never retained for a later
 run. Verified assets remain available in the asset library. Run outputs and
-records are stored in the capsule and are not part of the
-environment cache. The capsule plan and all digests covering it remain unchanged.
+records are stored separately by run ID and associated with the capsule
+in Studio. They are excluded from the environment cache and capsule exchange. The capsule plan and all digests covering it remain unchanged.
+
+Select a successful run and all or some writer files. Verify digests and
+copy only those results into a writable personal directory or explicitly
+download them to the client. Never overwrite a namesake or remove the
+original result. Charge new storage or actual download traffic respectively.
+An empty writer set offers only the log and record.

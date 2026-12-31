@@ -49,7 +49,7 @@ def _missing_mask(data, code):
 
 
 class ScaleFeaturesStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Z-score standardise a 2D Form along one axis."""
     parameters_file = 'scale_features.ScaleFeaturesStep.parameters.json'
     definition = {
@@ -100,7 +100,7 @@ class ScaleFeaturesStep(Step):
                     f"scale_features: max_value must be a number, "
                     f"got {max_value!r}"
                 )
-            if max_value <= 0:
+            if not np.isfinite(max_value) or max_value <= 0:
                 raise StepError(
                     f"scale_features: max_value must be > 0, got {max_value}"
                 )
@@ -116,10 +116,12 @@ class ScaleFeaturesStep(Step):
             std = np.nanstd(masked, axis=axis, keepdims=True)
 
         # Constant-along-dim rows have std 0; produce 0 (not NaN).
-        std_safe = np.where(std < 1e-12, 1.0, std)
+        std_safe = np.where(std == 0.0, 1.0, std)
         scaled = (masked - mean) / std_safe
 
+        clipped = 0
         if max_value is not None:
+            clipped = int(np.count_nonzero(np.abs(scaled) > max_value))
             scaled = np.clip(scaled, -float(max_value), float(max_value))
 
         scaled[missing] = np.nan
@@ -142,10 +144,7 @@ class ScaleFeaturesStep(Step):
             "max_value": max_value,
             "shape": list(form.data.shape),
             "n_missing_in": int(missing.sum()),
-            "n_values_clipped": (
-                int(np.sum(np.abs(scaled) >= float(max_value) - 1e-9))
-                if max_value is not None else 0
-            ),
+            "n_values_clipped": clipped,
         }
 
         print(

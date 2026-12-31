@@ -16,7 +16,7 @@ from ._protein_common import (
 
 
 class LigandContactProfileStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Profile per-atom ligand contacts against the surrounding structure."""
     parameters_file = 'ligand_contact_profile.LigandContactProfileStep.parameters.json'
     definition = {

@@ -1,6 +1,6 @@
 """A wheel URL is a dependency that reports its project name."""
 
-from operon.environment_install import _requirement_name, _wheel_project
+from operonsi.environment_install import _requirement_name, _wheel_project
 
 
 URL = (

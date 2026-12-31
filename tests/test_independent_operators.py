@@ -6,11 +6,11 @@ import shutil
 
 import pytest
 
-from operon import analysis
-from operon.accounts import Accounts
-from operon.capsules import frozen, interpreter, sources
-from operon.graphs.bindings import _identity
-from operon.libraries import install_library, uninstall_library
+from operonsi import analysis
+from operonsi.accounts import Accounts
+from operonsi.capsules import frozen, interpreter, sources
+from operonsi.graphs.bindings import _identity
+from operonsi.libraries import install_library, uninstall_library
 from scripts import build_official_library as official, build_spatial_library as spatial
 from test_analysis_named_outputs import _supply
 from test_official_form_formats import _node

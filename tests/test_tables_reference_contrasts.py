@@ -11,7 +11,7 @@ from xml.etree import ElementTree
 import pandas as pd
 import pytest
 
-from operon import analysis
+from operonsi import analysis
 from test_table_observations import DATA, OPERATORS, REFERENCE, ROOT, SOURCES, SVG, _check_form, _install_assets, _sha
 
 
@@ -150,7 +150,7 @@ def test_table_reference_contrasts(tmp_path, monkeypatch, request, source, group
     assert record["status"] == "succeeded"
     assert [step["id"] for step in record["steps"]] == [node["id"] for node in graph["nodes"]]
     for step in record["steps"]:
-        assert step["operator"] == {"library_id": "tables", "library_version": "1.4.1",
+        assert step["operator"] == {"library_id": "tables", "library_version": "1.4.2",
                                     "operator_id": OPERATORS[step["id"]]}
     result = record["result"]
     assert result.keys() == {"chart", "report"}

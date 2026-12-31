@@ -9,10 +9,10 @@ from threading import Barrier, Event
 from fastapi.testclient import TestClient
 import pytest
 
-from operon import analysis, command_tasks
-from operon.accounts import DEPLOY_ASSETS
-from operon.assets import plan, saved
-from operon.receipts import ReceiptStore, sha256_of
+from operonsi import analysis, command_tasks
+from operonsi.accounts import DEPLOY_ASSETS
+from operonsi.assets import plan, saved
+from operonsi.receipts import ReceiptStore, sha256_of
 from src.web.v0 import commands, create_app
 from runtime_assets import select_links, stage_runtime
 from scripts.build_operator_runtime import SHA256, SIZE
@@ -29,7 +29,7 @@ def material(site, who="alice"):
     actor, auth = register(who)
     data = accounts.data_root
     access = saved.PlanAccess(accounts, actor, saved.local_identity(data.parent, data))
-    doc = analysis.Workspace(data, actor).asset_plan(access.creator(), names=["table.m49_region"], version="1.4.1")
+    doc = analysis.Workspace(data, actor).asset_plan(access.creator(), names=["table.m49_region"], version="1.4.2")
     doc = plan.finalize_plan(select_links(doc))
     response = client.post("/api/plans", headers=auth, json={"document": doc})
     path = Path(response.raise_for_status().json()["path"])
@@ -144,7 +144,8 @@ def test_identical_request_ids_are_personal_even_for_admins_and_recreated_names(
     other, second, _, _ = material(site, "bob")
     first = submit(client, auth, approve(site, request, auth))
     assert _wait(client, auth, first["task_id"])["state"] == "succeeded"
-    assert len(client.get("/api/tasks", headers=other).json()["tasks"]) == 1
+    assert client.get("/api/tasks", headers=other).raise_for_status().json()["tasks"] == []
+    assert client.get("/api/tasks/" + first["task_id"], headers=other).status_code == 404
     assert not lookup(client, other)
     next_task = submit(client, other, approve(site, second, other))
     assert _wait(client, other, next_task["task_id"])["state"] == "succeeded"
@@ -153,6 +154,7 @@ def test_identical_request_ids_are_personal_even_for_admins_and_recreated_names(
     accounts.delete("alice")
     fresh, current, _, _ = material(site)
     assert not lookup(client, fresh)
+    assert client.get("/api/tasks", headers=fresh).raise_for_status().json()["tasks"] == []
     assert client.get("/api/tasks?request_id=" + REQUEST, headers=auth).status_code == 401
     new = submit(client, fresh, approve(site, current, fresh))
     assert new["account_created_at"] != first["account_created_at"]
@@ -298,7 +300,7 @@ def test_different_processes_share_the_deployment_claim(site, tmp_path, record_p
     with ExitStack() as stack:
         workers = [stack.enter_context(subprocess.Popen(
             [sys.executable, "-B", "-c", _SUBMIT, str(tmp_path)], cwd=Path(__file__).resolve().parents[1],
-            env={k: v for k, v in os.environ.items() if not k.startswith("OPERON_")},
+            env={k: v for k, v in os.environ.items() if not k.startswith("OPERONSI_")},
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )) for _ in range(4)]
         try:

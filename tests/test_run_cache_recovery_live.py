@@ -77,7 +77,7 @@ def test_preparation_failure_retry_and_clean_exports(live_studio, tmp_path, reco
         assert reason['detail']['run_id'] == ident['run'] and reason['detail']['failed_step'] is None
         assert api('export', ident)['error'] == reason
 
-    base = ['-B', '-m', 'operon.entry', '--root', str(tmp_path)]
+    base = ['-B', '-m', 'operonsi.entry', '--root', str(tmp_path)]
 
     def cli(*args, stdin='', error=False):
         proc = subprocess.run([sys.executable, *base, '--json', *args], input=stdin,

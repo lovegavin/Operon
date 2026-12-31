@@ -4,7 +4,7 @@ from ._ml_common import _RegressionBase
 
 
 class RidgeRegressionStep(_RegressionBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'ridge_regression.RidgeRegressionStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

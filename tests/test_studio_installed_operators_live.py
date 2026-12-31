@@ -4,9 +4,9 @@ import json
 
 import pytest
 
-from operon import analysis
-from operon.capsules import frozen
-from operon.libraries import LibraryError, build_library_wheel, install_library, uninstall_library
+from operonsi import analysis
+from operonsi.capsules import frozen
+from operonsi.libraries import LibraryError, build_library_wheel, install_library, uninstall_library
 from library_fixtures import counter_entry, counting_wheel
 from test_fixed_library_package import make_package
 from test_library_graph_binding import ws
@@ -92,13 +92,14 @@ CHOICE = HEAD + r"""
   check(operator('2.0.0').innerText.includes('按商品计数') && operator('3.0.0').innerText.includes(title), 'titles');
   check(operator('3.0.0').innerText.includes('未获准运行'), 'capability');
   const group = name => q('#operator-sources [data-source="' + name + '"]');
-  check(group('build').innerText.includes('仅打包 6') && group('reader').innerText.includes('2') &&
+  check(group('build').innerText.includes('仅打包 6') && group('reader').innerText.includes('0') && !group('aggregate') && !group('installed') &&
     group('compute').innerText.includes('0') && group('writer').innerText.includes('2'), 'separate execution limits');
   group('compute').click();
   check(!operator('3.0.0') && !operator('2.0.0'), 'build-only declarations excluded from running counts');
   group('build').click();
   check(operator('3.0.0') && operator('2.0.0') && operator('3.0.0','orders'), 'select all build-only releases');
-  group('installed').click();
+  group('build').click();
+  check(!q('#operator-sources [aria-pressed=true]'), 'clear active filter');
   change('#operator-search', '地区计数');
   check(!operator('2.0.0') && operator('3.0.0') && !operator('3.0.0','orders'), 'filter by exact title');
   operator('3.0.0').click();
@@ -113,12 +114,13 @@ CHOICE = HEAD + r"""
   check(button('3.0.0','orders')?.title.includes('按订单计数'), 'palette library');
   change('#canvas-search', title);
   check(!button('2.0.0') && button('3.0.0'), 'palette filter');
-  q('#canvas-palette [data-add-input]').click();
-  change('[data-input-text]', 'id,price\npersonal-rows-51,42\n');
   button('3.0.0').click();
+  q('#canvas-inspector [data-reader-text]').click();
+  change('[data-input-text]', 'id,price\npersonal-rows-51,42\n');
+  q('.workflow-node[data-node="n1"]').click();
   await wait('inspector', () => q('[data-param="limit"]'));
   check(q('#canvas-inspector').innerText.includes('Execution unavailable'), 'inspector');
-  change('[data-connection="csv"]','input.csv1','change');
+  change('[data-connection="csv"]','input.source1','change');
   change('[data-param="limit"]','9');
   check(!q('[data-final="rows"]'), 'build-only reader cannot declare a Form file');
   const save = q('#canvas-save'), build = q('#canvas-build');
@@ -143,51 +145,45 @@ CHOICE = HEAD + r"""
     'unapproved operator: local submission must be disabled in canvas preview');
   q('#canvas-close-review').click();
   check(!preview.open && !q('#canvas-receipt').dataset.run, 'no implicit run');
-  await go('analysis');
-  await wait('open frozen plan', () => !q('#page-analysis').hidden && options('capsules').includes(capsule));
-  input('capsule', capsule);
-  check(field('run').disabled && field('queue').disabled && field('capsule-files').disabled &&
-        field('status').innerText.includes('未获准运行'), 'review only');
-  field('library').open = true;
-  const choices = [...field('operator').options];
-  const index = choices.findIndex(o => o.text.includes('prices.count') && o.text.includes('prices@3.0.0'));
-  check(index >= 0, 'exact version option');
-  field('operator').selectedIndex = index;
-  field('operator').dispatchEvent(new win.Event('change', {bubbles:true}));
-  check(field('description').innerText.includes(title), 'exact version title in analysis ' + index + ' ' + field('description').textContent + ' ' + field('operator').selectedIndex);
-  await click('preview');
-  check(field('scope').innerText.includes('未获准运行') && field('scope').innerText.includes('3.0.0'), 'preview');
-  field('run').click();
-  field('queue').click();
+  await go('capsules');
+  const review = () => q('[data-capsule-open="'+capsule+'"]');
+  await wait('review frozen plan', review);
+  review().click();
+  await wait('frozen canvas preview', () => preview.open && preview.innerText.includes(capsule) &&
+    q('#canvas-confirm-submit')?.disabled && q('#canvas-review-note').innerText.includes('未获准运行'));
+  check(preview.textContent.includes('prices.count') && preview.textContent.includes('3.0.0'), 'exact version');
+  q('#canvas-confirm-submit').click();
+  check(!q('#canvas-receipt').dataset.run, 'disabled submit cannot run');
+  q('#canvas-close-review').click();
   await go('capsules');
   const choice = () => q('[data-capsule-graph-choice="'+revision+'"]');
   await wait('saved revision', choice);
   choice().click();
-  await wait('warning before input', () => q('[data-capsule-input]') &&
+  await wait('warning before input', () => q('#capsule-inputs code') &&
     q('#capsule-binding').innerText.includes('未获准运行'));
   lang('en');
   check(q('#capsule-binding').innerText.includes('Execution unavailable'), 'translated limitation');
-  change('[data-capsule-input]', 'id,price\npersonal-rows-51,42\n');
-  check(!q('#build-capsule').disabled, 'can build from saved revision');
-  q('#build-capsule').click();
-  await wait('same plan', () => q('#run-capsule').value === capsule && !q('#build-capsule').disabled);
-  check(q('#run-capsule-start').disabled && q('#run-hint').innerText.includes('Execution unavailable'), 'run blocked');
+  check(q('#build-capsule').disabled && q('#capsule-local-inputs').disabled &&
+    !q('#capsule-inputs').querySelector('input,button,textarea'), 'unsaved text cannot be reused by the capsule page');
   q('[data-capsule="'+capsule+'"]').click();
   await wait('plan approved for inspection only', () => q('#capsule-detail').innerText.includes('Execution unavailable'));
-  check(q('#capsule-detail').innerText.includes('prices.count') && rawBuilds === 2, 'two explicit builds');
+  check(q('#capsule-detail').innerText.includes('prices.count') && rawBuilds === 1, 'only the bound canvas built');
   await observe({revision, capsule, saved, commands, leak});
-  await go('analysis');
-  await wait('after uninstall', () => !q('#page-analysis').hidden &&
-    ![...field('operator').options].some(o => o.text.includes('prices.count')));
-  check(options('capsules').includes(capsule) && field('run').disabled && field('queue').disabled, 'still blocked');
-  await click('preview');
-  check(field('scope').innerText.includes('Execution unavailable'), 'frozen decision survives removal');
+  await go('operators');
+  await wait('after uninstall', () => q('#operator-sources [data-source="reader"]') &&
+    !q('#operator-list [data-operator="prices.count"]'));
+  await go('capsules');
+  await wait('review after removal', review);
+  review().click();
+  await wait('frozen decision survives removal', () => preview.open && preview.innerText.includes(capsule) &&
+    q('#canvas-confirm-submit')?.disabled && q('#canvas-review-note').innerText.includes('Execution unavailable'));
+  q('#canvas-close-review').click();
   await go('capsules');
   await wait('reselect after removal', choice);
   choice().click();
   await wait('missing', () => q('#capsule-binding').innerText.includes('missing'));
-  check(q('#build-capsule').disabled && q('[data-capsule-input]').value.includes('personal-rows-51'),
-    'missing implementation blocks a new build and preserves edits');
+  check(q('#build-capsule').disabled && !q('#capsule-inputs').innerText.includes('personal-rows-51'),
+    'missing implementation blocks a new build without private input text');
   await go('assets');
   await wait('library menu', () => [...q('#asset-plan-library').options].some(o => o.value === 'tables'));
   change('#asset-plan-library', 'tables', 'change');
@@ -208,7 +204,7 @@ def test_exact_implementation_can_be_saved_and_frozen_without_authorizing_execut
     assert graph["nodes"][0]["operator"] == {"library_id": "prices", "library_version": "3.0.0",
                                                "operator_id": "prices.count"}
     assert graph["nodes"][0]["params"] == {"limit": 9} and graph["outputs"] == {}
-    assert result["commands"].count("analysis.build") == 2
+    assert result["commands"].count("analysis.build") == 1
     alice, = accounts.list(only="alice")
     current = analysis.Workspace(releases.data, alice)
     assert current.show(result["revision"])["graph"] == graph

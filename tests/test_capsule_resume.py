@@ -4,9 +4,9 @@ import json
 
 import pytest
 
-from operon.capsule import service as capsule_service
-from operon.capsule.errors import CapsuleError
-from operon.capsule.service import CapsuleService
+from operonsi.capsule import service as capsule_service
+from operonsi.capsule.errors import CapsuleError
+from operonsi.capsule.service import CapsuleService
 from legacy_gateway_fixture import stored_history
 
 
@@ -84,7 +84,7 @@ def test_mark_runs_interrupted_scans_store(service, tmp_path):
 
 
 def test_root_run_module_only_offers_history():
-    from operon import root_modules
+    from operonsi import root_modules
 
     entry = next(module for module in root_modules.MODULES if module["name"] == "run")
     assert set(entry["kinds"]) == {"status", "journal"}

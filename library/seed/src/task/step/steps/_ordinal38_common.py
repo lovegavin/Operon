@@ -5,18 +5,21 @@ import numpy as np
 from scipy import stats
 
 from src.core import Form, StepError
-from src.task.step.steps._ext_common import labels_in_order, reorder, require_dims
+from src.task.step.steps._ext_common import labels_in_order, require_dims
+from ._observed_values import observed_matrix
 
 
 def contingency(
     form: Form, row_dim: str, column_dim: str, label: str
 ) -> tuple[np.ndarray, list[str], list[str]]:
     require_dims(form, row_dim, column_dim, label=label)
-    counts = np.asarray(reorder(form, row_dim, column_dim), dtype=np.float64)
+    counts = observed_matrix(form, row_dim, column_dim, label)
     if counts.ndim != 2 or min(counts.shape) < 2:
         raise StepError(f"{label}: table must have at least two rows and two columns")
     if not np.isfinite(counts).all() or np.any(counts < 0):
         raise StepError(f"{label}: counts must be finite and non-negative")
+    if np.any(counts != np.trunc(counts)):
+        raise StepError(f"{label}: counts must be integers")
     if counts.sum() <= 0:
         raise StepError(f"{label}: table total must be positive")
     if np.any(counts.sum(axis=0) <= 0) or np.any(counts.sum(axis=1) <= 0):
@@ -70,16 +73,20 @@ def kendall_w(
     label: str,
 ) -> tuple[float, float, int, float, float, list[str], int, int]:
     require_dims(form, subject_dim, rater_dim, label=label)
-    data = np.asarray(reorder(form, subject_dim, rater_dim), dtype=np.float64)
+    data = observed_matrix(form, subject_dim, rater_dim, label)
     if data.ndim != 2 or min(data.shape) < 2:
         raise StepError(f"{label}: need at least two subjects and two raters")
     if not np.isfinite(data).all():
         raise StepError(f"{label}: ratings must be finite")
     all_raters = labels_in_order(form, rater_dim)
     if raters:
+        if not isinstance(raters, list) or not all(isinstance(k, str) for k in raters):
+            raise StepError(f"{label}: expected a list of rater names")
         unknown = [name for name in raters if name not in all_raters]
         if unknown:
             raise StepError(f"{label}: unknown raters: {', '.join(unknown)}")
+        if len(set(raters)) != len(raters) or len(raters) < 2:
+            raise StepError(f"{label}: select at least two distinct raters")
         indices = [all_raters.index(name) for name in raters]
         data = data[:, indices]
         selected = list(raters)

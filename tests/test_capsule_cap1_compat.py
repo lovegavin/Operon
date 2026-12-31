@@ -8,18 +8,18 @@ from pathlib import Path
 
 import pytest
 
-from operon import root_modules
-from operon.capsule import service as capsule_service
-from operon.capsule.build import stage_capsule
-from operon.capsule.errors import CapsuleError
-from operon.capsule.identity import (
+from operonsi import root_modules
+from operonsi.capsule import service as capsule_service
+from operonsi.capsule.build import stage_capsule
+from operonsi.capsule.errors import CapsuleError
+from operonsi.capsule.identity import (
     make_identity,
     verify_identity_record_structure,
     write_identity,
 )
-from operon.capsule.service import CapsuleService
-from operon.capsule.verify import verify_capsule
-from operon.remote import plan_service
+from operonsi.capsule.service import CapsuleService
+from operonsi.capsule.verify import verify_capsule
+from operonsi.remote import plan_service
 
 
 def _stage(tmp_path: Path, **overrides) -> dict:

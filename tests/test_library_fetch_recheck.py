@@ -2,8 +2,8 @@
 
 import pytest
 
-from operon.assets.fetch import fetch_assets
-from operon.libraries import verify_library_assets
+from operonsi.assets.fetch import fetch_assets
+from operonsi.libraries import verify_library_assets
 from test_asset_install_cli import local_mirror
 from test_library_acquisition import _entry, _save
 from test_library_transfers import _state

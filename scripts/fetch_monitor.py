@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-RAW = Path(r"D:/OperonAssets")
+RAW = Path(r"D:/OperonSIAssets")
 LOG = RAW / "progress.log"
 BIG = {
     "uniref30_2302.tar.gz": "colabfold_msa",

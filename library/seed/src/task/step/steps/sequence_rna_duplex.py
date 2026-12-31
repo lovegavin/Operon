@@ -83,7 +83,7 @@ def run_duplex(
 
 
 class SequenceRnaDuplexStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "sequence_rna_duplex.SequenceRnaDuplexStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

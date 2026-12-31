@@ -1,10 +1,10 @@
-"""Package the builtin route templates as the Operon route-library collection.
+"""Package the builtin route templates as the OperonSI route-library collection.
 
-The operator library is built once by ``operon_library_builder``; every route
+The operator library is built once by ``operonsi_library_builder``; every route
 pin must carry exactly ``{package, version, code_sha}`` from that same build.
 This script compiles each reviewed ``task.yaml`` route into a three-file
 workflow bundle, rewrites its ``plugin_lock`` from the built library manifest,
-and collects the bundles into ``operon-routes-v<version>.zip``.
+and collects the bundles into ``operonsi-routes-v<version>.zip``.
 
 It is an application-side release tool: it may import the workflow compiler,
 but it never computes library identity and never rewrites a wheel.
@@ -113,7 +113,7 @@ def validate_bundle(payload: bytes, pins: dict[str, dict]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--library", type=Path, required=True, help="operon-library-v<version>.zip")
+    parser.add_argument("--library", type=Path, required=True, help="operonsi-library-v<version>.zip")
     parser.add_argument("--index", type=Path, default=ROOT / "library/seed/src/web/builtin_routes.json")
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
     parser.add_argument("--version", default=None)
@@ -125,12 +125,12 @@ def main() -> int:
     pins = pins_from_library(document)
     index = json.loads(args.index.read_text(encoding="utf-8"))
 
-    from operon.application import Application
+    from operonsi.application import Application
     from src.web.operator_catalog import catalog_from_descriptors
     from src.web.parameters import export_bundle
     from src.web.profile import make_settings
 
-    packages = json.loads((ROOT / "library/seed/operon/builtin_packages.json").read_text(encoding="utf-8"))
+    packages = json.loads((ROOT / "library/seed/operonsi/builtin_packages.json").read_text(encoding="utf-8"))
     descriptors = [d for package in packages["packages"] for d in package.get("descriptors", [])]
     settings = make_settings(ROOT, ROOT / "frontend/dist", workspace=ROOT, data_dir=ROOT / ".studio/routes-build")
     application = Application(settings, catalog=catalog_from_descriptors(descriptors))
@@ -169,11 +169,11 @@ def main() -> int:
         "routes": routes,
     }
     readme = [
-        f"# Operon route library {library_name} v{version}",
+        f"# OperonSI route library {library_name} v{version}",
         "",
         f"{len(routes)} workflow bundles compiled against operator library {library_name} v{version}.",
         "Import this collection in Studio (Route Operators -> Import route library) or",
-        "import a single bundle with `operon graph open <key>.operon.zip`.",
+        "import a single bundle with `operonsi graph open <key>.operon.zip`.",
         "",
     ]
     readme += [f"- {item['name']} ({item['key']})" for item in routes]
@@ -185,7 +185,7 @@ def main() -> int:
     ]
     checksums = [f"{hashlib.sha256(payload).hexdigest()}  {relpath}" for relpath, payload in payloads]
 
-    archive = args.output / f"operon-routes-{library_name}-v{version}.zip"
+    archive = args.output / f"operonsi-routes-{library_name}-v{version}.zip"
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
         for relpath, payload in payloads + [("SHA256SUMS", ("\n".join(sorted(checksums)) + "\n").encode("utf-8"))]:
             info = zipfile.ZipInfo(relpath, date_time=(1980, 1, 1, 0, 0, 0))

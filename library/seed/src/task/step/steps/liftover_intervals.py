@@ -63,7 +63,7 @@ def _numeric(form, field_dim, name, operator):
 
 
 class LiftoverIntervalsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
 
     definition = {
         'protocol_revision': '1.0',

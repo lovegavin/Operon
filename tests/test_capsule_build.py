@@ -7,13 +7,13 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from operon.capsule.build import stage_capsule
-from operon.capsule.errors import CapsuleError
-from operon.capsule.inputs import migrate_inputs
-from operon.capsule.paths import validate_relative
-from operon.capsule.verify import verify_capsule
-from operon.contracts.base import ContractError
-from operon.environment_store.builders import extract_locked
+from operonsi.capsule.build import stage_capsule
+from operonsi.capsule.errors import CapsuleError
+from operonsi.capsule.inputs import migrate_inputs
+from operonsi.capsule.paths import validate_relative
+from operonsi.capsule.verify import verify_capsule
+from operonsi.contracts.base import ContractError
+from operonsi.environment_store.builders import extract_locked
 
 ROOT = Path(__file__).resolve().parent
 PROTOCOLS = ROOT / "fixtures" / "protocols"
@@ -196,7 +196,7 @@ def test_t118_h72_six_operator_plan_fixture(tmp_path):
 
 
 def test_build_manifest_declares_required_requirements(tmp_path):
-    from operon.capsule.build import build_manifest
+    from operonsi.capsule.build import build_manifest
 
     manifest = build_manifest(
         graph_sha256="a" * 64,

@@ -15,7 +15,7 @@ from src.task.step.steps._agreement68_common import (
 
 
 class GwetAc1Step(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'gwet_ac1.GwetAc1Step.parameters.json'
     definition = {
         'protocol_revision': '1.0',

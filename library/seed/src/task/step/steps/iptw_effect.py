@@ -21,7 +21,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class IptwEffectStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'iptw_effect.IptwEffectStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

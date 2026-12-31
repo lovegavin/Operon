@@ -11,7 +11,7 @@ from ._msa_utils import alignment_records, identity_matrix
 
 
 class MsaIdentityMatrixStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "msa_identity_matrix.parameters.json"
     definition = {
         'protocol_revision': '1.0',

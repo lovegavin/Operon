@@ -28,7 +28,7 @@ from pathlib import Path
 _SRC_ROOT = Path(__file__).resolve().parent.parent
 if str(_SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(_SRC_ROOT))
-from operon.version import PRODUCT as VERSION
+from operonsi.version import PRODUCT as VERSION
 
 STUDIO_SCHEMA = "studio-release/1"
 PRODUCT = "studio"
@@ -69,10 +69,10 @@ def sha256_file(path: Path) -> str:
 
 
 def _version_build() -> int:
-    """Build integer of the checkout (``operon.version``), zero if unreadable."""
+    """Build integer of the checkout (``operonsi.version``), zero if unreadable."""
     sys.path.insert(0, str(repo_root()))
     try:
-        from operon.version import build_int
+        from operonsi.version import build_int
 
         return max(0, int(build_int()))
     except Exception:  # noqa: BLE001 - a source checkout may not be importable
@@ -82,10 +82,10 @@ def _version_build() -> int:
 
 
 def resolve_build(explicit: int | None = None) -> int:
-    """Resolve the build integer: argument, ``OPERON_BUILD``, then checkout."""
+    """Resolve the build integer: argument, ``OPERONSI_BUILD``, then checkout."""
     if explicit is not None:
         return max(0, int(explicit))
-    raw = os.environ.get("OPERON_BUILD", "").strip()
+    raw = os.environ.get("OPERONSI_BUILD", "").strip()
     if raw:
         try:
             return max(0, int(raw))
@@ -217,7 +217,7 @@ def build_studio(source: Path | None = None, build: int | None = None,
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="package_studio.py")
     parser.add_argument("--build", type=int, default=None,
-                        help="build integer (default: OPERON_BUILD or operon.version)")
+                        help="build integer (default: OPERONSI_BUILD or operonsi.version)")
     parser.add_argument("--source", default=None,
                         help="Studio shell directory (default: src/web/v0/studio)")
     parser.add_argument("--output-dir", default=None,

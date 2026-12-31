@@ -103,7 +103,7 @@ def clash_summary(ligand: np.ndarray, protein: np.ndarray, cutoff: float = 2.0) 
 
 
 class StructureLigandGeometryQcStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_ligand_geometry_qc.StructureLigandGeometryQcStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

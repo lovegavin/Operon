@@ -8,7 +8,7 @@ import json
 
 from fastapi.testclient import TestClient
 
-from operon.accounts import Accounts
+from operonsi.accounts import Accounts
 from src.web.v0 import commands as bridge
 from src.web.v0 import create_app
 
@@ -113,9 +113,9 @@ def test_task_submit_returns_immediately_and_keeps_result(tmp_path, monkeypatch)
 
 
 def test_command_progress_is_bound_to_the_task_worker(tmp_path, monkeypatch):
-    from operon import command_tasks
+    from operonsi import command_tasks
 
-    monkeypatch.delenv("OPERON_COMMAND_TASK_ID", raising=False)
+    monkeypatch.delenv("OPERONSI_COMMAND_TASK_ID", raising=False)
     first, _ = _client_and_accounts(tmp_path)
     owner = _headers(first, "owner", "owner-pass-1")
     entered = threading.Event()
@@ -173,7 +173,7 @@ def test_task_submission_agent_capsule_build_is_checked_by_graph_ownership(tmp_p
     assert missing["state"] == "failed"
     assert missing["error"]["code"] == "not_found"
 
-    from operon.analysis import discover
+    from operonsi.analysis import discover
 
     saved = client.post("/api/execute", headers=owner, json={
         "command": "analysis.save", "args": {"graph": json.dumps(discover()["example"]["graph"])},
@@ -220,7 +220,7 @@ class _FakeRemoteAdapter:
 
 
 def _fake_remote(monkeypatch, admin=True, plans=None):
-    from operon import root_remote
+    from operonsi import root_remote
 
     _FakeRemoteAdapter.admin = admin
     _FakeRemoteAdapter.calls = []
@@ -247,8 +247,8 @@ def test_viewer_cannot_view_or_edit_local_asset_plans(tmp_path):
 
 
 def _strict_capsule_plan(tmp_path, plan_id, username, capsule_id):
-    from operon.assets import plan as asset_plan
-    from operon.root_remote import RemoteAdapter
+    from operonsi.assets import plan as asset_plan
+    from operonsi.root_remote import RemoteAdapter
 
     document = {
         "schema": "asset-plan",
@@ -266,7 +266,7 @@ def _strict_capsule_plan(tmp_path, plan_id, username, capsule_id):
 
 
 def test_agent_sees_only_owned_capsule_plans_and_cannot_edit_global_plans(tmp_path):
-    from operon.assets import plan as asset_plan
+    from operonsi.assets import plan as asset_plan
 
     client, accounts = _client_and_accounts(tmp_path)
     accounts.create("other", "agent", password="other-pass-1")
@@ -501,8 +501,8 @@ def test_module_task_has_one_detailed_linked_receipt(tmp_path):
 
 def test_remote_receipt_detail_uses_saved_task_and_serves_its_console(tmp_path):
     """A transport receipt stays sealed while its detail reflects the remote task."""
-    from operon import command_tasks
-    from operon.receipts import ReceiptStore
+    from operonsi import command_tasks
+    from operonsi.receipts import ReceiptStore
 
     client, _ = _client_and_accounts(tmp_path)
     owner = _headers(client, "owner", "owner-pass-1")
@@ -561,8 +561,8 @@ def test_remote_receipt_detail_uses_saved_task_and_serves_its_console(tmp_path):
 
 
 def test_terminal_remote_task_reconciles_stale_progress_snapshot(tmp_path, monkeypatch):
-    from operon import command_tasks
-    from operon import root_remote
+    from operonsi import command_tasks
+    from operonsi import root_remote
 
     client, _ = _client_and_accounts(tmp_path)
     owner = _headers(client, "owner", "owner-pass-1")
@@ -650,8 +650,8 @@ def test_terminal_remote_task_reconciles_stale_progress_snapshot(tmp_path, monke
 
 def test_terminal_remote_task_with_missing_progress_is_reconciled(tmp_path, monkeypatch):
     """A poll that lands before the remote task registers must not latch an error."""
-    from operon import command_tasks
-    from operon import root_remote
+    from operonsi import command_tasks
+    from operonsi import root_remote
 
     client, _ = _client_and_accounts(tmp_path)
     owner = _headers(client, "owner", "owner-pass-1")
@@ -734,8 +734,8 @@ def test_terminal_remote_task_with_missing_progress_is_reconciled(tmp_path, monk
 
 def test_cross_root_sealed_receipt_projects_remote_progress_over_local_steps(tmp_path):
     """Sealed transport receipt exposes real remote steps on top of local steps."""
-    from operon import command_tasks
-    from operon.receipts import ReceiptStore
+    from operonsi import command_tasks
+    from operonsi.receipts import ReceiptStore
 
     client, _ = _client_and_accounts(tmp_path)
     owner = _headers(client, "owner", "owner-pass-1")
@@ -819,7 +819,7 @@ def test_cross_root_sealed_receipt_projects_remote_progress_over_local_steps(tmp
     assert client.get(f"/api/receipts/{sealed['receipt_id']}", headers=viewer).status_code == 404
     assert client.get(f"/api/tasks/{task['task_id']}", headers=viewer).status_code == 404
 def test_owner_and_second_admin_see_all_users_tasks_and_receipts(tmp_path):
-    from operon.accounts import Accounts
+    from operonsi.accounts import Accounts
     from src.web.v0 import create_app
 
     accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
@@ -912,9 +912,9 @@ def test_account_switch_after_logout_cannot_read_or_mutate_foreign_asset_plan(tm
     assert [row["plan_id"] for row in still_owned.json()["plans"]] == [first_plan["plan_id"]]
 def test_terminal_remote_task_with_remote_unreachable_is_not_repolled(tmp_path, monkeypatch):
     """A persisted 15s unreachable failure must not block every receipt list read."""
-    from operon import command_tasks
-    from operon import root_remote
-    from operon.receipts import ReceiptStore
+    from operonsi import command_tasks
+    from operonsi import root_remote
+    from operonsi.receipts import ReceiptStore
 
     client, _ = _client_and_accounts(tmp_path)
     owner = _headers(client, "owner", "owner-pass-1")
@@ -975,8 +975,8 @@ def test_terminal_remote_task_with_remote_unreachable_is_not_repolled(tmp_path, 
 
 def test_receipt_list_does_not_wait_for_remote_progress_poll(tmp_path, monkeypatch):
     """The first receipt-list response must not wait for a slow remote poll."""
-    from operon import command_tasks
-    from operon import root_remote
+    from operonsi import command_tasks
+    from operonsi import root_remote
 
     client, _ = _client_and_accounts(tmp_path)
     owner = _headers(client, "owner", "owner-pass-1")

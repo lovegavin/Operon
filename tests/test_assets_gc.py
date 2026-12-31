@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from operon.assets.errors import AssetError
-from operon.assets.store import AssetStore
+from operonsi.assets.errors import AssetError
+from operonsi.assets.store import AssetStore
 
 
 def _entry(asset_id: str, size: int = 10) -> dict:
@@ -32,7 +32,7 @@ def _materialise(store: AssetStore, entry: dict) -> Path:
 
 
 def test_gc_keeps_referenced_and_newest_unreferenced(tmp_path):
-    store = AssetStore(tmp_path / "Operon-assets")
+    store = AssetStore(tmp_path / "OperonSI-assets")
     old = _entry("a1")
     middle = _entry("b2")
     newest = _entry("c3")
@@ -53,11 +53,11 @@ def test_gc_keeps_referenced_and_newest_unreferenced(tmp_path):
     assert "c3" in kept_ids  # newest under keep_recent
     assert "b2" not in kept_ids
     assert result["removed"] == ["resource:b2:1.0.0:any"]
-    assert not (tmp_path / "Operon-assets/resources/b2-1.0.0").exists()
+    assert not (tmp_path / "OperonSI-assets/resources/b2-1.0.0").exists()
 
 
 def test_gc_protects_pinned_entries(tmp_path):
-    store = AssetStore(tmp_path / "Operon-assets")
+    store = AssetStore(tmp_path / "OperonSI-assets")
     entry = _entry("d4")
     _materialise(store, entry)
     result = store.gc(keep_recent=0, protected_keys=["resource:d4:1.0.0:any"])
@@ -66,7 +66,7 @@ def test_gc_protects_pinned_entries(tmp_path):
 
 
 def test_quota_inodes_are_enforced(tmp_path):
-    store = AssetStore(tmp_path / "Operon-assets", quota_inodes=3)
+    store = AssetStore(tmp_path / "OperonSI-assets", quota_inodes=3)
     root = store.root
     (root / "a").mkdir(parents=True)
     (root / "a" / "file").write_text("x")
@@ -91,7 +91,7 @@ def _register_path(store: AssetStore, entry: dict, path: Path) -> str:
 
 
 def test_gc_never_deletes_store_root_or_its_ancestors(tmp_path):
-    store = AssetStore(tmp_path / "Operon-assets")
+    store = AssetStore(tmp_path / "OperonSI-assets")
     outside = tmp_path / "outside"
     outside.mkdir()
     store.root.mkdir(parents=True)
@@ -115,7 +115,7 @@ def test_gc_skips_relative_and_absolute_traversal(tmp_path, monkeypatch):
     victim = tmp_path / "victim"
     victim.mkdir()
     (victim / "keep").write_text("keep")
-    store = AssetStore(tmp_path / "Operon-assets")
+    store = AssetStore(tmp_path / "OperonSI-assets")
     keys = {
         _register_path(store, _entry("rel"), Path("../victim")),
         _register_path(store, _entry("abs"), store.root / "resources" / ".." / ".." / "victim"),
@@ -130,7 +130,7 @@ def test_gc_skips_relative_and_absolute_traversal(tmp_path, monkeypatch):
 
 
 def test_gc_skips_symlinks_instead_of_following_them(tmp_path):
-    store = AssetStore(tmp_path / "Operon-assets")
+    store = AssetStore(tmp_path / "OperonSI-assets")
     (store.root / "resources").mkdir(parents=True)
     victim = tmp_path / "victim"
     victim.mkdir()
@@ -159,7 +159,7 @@ def test_gc_skips_symlinks_instead_of_following_them(tmp_path):
 
 
 def test_gc_skips_missing_or_malformed_paths(tmp_path):
-    store = AssetStore(tmp_path / "Operon-assets")
+    store = AssetStore(tmp_path / "OperonSI-assets")
     document = store.load_index()
     document["entries"]["resource:m0:1.0.0:any"] = {
         "kind": "resource", "id": "m0", "version": "1.0.0", "platform": "any",
@@ -176,5 +176,5 @@ def test_gc_skips_missing_or_malformed_paths(tmp_path):
 
 
 def test_default_root_is_sibling_of_app_root(tmp_path):
-    parent = tmp_path.resolve() / "Operon Studio"
-    assert AssetStore.default_root(parent / "Operon") == parent / "Operon-assets"
+    parent = tmp_path.resolve() / "OperonSI Studio"
+    assert AssetStore.default_root(parent / "OperonSI") == parent / "OperonSI-assets"

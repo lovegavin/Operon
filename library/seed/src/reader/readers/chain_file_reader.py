@@ -3,7 +3,7 @@ from src.reader.base import Reader
 
 
 class ChainFileReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'chain_file.parameters.json'
     definition = {
         'protocol_revision': '1.0',

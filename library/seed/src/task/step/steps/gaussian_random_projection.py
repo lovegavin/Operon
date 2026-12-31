@@ -12,7 +12,7 @@ from ._matrix_common import matrix, projection
 
 
 class GaussianRandomProjectionStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'gaussian_random_projection.GaussianRandomProjectionStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

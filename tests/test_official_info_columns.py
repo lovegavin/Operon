@@ -7,7 +7,7 @@ import runpy
 
 import pytest
 
-from operon import _form_info
+from operonsi import _form_info
 
 
 ROOT = Path(__file__).resolve().parents[1]

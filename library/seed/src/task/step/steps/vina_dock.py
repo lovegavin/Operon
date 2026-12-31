@@ -223,7 +223,7 @@ def stack_poses(poses: list[dict]) -> tuple[np.ndarray, dict, dict]:
 class VinaDockStep(Step):
     """Dock one ligand into a receptor with AutoDock Vina."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
 
     parameters_file = "vina_dock.VinaDockStep.parameters.json"
 

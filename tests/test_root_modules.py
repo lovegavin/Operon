@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from operon import root_modules
+from operonsi import root_modules
 from legacy_graph_fixture import seed_graph
 
 
@@ -98,7 +98,7 @@ def test_retired_slot_pack_module_is_not_dispatched(tmp_path):
     ctx = context(tmp_path)
     source = tmp_path / "tree"
     (source / "bin").mkdir(parents=True)
-    (source / "bin" / "operon.cmd").write_text("@echo off\n", encoding="utf-8")
+    (source / "bin" / "operonsi.cmd").write_text("@echo off\n", encoding="utf-8")
     result = root_modules.handle(
         {"module": "slot-pack", "kind": "pack", "version": "6.0.0", "path": str(source)},
         ctx,
@@ -134,7 +134,7 @@ def test_old_graph_store_is_read_only_even_for_admin(tmp_path):
 
 
 def test_asset_status_counts_plans_and_assets(tmp_path):
-    from operon.assets.plan import finalize_plan, publish_plan
+    from operonsi.assets.plan import finalize_plan, publish_plan
 
     data = tmp_path / "data"
     (data / "plans").mkdir(parents=True)
@@ -197,7 +197,7 @@ def test_library_installer_refuses_a_missing_wheel(tmp_path):
 
 def _valid_env_lock():
     import hashlib
-    from operon.assets.canonical import canonical_bytes
+    from operonsi.assets.canonical import canonical_bytes
 
     lock = {
         "schema": "environment-lock/1",

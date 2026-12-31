@@ -7,15 +7,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.remote.client import RemoteError, SSHConnection
-from operon.remote.handshake import CAPABILITIES
-from operon.remote.installation import validate
-from operon.remote import provision
+from operonsi.remote.client import RemoteError, SSHConnection
+from operonsi.remote.handshake import CAPABILITIES
+from operonsi.remote.installation import validate
+from operonsi.remote import provision
 
 
 def receipt():
     return {'schema_version': 1, 'server_id': 'server-identity', 'version': '0.7.1',
-            'app_dir': '/srv/shared/operon', 'python': '/srv/shared/python/bin/python',
+            'app_dir': '/srv/shared/operonsi', 'python': '/srv/shared/python/bin/python',
             'workspace': '/srv/jobs'}
 
 
@@ -38,12 +38,12 @@ def test_discovery_reads_receipt_without_archiving_uploading_or_installing(monke
     monkeypatch.setattr(provision, 'source_archive', lambda *a: pytest.fail('Routine discovery scanned local code'))
     for desktop in ('desktop-A', 'desktop-B'):
         result = provision.locate(None, {'name': desktop}, lambda m: None, threading.Event())
-        assert result['app_dir'] == '/srv/shared/operon'
+        assert result['app_dir'] == '/srv/shared/operonsi'
         assert result['python'] == '/srv/shared/python/bin/python'
         assert result['workspace'] == '/srv/jobs'
     assert len(commands) == 4
     assert not any(word in ' '.join(commands) for word in ('find ', 'pip ', 'mkdir ', 'tar ', 'source-'))
-    assert '/home/researcher/.local/share/operon/server.json' in commands[-1]
+    assert '/home/researcher/.local/share/operonsi/server.json' in commands[-1]
 
 
 def test_discovery_preserves_explicit_workspace_and_reports_missing_registration(monkeypatch):
@@ -112,7 +112,7 @@ def test_managed_transport_invokes_only_requested_install_action(monkeypatch, in
         return run
     monkeypatch.setattr(provision, 'locate', action('locate'))
     monkeypatch.setattr(provision, 'provision', action('install'))
-    monkeypatch.setattr(SSHConnection, '_line', lambda *a: 'OPERON_REMOTE_READY 1')
+    monkeypatch.setattr(SSHConnection, '_line', lambda *a: 'OPERONSI_REMOTE_READY 1')
     monkeypatch.setattr(SSHConnection, 'handshake', lambda *a: info())
     profile = {'host': 'example.org', 'port': 22, 'username': 'researcher', 'auth': 'password',
                'environment': 'managed', 'mode': 'exec', 'build': {'build_id': 'build-1'}}
@@ -128,14 +128,14 @@ def test_managed_transport_invokes_only_requested_install_action(monkeypatch, in
     connection.close()
 
 def test_conda_extras_install_pysam_after_pip(monkeypatch, tmp_path):
-    from operon.remote import install_linux
+    from operonsi.remote import install_linux
 
     calls = []
     monkeypatch.setattr(install_linux.subprocess, 'run', lambda command, **kwargs: calls.append(command) or type('R', (), {'returncode': 0})())
     monkeypatch.setattr(install_linux.sys, 'prefix', str(tmp_path / 'env-test'))
     mamba = tmp_path / 'micromamba'
     mamba.write_text('#!/bin/sh\n')
-    monkeypatch.setenv('OPERON_MAMBA', str(mamba))
+    monkeypatch.setenv('OPERONSI_MAMBA', str(mamba))
     monkeypatch.setitem(sys.modules, 'pysam', type(sys)('pysam'))
     assert install_linux._ensure_conda_extras() is True
     assert not calls
@@ -144,7 +144,7 @@ def test_conda_extras_install_pysam_after_pip(monkeypatch, tmp_path):
     assert calls and 'pysam=0.22.1' in calls[0]
 
 def test_python_extras_install_light_operator_packages(monkeypatch, tmp_path):
-    from operon.remote import install_linux
+    from operonsi.remote import install_linux
 
     calls = []
     monkeypatch.setattr(install_linux.subprocess, 'run', lambda command, **kwargs: calls.append(command) or type('R', (), {'returncode': 0})())
@@ -156,7 +156,7 @@ def test_python_extras_install_light_operator_packages(monkeypatch, tmp_path):
 
 
 def test_receipt_build_falls_back_to_the_deployed_identity():
-    from operon.remote.install_linux import receipt_build
+    from operonsi.remote.install_linux import receipt_build
 
     expected = {'application': {'source_sha256': 'a'}, 'library': {'bundle_sha256': 'b'}}
     assert receipt_build(None, expected) is expected

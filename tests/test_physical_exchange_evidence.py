@@ -9,7 +9,7 @@ from xml.etree import ElementTree
 
 import pytest
 
-from operon.operator_runtime_asset import FILENAME, SHA256
+from operonsi.operator_runtime_asset import FILENAME, SHA256
 from test_codex_portable_peer_live import TABLE_WHEEL, _release_sums
 from test_physical_delegation import _driver_files
 from test_physical_evidence import _physical_report
@@ -55,14 +55,14 @@ def _references(root):
 def _packages(delegation):
     packages, installed = {}, {}
     for system, platform in SYSTEMS.items():
-        archive = Path(os.environ["OPERON_EXCHANGE_" + platform.upper() + "_ARCHIVE"])
+        archive = Path(os.environ["OPERONSI_EXCHANGE_" + platform.upper() + "_ARCHIVE"])
         sums = _release_sums(archive.parent)
         digest = _hash(archive)
         assert digest == sums[archive.name] == delegation["endpoints"][platform]["package"]["archive_sha256"]
         assert _hash(archive.parent / FILENAME) == sums[FILENAME] == SHA256
         assert delegation["endpoints"][platform]["package"]["runtime_sha256"] == SHA256
         packages[system] = digest
-        for pattern in (TABLE_WHEEL, "operon_library-operon-seed-*.whl", "operon_library-operon-spatial-*.whl"):
+        for pattern in (TABLE_WHEEL, "operonsi_library-operonsi-seed-*.whl", "operonsi_library-operonsi-spatial-*.whl"):
             wheel, = archive.parent.glob(pattern)
             assert _hash(wheel) == sums[wheel.name] == installed.setdefault(wheel.name, sums[wheel.name])
     return packages, installed
@@ -143,7 +143,7 @@ def _counts(root, cases, delegation):
     assert len(jobs) == 32 and all(job["baseline"] in old for job in jobs)
     for row in cases["originals"]:
         system, task = row["system"], row["task"]
-        baseline = Path(os.environ["OPERON_CASE_" + system.upper()]) / task / "proof.json"
+        baseline = Path(os.environ["OPERONSI_CASE_" + system.upper()]) / task / "proof.json"
         original = _read(baseline)
         for key in ("revision", "capsule", "graph_sha256", "inputs_sha256", "plan_sha256", "ports", "results"):
             assert row[key] == original[key]
@@ -155,8 +155,8 @@ def _counts(root, cases, delegation):
                   baselines=[row["run"] for row in cases["originals"]],
                   independent=[row["run"] for row in cases["runs"]], unwitnessed=[])
     lost = root / "dropped-ssh-unwitnessed.json"
-    if lost.exists() or os.getenv("OPERON_EXCHANGE_DROPPED_SHA256"):
-        assert _hash(lost) == os.environ["OPERON_EXCHANGE_DROPPED_SHA256"]
+    if lost.exists() or os.getenv("OPERONSI_EXCHANGE_DROPPED_SHA256"):
+        assert _hash(lost) == os.environ["OPERONSI_EXCHANGE_DROPPED_SHA256"]
         dropped = _read(lost)
         assert dropped["included"] is False and dropped["completed_host_witness"] is False
         groups["unwitnessed"] = sorted(v["run"] for v in dropped["proofs"].values())
@@ -164,10 +164,10 @@ def _counts(root, cases, delegation):
     return groups
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_EXCHANGE_PROOF"), reason="Requires two physical devices and exchanged plans")
+@pytest.mark.skipif(not os.getenv("OPERONSI_EXCHANGE_PROOF"), reason="Requires two physical devices and exchanged plans")
 def test_physical_replay_provenance(record_property):
-    root = Path(os.environ["OPERON_EXCHANGE_PROOF"])
-    prior = Path(os.environ["OPERON_PHYSICAL_REPORT"])
+    root = Path(os.environ["OPERONSI_EXCHANGE_PROOF"])
+    prior = Path(os.environ["OPERONSI_PHYSICAL_REPORT"])
     delegation = _physical_report()
     assert _read(prior) == delegation
     packages, installed = _packages(delegation)
@@ -180,13 +180,13 @@ def test_physical_replay_provenance(record_property):
                   datasets=cases["datasets"], tasks=cases["tasks"], baseline_runs=len(groups["baselines"]),
                   cross_os_recomputations=len(groups["independent"]), remote_delegations=len(groups["delegations"]),
                   outages=len(groups["outages"]), run_ids=groups, delegation_sha256=_hash(prior), checks=checks,
-                  witnesses=evidence, dropped_sha256=os.getenv("OPERON_EXCHANGE_DROPPED_SHA256"),
+                  witnesses=evidence, dropped_sha256=os.getenv("OPERONSI_EXCHANGE_DROPPED_SHA256"),
                   independent_steps=sum(len(row["ports"]) for row in cases["runs"]),
                   independent_files=sum(len(row["results"]) for row in cases["runs"]),
                   trials=[{key: row[key] for key in ("source", "receiver", "task", "attempt", "baseline", "run",
                                                     "capsule", "plan_sha256", "record_sha256", "comparison_sha256")}
                           for row in cases["runs"]])
-    path = Path(os.environ["OPERON_EXCHANGE_REPORT"])
+    path = Path(os.environ["OPERONSI_EXCHANGE_REPORT"])
     _write(path, report)
     record_property("physical_exchange_sha256", _hash(path))
 

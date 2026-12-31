@@ -30,7 +30,7 @@ _LABELS = (
 
 class FastqStatsStep(Step):
     """Summarise read count, length, GC content and quality of a FASTQ file."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'fastq_stats.parameters.json'
     definition = {
         'protocol_revision': '1.0',

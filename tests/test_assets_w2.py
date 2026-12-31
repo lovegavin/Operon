@@ -14,9 +14,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from operon.assets.inject import inject_from_capsule, inject_from_library
-from operon.assets.install import install_plan
-from operon.assets.plan import (
+from operonsi.assets.inject import inject_from_capsule, inject_from_library
+from operonsi.assets.install import install_plan
+from operonsi.assets.plan import (
     ASSET_PLAN_DIR,
     SCHEMA_ID,
     STATUS_MISMATCH,
@@ -33,7 +33,7 @@ from operon.assets.plan import (
     publish_plan,
     sync_operator_plans,
 )
-from operon.assets.store import AssetStore
+from operonsi.assets.store import AssetStore
 from src.web.api import create_app
 from src.web.service import Settings
 
@@ -82,14 +82,14 @@ def _library(tmp_path: Path) -> Path:
         "downloads": [{"path": "demo.bin", "url": "https://example.test/demo.bin",
                        "bytes": 4, "sha256": HEX}],
     }]})
-    _write_json(seed / "operon" / "environments.json", {"environments": {
+    _write_json(seed / "operonsi" / "environments.json", {"environments": {
         "demo-env": {"title": "Demo env", "python": "3.12",
                      "requirements": ["numpy"],
                      "weights": [{"path": "demo/model.bin",
                                   "url": "https://example.test/model.bin"}]},
         "core": {"title": "Core", "python": "3.12", "requirements": []},
     }})
-    _write_json(seed / "operon" / "environment_assignments.json", {"operators": {
+    _write_json(seed / "operonsi" / "environment_assignments.json", {"operators": {
         "demo_op": "demo-env",
         "bare_op": "core",
     }})
@@ -389,7 +389,7 @@ def test_prepare_reports_transport_only_plans(tmp_path):
 
 
 def test_install_rejects_transport_sources(tmp_path):
-    from operon.assets.errors import AssetError
+    from operonsi.assets.errors import AssetError
 
     plan = finalize_plan({
         "schema": SCHEMA_ID,

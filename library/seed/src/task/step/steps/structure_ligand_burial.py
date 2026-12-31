@@ -116,7 +116,7 @@ def burial_rows(
 class StructureLigandBurialStep(Step):
     """Buried fraction of ligand surface area inside a protein structure."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_ligand_burial.StructureLigandBurialStep.parameters.json"
 
     definition = {

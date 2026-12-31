@@ -1,9 +1,9 @@
 """Package trust boundary and reuse; fixtures do not claim real runtime support."""
 import json
 import pytest
-from operon.contracts.base import ContractError
-from operon.environment_store import EnvironmentStore
-from operon.environment_store.packages import descriptor, blob_path, copy_generation
+from operonsi.contracts.base import ContractError
+from operonsi.environment_store import EnvironmentStore
+from operonsi.environment_store.packages import descriptor, blob_path, copy_generation
 from test_environment_generations import requirement, FixtureBuilder
 
 
@@ -26,7 +26,7 @@ def test_conflicting_dependency_layers_reuse_runtime_without_rescanning(tmp_path
     assert a['runtime'] == b['runtime'] and a['dependencies'] != b['dependencies']
     assert len(list((store.root / 'packages/sha256').glob('*.tar'))) == 3
     def forbidden(*a, **k): raise AssertionError('Expanded files rescanned')
-    monkeypatch.setattr('operon.environment_store.verification.inventory', forbidden)
+    monkeypatch.setattr('operonsi.environment_store.verification.inventory', forbidden)
     assert store.binding(first.generation_id) == first
     target = EnvironmentStore(tmp_path / 'target')
     copy_generation(store, target, first.generation_id)
@@ -90,5 +90,5 @@ def test_legacy_mutable_store_migrates_once_but_readonly_bundle_does_not(tmp_pat
     assert store.binding(binding.generation_id) == binding
     assert (root / 'packages.json').exists()
     def forbidden(*a, **kw): raise AssertionError('Repeated migration scan')
-    monkeypatch.setattr('operon.environment_store.verification.inventory', forbidden)
+    monkeypatch.setattr('operonsi.environment_store.verification.inventory', forbidden)
     assert EnvironmentStore(tmp_path).binding(binding.generation_id) == binding

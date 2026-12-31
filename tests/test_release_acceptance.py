@@ -17,7 +17,7 @@ def _record() -> dict:
         "library_version": "8.0.8",
         "commit": "4a566727",
         "bundle": {
-            "asset": "Operon-Library-v8.0.8-Linux.operon-library.zip",
+            "asset": "OperonSI-Library-v8.0.8-Linux.operon-library.zip",
             "sha256": "e4884979192e69c3998d8ad573df1572419c9d668c49f8dcb42c5dbffdcf2d1e",
         },
         "application": "4.1.9",
@@ -42,7 +42,7 @@ def _record() -> dict:
         "operator": {
             "id": "interface_alanine_scan",
             "status": "PASS",
-            "command": "operon run route",
+            "command": "operonsi run route",
             "outputs": [{"name": "alanine.csv", "sha256": "0" * 64}],
         },
         "layers": {name: {"status": "PASS"} for name in ("L1", "L2", "L3", "L4", "L5")},
@@ -62,7 +62,7 @@ def test_missing_bundle_identity_fails():
 
 
 def test_bundle_hash_mismatch_fails(tmp_path):
-    bundle = tmp_path / "Operon-Library-v8.0.8-Linux.operon-library.zip"
+    bundle = tmp_path / "OperonSI-Library-v8.0.8-Linux.operon-library.zip"
     bundle.write_bytes(b"frozen artifact")
     errors = checker.validate(_record(), bundle)
     assert any("does not match" in error for error in errors)

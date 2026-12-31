@@ -12,7 +12,7 @@ from src.task.step.steps._ml_utils import (
 
 class MlLogisticFitStep(Step):
     """Fit a binary logistic model and report coefficients and fit metrics."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'ml_logistic_fit.parameters.json'
     definition = {
         'protocol_revision': '1.0',

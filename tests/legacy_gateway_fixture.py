@@ -9,19 +9,19 @@ import time
 from pathlib import Path
 from typing import Any, Mapping
 
-from operon.capsule.errors import CapsuleError
-from operon.capsule.run_model import parse as parse_run_state
-from operon.capsule.service import CapsuleService
-from operon.remote_ops import (
+from operonsi.capsule.errors import CapsuleError
+from operonsi.capsule.run_model import parse as parse_run_state
+from operonsi.capsule.service import CapsuleService
+from operonsi.remote_ops import (
     REMOTE_CONFLICT, REMOTE_NOT_CONNECTED, REMOTE_PERMISSION_DENIED,
     REMOTE_PLAN_INVALID, REMOTE_STEP_FAILED, RemoteOpsError, _canonical, _sha256,
 )
-from operon.version import PRODUCT
+from operonsi.version import PRODUCT
 
 
 def stored_history(service, capsule_id, *, status="completed", run_id="historical-001"):
     """Archive-format fixture only. No worker or submission path is involved."""
-    from operon.capsule import receipt
+    from operonsi.capsule import receipt
 
     folder = service.runs_dir(capsule_id) / run_id
     folder.mkdir(parents=True)
@@ -85,7 +85,7 @@ class LocalGatewayTransport:
 
     # -- server methods -------------------------------------------------
     def _rpc_test(self, params):
-        return {"ok": True, "server": {"application": "operon", f"version": f"{PRODUCT}-local-gateway"},
+        return {"ok": True, "server": {"application": "operonsi", f"version": f"{PRODUCT}-local-gateway"},
                 "roots": self._rpc_roots({})["roots"]}
 
     def _rpc_roots(self, params):
@@ -140,7 +140,7 @@ class LocalGatewayTransport:
         return {"job_id": job_id, **job}
 
     def _rpc_environment(self, params):
-        return {"environment": {"python": "3.12", "gateway": "local", "operon": PRODUCT, "install_root": str(self.root)}}
+        return {"environment": {"python": "3.12", "gateway": "local", "operonsi": PRODUCT, "install_root": str(self.root)}}
 
     def _rpc_upload_capsule(self, params):
         import base64

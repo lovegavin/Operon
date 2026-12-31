@@ -2,7 +2,6 @@
 
 from hashlib import sha256
 import json
-from xml.etree import ElementTree
 
 import httpx
 import pytest
@@ -42,19 +41,15 @@ EDIT = r"""
 
 CANVAS = DRIVER + EDIT + r"""
   const csv = '"A\rB",1\r\n"A\nB",2\r\n"A\r\nB",3\r\n001,4\r\n1,5\r\n';
-  const picker = control('[data-input-file]'), transfer = new win.DataTransfer();
-  transfer.items.add(new win.File([csv], 'observations.csv', {type:'text/csv'}));
-  picker.files = transfer.files;
-  picker.dispatchEvent(new win.Event('change', {bubbles:true}));
-  await wait('file', () => !picker.isConnected && raw().value === csv.replace(/\r\n?/g, '\n'));
-  op('operon-seed.read_table').click();
-  edit(port('text'), 'input.csv1', 'change');
+  op('operonsi-seed.read_table').click();
+  enterText('text', csv, true);
+  edit(port('text'), 'input.source1', 'change');
   edit(param('format'), 'csv_no_header');
   edit(param('column_names'), 'id,x');
   edit(param('columns'), 'x');
   edit(param('info_columns'), 'id');
   check(!output('form'), 'intermediate stays in the audit log');
-  op('operon-seed.to_csv').click();
+  op('operonsi-seed.to_csv').click();
   edit(port('form'), 'n1.form', 'change');
   edit(output('csv'), 'written');
   const saved = await saveGraph();
@@ -81,12 +76,12 @@ CANVAS = DRIVER + EDIT + r"""
     return {run,written,cells,record,full:c('outputs').textContent};
   }
   const before = await runWriter();
-  node('input.csv1').click();
+  node('input.source1').click();
   const pos = raw().value.lastIndexOf('5');
   replaceText(raw(), pos, pos + 1, '6');
   check(c('submit').disabled && revision() === saved, 'new input requires its own capsule');
   const after = await runWriter();
-  await observe({before,after,saved,inputs:builds.map(row => JSON.parse(row.inputs).csv1)});
+  await observe({before,after,saved,inputs:builds.map(row => JSON.parse(row.inputs).source1)});
 """
 
 
@@ -104,7 +99,7 @@ def test_canvas_edit_preserves_quoted_ids_and_previous_run(runtime, official_lib
         obs = seen[step]
         record, = (row for row in runs if row['run_id'] == obs['run'])
         assert record['revision'] == seen['saved'] and record == json.loads(obs['record'])['record']
-        assert raw == _frozen(tmp_path, record['capsule_id'], 'csv1')
+        assert raw == _frozen(tmp_path, record['capsule_id'], 'source1')
         result = record['result']
         assert json.loads(obs['full']) == result
         assert record['retain_forms'] and result.keys() == {'written'}
@@ -124,7 +119,7 @@ def test_canvas_edit_preserves_quoted_ids_and_previous_run(runtime, official_lib
 REPEATED = CAPSULE + EDIT + r"""
   await select(old);
   const text = '地区,收入\r\n002,3\r002,3\n002,3\r\n142,8\r\n';
-  upload('sales', text);
+  pasteText(area('sales'), text);
   await wait('mixed line endings', () => area('sales').value.includes('142,8'));
   const start = area('sales').value.indexOf('002,3\n');
   replaceText(area('sales'), start, start + 6, '');
@@ -132,7 +127,7 @@ REPEATED = CAPSULE + EDIT + r"""
   // A browser may only deliver the input event.
   area('sales').setRangeText('11', end, end + 1);
   area('sales').dispatchEvent(new win.InputEvent('input', {bubbles:true, inputType:'insertText', data:'11'}));
-  check(!picker('sales').value, 'editing releases file selection');
+  check(!fileName('sales'), 'editing clears server path');
   edit(area('costs'), costs);
   await finish();
 """
@@ -148,9 +143,9 @@ def test_capsule_edit_preserves_unselected_identical_lines(revisions, live_studi
 GROUPS = DRIVER + r"""
   const version = op('table.group').dataset.version;
   const high = version === '1.0.2' ? '9007199254740994' : '9007199254740993';
-  edit(raw(), 'id,x\n001,9007199254740992\n1,' + high + '\n００１,-9007199254740994\n');
   op('table.group').click();
-  edit(port('csv'), 'input.csv1', 'change');
+  enterText('csv', 'id,x\n001,9007199254740992\n1,' + high + '\n００１,-9007199254740994\n');
+  edit(port('csv'), 'input.source1', 'change');
   edit(param('group'), 'id');
   edit(param('value'), 'x');
   check(!output('groups'), 'groups are in the step log');
@@ -198,38 +193,29 @@ def test_canvas_group_cards_keep_exact_sums_means_and_scale(runtime, live_studio
                     version=version, result=record['result_sha256'], means=means, scale=seen['scale'])))
 
 
-QUICK = EDIT + r"""
-  const win = doc.defaultView, picker = field('file'), transfer = new win.DataTransfer();
-  const csv = 'id,x,note\r\n001,9007199254740992,"A\rB"\r\n1,1,"A\nB"\r\n００１,2,"A\r\nB"\r\n';
-  transfer.items.add(new win.File([csv], 'observations.csv', {type:'text/csv'}));
-  picker.files = transfer.files;
-  picker.dispatchEvent(new win.Event('change', {bubbles:true}));
-  await wait('import', () => field('csv').value.includes('００１'));
-  const pos = field('csv').value.lastIndexOf(',2,') + 1;
-  replaceText(field('csv'), pos, pos + 1, '3');
-  input('group', 'id');
-  input('value', 'x');
-  await click('quick');
-  const reply = await result();
-  await observe({...reply,notes:field('chart-notes').textContent});
+REMOVED = r"""
+  const win = doc.defaultView, q = selector => doc.querySelector(selector);
+  const send = win.fetch, commands = [];
+  win.fetch = (url, init) => {
+    if (url === '/api/execute') commands.push(JSON.parse(init.body).command);
+    return send.call(win,url,init);
+  };
+  await workspacePage('capsules');
+  win.location.hash = '#/analysis';
+  await wait('retired route', () => win.location.hash === '#/canvas' && !q('#page-canvas').hidden);
+  check(!q('#page-analysis, #analysis-quick, #analysis-csv, #analysis-file, a[href="#/analysis"]'),
+      'no old controls, bookmark or link');
+  check(!q('#page-canvas').innerText.includes('CSV 分组分析'), 'old workspace absent from canvas');
+  await observe({commands, destination:win.location.hash});
 """
 
 
-@pytest.mark.parametrize('live_studio', [QUICK], indirect=True, ids=['group-page'])
-def test_group_page_edit_and_chart_notes_preserve_values(runtime, live_studio, tmp_path, record_property):
-    seen = live_studio[0].get(timeout=50)
-    assert 'rows' in seen, seen
-    source = 'id,x,note\r\n001,9007199254740992,"A\rB"\r\n1,1,"A\nB"\r\n００１,3,"A\r\nB"\r\n'
-    assert _frozen(tmp_path, seen['capsule'], 'csv') == source
-    path, = (tmp_path / 'data/analysis').glob('*/capsules/*/runs/*.json')
-    record = json.loads(path.read_bytes())['record']
-    assert seen['run'] == record['run_id']
-    row = record['steps'][0]['outputs']['groups'][0]
-    assert row == dict(group='001', count=1, sum=2**53, mean=2**53)
-    assert seen['rows'] == [['001', '1', str(row['sum']), str(row['mean'])], ['1', '1', '1', '1'], ['００１', '1', '3', '3']]
-    chart = ElementTree.fromstring(record['result']['chart'])
-    label = chart.find('{*}g/{*}title').text.split(': ')[1]
-    assert (str(row['mean']) in seen['notes']) == (float(label) != row['mean'])
-    assert '1 = 1' in seen['notes']
-    record_property('grouped_page', json.dumps(dict(acceptance=False, script=_studio_script(live_studio),
-                    capsule=seen['capsule'], result=record['result_sha256'], rows=seen['rows'], notes=seen['notes'])))
+@pytest.mark.parametrize('live_studio', [REMOVED], indirect=True, ids=['removed-group-page'])
+def test_group_page_bookmark_opens_canvas_without_analysis(live_studio, tmp_path, record_property):
+    observed = live_studio[0].get(timeout=35)
+    assert observed.get('destination') == '#/canvas', observed
+    assert set(observed['commands']).isdisjoint({
+        'analysis.save', 'analysis.build', 'analysis.build-files', 'analysis.group', 'analysis.run', 'analysis.submit',
+    })
+    assert not list((tmp_path / 'data/analysis').glob('*/capsules/*/plan.json'))
+    record_property('retired_group_page', json.dumps(observed))

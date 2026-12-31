@@ -1,5 +1,5 @@
 {
-  "format": "operon.workflow-parameters",
+  "format": "operonsi.workflow-parameters",
   "schema_version": 1,
   "steps": {
     "generate": {"params": {}},

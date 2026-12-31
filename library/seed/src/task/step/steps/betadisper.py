@@ -13,7 +13,7 @@ from ._stats20_common import distance
 
 
 class BetadisperStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Distance-to-centroid dispersion per group, with one-way ANOVA."""
     parameters_file = 'betadisper.BetadisperStep.parameters.json'
     definition = {

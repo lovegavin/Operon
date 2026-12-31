@@ -5,12 +5,12 @@ import json
 
 import pytest
 
-from operon import analysis, analysis_catalog
-from operon.capsules import frozen, interpreter
-from operon.graphs import bindings
-from operon.libraries import install_library, uninstall_library
+from operonsi import analysis, analysis_catalog
+from operonsi.capsules import frozen, interpreter
+from operonsi.graphs import bindings
+from operonsi.libraries import install_library, uninstall_library
 from library_fixtures import counter_entry, counting_wheel, ledger_dependency, legacy_wheel
-from test_analysis_surfaces import analysts
+from test_analysis_surfaces import _build as build_files, analysts
 from test_fixed_library_package import make_package
 from test_frozen import canonical, repack
 from test_library_graph_binding import RAW, _graph, ws
@@ -38,7 +38,8 @@ def _install(ws, release="2.0.0", *, incomplete=False, **changes):
 
 
 def _build(ws, release="2.0.0"):
-    saved = ws.save(json.dumps(_graph(release)))
+    doc = _graph(release)
+    saved = ws.save(json.dumps(doc), base_revision=ws._current_revision(doc["graph_id"]))
     built = ws.build(saved["revision"], json.dumps(RAW))
     return json.loads((ws.capsules / built["capsule_id"] / "plan.json").read_bytes())
 
@@ -47,7 +48,7 @@ def test_operator_sources_survive_uninstall_between_interfaces(ws, analysts, mon
     _install(ws)
     reader, _ = analysts
     saved = reader.http("save", graph=json.dumps(_graph()))
-    built = reader.cli("build", revision=saved["revision"], inputs=json.dumps(RAW))
+    built = build_files(reader.cli, revision=saved["revision"], inputs=json.dumps(RAW))
     capsule = built["capsule_id"]
     path, = (ws.data / "analysis").glob(f"*/capsules/{capsule}/plan.json")
     raw = path.read_bytes()
@@ -61,7 +62,8 @@ def test_operator_sources_survive_uninstall_between_interfaces(ws, analysts, mon
     monkeypatch.setattr(interpreter, "_run", forbidden)
     plan = json.loads(raw)
     graph, inputs, operators = frozen.verify(plan)
-    assert graph == _graph() and inputs == RAW and frozen.freeze(graph, inputs, operators) == plan
+    assert graph == {**_graph(), "inputs": {"csv": {"type": "text"}}}
+    assert inputs == RAW and frozen.freeze(graph, inputs, operators) == plan
     assert list(operators) == [("prices", "2.0.0", "prices.count")]
     source = operators["prices", "2.0.0", "prices.count"][1]
     assert source.entry == "operators/count.py"
@@ -168,11 +170,12 @@ def test_resigned_inconsistent_source_tree_is_rejected_by_review_and_asset_extra
     target = ws.capsules / modified["capsule_id"] / "plan.json"
     target.parent.mkdir()
     target.write_bytes(canonical(modified).encode())
-    for call in (lambda: ws.preview(modified["capsule_id"]),
-                 lambda: ws.asset_plan({"username": "reader"}, capsule=modified["capsule_id"])):
-        with pytest.raises(analysis.AnalysisError) as failure:
-            call()
-        assert failure.value.code == "invalid_plan"
+    with pytest.raises(analysis.AnalysisError) as failure:
+        ws.preview(modified["capsule_id"])
+    assert failure.value.code == "invalid_plan"
+    with pytest.raises(analysis.AnalysisError) as denied:
+        ws.asset_plan({"username": "reader"}, capsule=modified["capsule_id"])
+    assert denied.value.code == "permission_denied"
     assert not (target.parent / "runs").exists()
 
 

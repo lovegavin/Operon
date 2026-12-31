@@ -3,7 +3,7 @@ import threading
 import time
 from types import SimpleNamespace
 
-from operon.remote.client import HostKeyRequired
+from operonsi.remote.client import HostKeyRequired
 from src.web.remote_service import RemoteManager
 
 

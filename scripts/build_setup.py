@@ -10,7 +10,7 @@ import subprocess
 import zipfile
 
 
-MAGIC = b'OPERON-SETUP-V1'
+MAGIC = b'OPERONSI-SETUP-1'
 
 
 def payload_spec(path):
@@ -18,17 +18,17 @@ def payload_spec(path):
         entries = [e for e in archive.infolist() if not e.is_dir()]
         if len({e.filename.casefold() for e in entries}) != len(entries):
             raise ValueError('Duplicate payload paths')
-        if any(not e.filename.startswith('Operon Studio/') for e in entries):
-            raise ValueError('Expected an Operon Studio release archive')
-        manifest = json.loads(archive.read('Operon Studio/package-manifest.json'))
+        if any(not e.filename.startswith('OperonSI Studio/') for e in entries):
+            raise ValueError('Expected an OperonSI Studio release archive')
+        manifest = json.loads(archive.read('OperonSI Studio/package-manifest.json'))
         if not manifest.get('python_bundled'):
             raise ValueError('Setup requires a Full runtime, never a Lite archive')
-        expected = {'Operon Studio/' + item['path'] for item in manifest['files']}
-        actual = {e.filename for e in entries} - {'Operon Studio/package-manifest.json'}
+        expected = {'OperonSI Studio/' + item['path'] for item in manifest['files']}
+        actual = {e.filename for e in entries} - {'OperonSI Studio/package-manifest.json'}
         if expected != actual:
             raise ValueError('Payload and package manifest differ')
         for item in manifest['files']:
-            entry = archive.getinfo('Operon Studio/' + item['path'])
+            entry = archive.getinfo('OperonSI Studio/' + item['path'])
             with archive.open(entry) as stream:
                 digest = hashlib.file_digest(stream, 'sha256').hexdigest()
             if digest != item['sha256'] or entry.file_size != item['bytes']:
@@ -41,6 +41,8 @@ def payload_spec(path):
 
 
 def append_payload(host, payload, destination):
+    if len(MAGIC) != 16:
+        raise ValueError('The setup footer requires a 16-byte format identifier')
     temporary = destination.with_suffix('.building')
     try:
         with temporary.open('xb') as output:
@@ -71,7 +73,7 @@ def main():
     spec = payload_spec(payload)
     manifest = build / 'payload.json'
     manifest.write_text(json.dumps(spec, indent=2) + '\n', encoding='utf-8')
-    publish = ['dotnet', 'publish', str(root / 'installer/OperonSetup.csproj'), '-c', 'Release',
+    publish = ['dotnet', 'publish', str(root / 'installer/OperonSISetup.csproj'), '-c', 'Release',
                '-p:PayloadManifest=' + str(manifest), '-p:Version=' + spec['version'],
                '-o', str(build / 'host')]
     if os.name != 'nt':
@@ -79,7 +81,7 @@ def main():
     if args.no_restore:
         publish.append('--no-restore')
     subprocess.run(publish, check=True, cwd=root)
-    append_payload(build / 'host/Operon_Setup.exe', payload, output)
+    append_payload(build / 'host/OperonSI_Setup.exe', payload, output)
     with output.open('rb') as source:
         digest = hashlib.file_digest(source, 'sha256').hexdigest()
     output.with_suffix('.exe.sha256').write_text(digest + '  ' + output.name + '\n', encoding='ascii')

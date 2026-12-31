@@ -1,5 +1,5 @@
 from pathlib import Path
-from operon.remote.server import _event_name
+from operonsi.remote.server import _event_name
 
 
 def test_poll_name_for_launcher_event(tmp_path):

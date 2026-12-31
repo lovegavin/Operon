@@ -61,14 +61,14 @@ def resolve_weights(path="", operator="nucleotide_transformer"):
         base = Path(configured).expanduser()
         where = "model_path is %r" % configured
     else:
-        configured = str(os.environ.get("OPERON_NT_WEIGHTS", "")).strip()
+        configured = str(os.environ.get("OPERONSI_NT_WEIGHTS", "")).strip()
         if configured:
             base = Path(configured).expanduser()
-            where = "OPERON_NT_WEIGHTS is %r" % configured
+            where = "OPERONSI_NT_WEIGHTS is %r" % configured
         else:
-            base = Path("~/.cache/operon-weights/NTv2-50M").expanduser()
+            base = Path("~/.cache/operonsi-weights/NTv2-50M").expanduser()
             where = (
-                "neither model_path nor OPERON_NT_WEIGHTS is set, so the default cache %r was used"
+                "neither model_path nor OPERONSI_NT_WEIGHTS is set, so the default cache %r was used"
                 % str(base)
             )
     config = base / "config.json"
@@ -78,7 +78,7 @@ def resolve_weights(path="", operator="nucleotide_transformer"):
             detail = "; %s is a file, not a weights directory" % base.resolve()
         raise ValueError(
             "%s: Nucleotide Transformer weights not found. %s, so the loader looked for %r "
-            "under %r%s. Set model_path (or the OPERON_NT_WEIGHTS environment variable) to the "
+            "under %r%s. Set model_path (or the OPERONSI_NT_WEIGHTS environment variable) to the "
             "directory that holds the model's config.json, for example '/data/weights/NTv2-50M'; "
             "that is a weights directory, not a structure, sequence or alignment input path."
             % (operator, where, str(config), str(base.resolve()), detail)

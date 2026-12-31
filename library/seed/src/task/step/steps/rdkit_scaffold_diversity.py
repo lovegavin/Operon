@@ -47,7 +47,7 @@ def diversity_rows(molecules) -> list[dict]:
 class RdkitScaffoldDiversityStep(Step):
     """Counts how many distinct Murcko scaffolds a SMILES collection contains."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "rdkit_scaffold_diversity.RdkitScaffoldDiversityStep.parameters.json"
 
     definition = {

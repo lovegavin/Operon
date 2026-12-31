@@ -10,7 +10,7 @@ import types
 
 import pytest
 
-from operon.remote import server
+from operonsi.remote import server
 
 
 def test_snapshot_methods_get_the_long_read_window():

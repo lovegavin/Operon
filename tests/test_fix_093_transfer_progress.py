@@ -14,7 +14,7 @@ import time
 
 import pytest
 
-from operon import environment_install
+from operonsi import environment_install
 
 
 class Log:
@@ -51,7 +51,7 @@ def test_activity_signature_reports_a_missing_path(tmp_path):
 
 
 def test_pip_runs_get_a_private_temp_and_a_shared_cache(tmp_path, monkeypatch):
-    monkeypatch.setenv('OPERON_PIP_CACHE_DIR', str(tmp_path / 'shared-cache'))
+    monkeypatch.setenv('OPERONSI_PIP_CACHE_DIR', str(tmp_path / 'shared-cache'))
     env, watched, scratch = environment_install._pip_progress_environment(
         [sys.executable, '-m', 'pip', 'install', 'setuptools'], {'TEMP': str(tmp_path)})
     assert scratch is watched[0]
@@ -111,7 +111,7 @@ def test_the_transfer_window_tolerates_a_slow_cuda_download() -> None:
     assert environment_install.TRANSFER_STALL_SECONDS >= 600
 
 def test_the_wheel_cache_is_shared_between_environments(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv('OPERON_PIP_CACHE_DIR', str(tmp_path / 'cache'))
+    monkeypatch.setenv('OPERONSI_PIP_CACHE_DIR', str(tmp_path / 'cache'))
     env, watched, scratch = environment_install._pip_progress_environment(
         ['python', '-m', 'pip', 'install', 'torch==2.3.1'], None)
     assert env['PIP_CACHE_DIR'] == str(tmp_path / 'cache')

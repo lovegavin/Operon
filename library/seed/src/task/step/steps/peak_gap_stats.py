@@ -21,7 +21,7 @@ _NAMES = [
 
 
 class PeakGapStatsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "peak_gap_stats.PeakGapStatsStep.parameters.json"
 
     definition = {

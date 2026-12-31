@@ -7,12 +7,12 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from operon import command_tasks
-from operon.accounts import Accounts, DEPLOY_ASSETS
-from operon.assets import blob_store
-from operon.assets.inspection import reference, saved_match
-from operon.libraries import fetch_library_assets, verify_library_assets
-from operon.receipts import ReceiptStore
+from operonsi import command_tasks
+from operonsi.accounts import Accounts, DEPLOY_ASSETS
+from operonsi.assets import blob_store
+from operonsi.assets.inspection import reference, saved_match
+from operonsi.libraries import fetch_library_assets, verify_library_assets
+from operonsi.receipts import ReceiptStore
 from sales_library import FILES, NAME, RUNTIME, asset_bytes
 from scripts.build_operator_runtime import FILENAME
 from test_asset_install_cli import local_mirror

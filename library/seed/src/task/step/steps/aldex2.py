@@ -26,7 +26,7 @@ _CORRECTIONS = ("fdr", "bonferroni", "holm", "hommel", "fdr_by")
 
 
 class Aldex2Step(Step):
-    provider = 'operon-microbiome'
+    provider = 'operonsi-microbiome'
     parameters_file = 'aldex2.Aldex2Step.parameters.json'
     definition = {
         'protocol_revision': '1.0',

@@ -12,7 +12,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class TurningPointStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'turning_point.TurningPointStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -65,17 +65,17 @@ class TurningPointStep(Step):
         if n < 4:
             raise StepError("turning_point: too few distinct consecutive values")
         steps = np.diff(values)
-        turning = int(np.count_nonzero(steps[:-1] * steps[1:] < 0.0))
+        turning = int(np.count_nonzero(np.signbit(steps[:-1]) != np.signbit(steps[1:])))
         mean = 2.0 * (n - 2) / 3.0
         variance = (16.0 * n - 29.0) / 90.0
         z = (turning - mean) / np.sqrt(variance)
-        p = float(2.0 * min(stats.norm.cdf(z), 1.0 - stats.norm.cdf(z)))
+        p = float(2.0 * stats.norm.sf(abs(z)))
         ctx[out_name] = make_form(
             np.asarray([[z, turning, p, n]], dtype=np.float64),
             ["test", "value"],
             {"test": {"turning_point": 0},
              "value": {"statistic": 0, "turning_points": 1, "p_value": 2, "n": 3}},
-            {"method": "turning_point"},
+            {"method": "turning_point"}, dtype=np.float64,
         )
         self._export = {"statistic": float(z), "turning_points": turning,
                         "p_value": p, "n": n}

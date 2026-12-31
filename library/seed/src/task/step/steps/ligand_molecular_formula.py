@@ -13,7 +13,7 @@ _STATISTICS = ELEMENTS + ("other", "heavy_atoms", "total_atoms", "formal_charge"
 
 
 class LigandMolecularFormulaStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     """Hill-formula strings plus element counts for small molecules."""
     parameters_file = "ligand_molecular_formula.LigandMolecularFormulaStep.parameters.json"
     definition = {

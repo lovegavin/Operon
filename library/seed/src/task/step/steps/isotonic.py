@@ -13,7 +13,7 @@ _STATISTICS = ["x", "y", "fitted", "residual"]
 
 
 class IsotonicStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Fit a monotone (increasing or decreasing) least-squares curve."""
     parameters_file = 'isotonic.IsotonicStep.parameters.json'
     definition = {

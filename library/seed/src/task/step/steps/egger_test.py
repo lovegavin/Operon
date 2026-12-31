@@ -17,7 +17,7 @@ _NAMES = [
 
 
 class EggerTestStep(Step):
-    provider = 'operon-genetics'
+    provider = 'operonsi-genetics'
     parameters_file = 'egger_test.EggerTestStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

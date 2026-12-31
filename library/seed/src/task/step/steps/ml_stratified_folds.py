@@ -10,7 +10,7 @@ from src.task.step.steps._ml_utils import label_vector, stratified_folds
 
 class MlStratifiedFoldsStep(Step):
     """Assign samples to stratified folds."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'ml_stratified_folds.parameters.json'
     definition = {
         'protocol_revision': '1.0',

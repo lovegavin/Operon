@@ -5,7 +5,7 @@ import json
 import httpx
 import pytest
 
-from operon.root_remote import RemoteAdapter
+from operonsi.root_remote import RemoteAdapter
 from test_analysis_http_mcp import gateway
 from test_codex_mcp_live import _codex, _payload, native_client
 

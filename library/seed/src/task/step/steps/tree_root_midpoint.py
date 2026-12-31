@@ -19,7 +19,7 @@ from ._tree_ops_utils import (
 
 
 class TreeRootMidpointStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "tree_root_midpoint.parameters.json"
     definition = {
         'protocol_revision': '1.0',

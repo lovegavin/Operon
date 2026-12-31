@@ -1,7 +1,7 @@
-"""Keep the packaged Operon-verify 5.12.25 backend alive across tool jobs.
+"""Keep the packaged OperonSI-verify 5.12.25 backend alive across tool jobs.
 
 Spawns desktop_server with a pipe on stdin (its host channel), waits for
-OPERON_READY, then stays in this process forever so the tool job never ends
+OPERONSI_READY, then stays in this process forever so the tool job never ends
 and the harness never tears the server down. Restarts the child if it dies.
 """
 import json
@@ -11,12 +11,12 @@ import time
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(r"D:/Operon Studio/Operon-verify")
+ROOT = Path(r"D:/OperonSI Studio/OperonSI-verify")
 CURRENT = ROOT / "current"
 SERVER = CURRENT / "scripts" / "desktop_server.py"
 PY = CURRENT / "runtime" / "python" / "python.exe"
-LOG = Path(r"D:/Operon Studio/Operon/workspace/tmp/verify-backend-525.log")
-TOKEN = Path(r"D:/Operon Studio/Operon/workspace/tmp/verify-token.txt")
+LOG = Path(r"D:/OperonSI Studio/OperonSI/workspace/tmp/verify-backend-525.log")
+TOKEN = Path(r"D:/OperonSI Studio/OperonSI/workspace/tmp/verify-token.txt")
 PORT = 49612
 
 
@@ -24,11 +24,11 @@ def environment() -> dict:
     env = dict(__import__("os").environ)
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
-    env["OPERON_MAMBA"] = r"D:/Operon Studio/Operon/workspace/tmp/bin/micromamba.exe"
-    env["OPERON_CONDA_CHANNELS"] = "conda-forge,bioconda"
-    scratch = Path(r"D:/Operon Studio/Operon/workspace/tmp/verify-scratch")
-    cache = Path(r"D:/Operon Studio/Operon/workspace/tmp/verify-cache")
-    mamba = Path(r"D:/Operon Studio/Operon/workspace/tmp/mamba-cache/pkgs")
+    env["OPERONSI_MAMBA"] = r"D:/OperonSI Studio/OperonSI/workspace/tmp/bin/micromamba.exe"
+    env["OPERONSI_CONDA_CHANNELS"] = "conda-forge,bioconda"
+    scratch = Path(r"D:/OperonSI Studio/OperonSI/workspace/tmp/verify-scratch")
+    cache = Path(r"D:/OperonSI Studio/OperonSI/workspace/tmp/verify-cache")
+    mamba = Path(r"D:/OperonSI Studio/OperonSI/workspace/tmp/mamba-cache/pkgs")
     scratch.mkdir(parents=True, exist_ok=True)
     cache.mkdir(parents=True, exist_ok=True)
     mamba.mkdir(parents=True, exist_ok=True)
@@ -37,7 +37,7 @@ def environment() -> dict:
     env["XDG_CACHE_HOME"] = str(cache)
     env["MPLCONFIGDIR"] = str(cache)
     env["TORCH_HOME"] = str(cache)
-    env["OPERON_MAMBA_CACHE"] = str(mamba.parent)
+    env["OPERONSI_MAMBA_CACHE"] = str(mamba.parent)
     return env
 
 

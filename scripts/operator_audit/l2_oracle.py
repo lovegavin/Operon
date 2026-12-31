@@ -330,7 +330,7 @@ def main():
             result = {"pass": False, "error": f"{type(exc).__name__}: {exc}"}
         results[operator_id] = result
         print(operator_id, result)
-    version = os.environ.get("OPERON_AUDIT_VERSION", "7.0.7")
+    version = os.environ.get("OPERONSI_AUDIT_VERSION", "7.0.7")
     out_dir = ROOT / "verification" / f"operator-audit-{version}"
     out_dir.mkdir(parents=True, exist_ok=True)
     payload = {"library_version": version, "mode": "independent-oracle",

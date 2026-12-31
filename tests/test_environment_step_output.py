@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from operon import environments
+from operonsi import environments
 from src.core.forms import Form
 
 

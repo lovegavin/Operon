@@ -7,8 +7,8 @@ import math
 
 import pytest
 
-from operon.capsules import interpreter, validation
-from operon.libraries.manifest import operator_declaration
+from operonsi.capsules import interpreter, validation
+from operonsi.libraries.manifest import operator_declaration
 from runtime_assets import install
 from scripts import build_association_library as library
 from scripts.check_form_info import check_writes
@@ -117,7 +117,7 @@ def prepare(name, root, *, reviewed=True):
     assert raw == library.source(name)
     pair = meta, raw.decode()
     if reviewed:
-        interpreter.check_trusted({("operon-association", "1.0.0", "association." + name): pair})
+        interpreter.check_trusted({("operonsi-association", "1.0.0", "association." + name): pair})
     data = root / "data"
     data.mkdir()
     receipt = install(data)

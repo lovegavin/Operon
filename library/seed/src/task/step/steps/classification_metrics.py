@@ -9,7 +9,7 @@ from src.task.step.base import Step
 
 
 class ClassificationMetricsStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """ROC AUC, PR AUC, accuracy, F1 and MCC for binary labels."""
     parameters_file = 'classification_metrics.ClassificationMetricsStep.parameters.json'
     definition = {

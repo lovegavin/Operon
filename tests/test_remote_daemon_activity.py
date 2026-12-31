@@ -2,7 +2,7 @@
 import threading
 from types import SimpleNamespace
 
-from operon.remote.server import RemoteService
+from operonsi.remote.server import RemoteService
 
 
 def service(jobs):

@@ -61,7 +61,7 @@ def fold_sequence(model, sequence: str, *, num_steps: int) -> tuple[object, Path
 
 
 class Esm3FoldStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "esm3_fold.Esm3FoldStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

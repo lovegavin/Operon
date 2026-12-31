@@ -7,10 +7,10 @@ import threading
 from fastapi.testclient import TestClient
 import pytest
 
-from operon.headless import create_headless_app
-from operon.storage import BrowseLimits, StorageError
-from operon.storage.configuration import PROFILE_OWNER, configured_mounts
-from operon.storage.dispatch import StorageDispatch
+from operonsi.headless import create_headless_app
+from operonsi.storage import BrowseLimits, StorageError
+from operonsi.storage.configuration import PROFILE_OWNER, configured_mounts
+from operonsi.storage.dispatch import StorageDispatch
 from src.web.service import Settings
 
 
@@ -27,14 +27,14 @@ def make_app(tmp_path, *, mount=True):
     (tmp_path / 'unconfigured.txt').write_text('not an implicit storage root')
     if mount:
         (data / 'storage-mounts.json').write_text(json.dumps({
-            'format': 'operon.storage-mounts', 'schema_version': 1,
+            'format': 'operonsi.storage-mounts', 'schema_version': 1,
             'mounts': [{'kind': 'local', 'storage_id': 'allowed', 'root': str(content),
                         'principals': [PROFILE_OWNER]}]}), encoding='utf-8')
     return create_headless_app(Settings(tmp_path, data, tmp_path / 'no-ui', testing=True, code_root=ROOT))
 
 
 def connect(client, app, name='Storage test', scopes=None):
-    response = client.post('/api/agent/connect', headers={'X-Operon-Bridge': app.state.bridge.secret},
+    response = client.post('/api/agent/connect', headers={'X-OperonSI-Bridge': app.state.bridge.secret},
                            json={'name': name, 'scopes': ['context'] if scopes is None else scopes})
     assert response.status_code == 200
     return {'Authorization': 'Bearer ' + response.json()['token']}
@@ -122,11 +122,11 @@ def test_ui_session_close_only_closes_its_namespace_and_revoke_closes_connection
         headers = connect(client, app)
         for session in ('one', 'two'):
             response = client.post('/api/v1/storage/browse',
-                                   headers={**headers, 'X-Operon-Storage-Session': session},
+                                   headers={**headers, 'X-OperonSI-Storage-Session': session},
                                    json={'storage_id': 'allowed', 'page_size': 1})
             assert response.status_code == 200
         closed = client.post('/api/v1/storage/browse/close',
-                             headers={**headers, 'X-Operon-Storage-Session': 'one'})
+                             headers={**headers, 'X-OperonSI-Storage-Session': 'one'})
         assert closed.json() == {'closed': 1}
         assert app.state.application.storage.status()['browse_handles'] == 1
         records = client.get('/api/agent/connections', headers=headers).json()
@@ -186,7 +186,7 @@ def test_storage_dispatch_bounds_before_submission_and_reserves_cancel_lane():
 
 
 def test_cli_storage_uses_read_scope_bounded_pages_and_closes_cursor(tmp_path, monkeypatch):
-    from operon import cli
+    from operonsi import cli
     calls, instances = [], []
     class Client:
         def __init__(self, *args, **kwargs):
@@ -211,7 +211,7 @@ def test_cli_storage_uses_read_scope_bounded_pages_and_closes_cursor(tmp_path, m
 
 
 def test_cli_rejects_invalid_storage_request_before_connecting(tmp_path, monkeypatch):
-    from operon import cli
+    from operonsi import cli
     monkeypatch.setattr(cli, 'Client', lambda *a, **k: pytest.fail('Invalid request started a client'))
     args = cli.parser().parse_args(['--workspace', str(tmp_path), 'storage', 'browse', 'configured', '--page-size', '1001'])
     with pytest.raises(ValueError):

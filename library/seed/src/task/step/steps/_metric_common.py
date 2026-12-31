@@ -7,9 +7,10 @@ from src.core import StepError
 
 
 def _column(form, sample_dim, value_dim, column_name, label, dtype):
+    form.validate()
     if form.data.ndim != 2:
         raise StepError(f"{label}: input must be 2D")
-    if sample_dim not in form.dims or value_dim not in form.dims:
+    if sample_dim == value_dim or sample_dim not in form.dims or value_dim not in form.dims:
         raise StepError(f"{label}: expected dims {sample_dim!r}, {value_dim!r}, got {form.dims}")
     labels = form.labels[value_dim]
     if column_name not in labels:
@@ -26,17 +27,33 @@ def _column(form, sample_dim, value_dim, column_name, label, dtype):
 def label_series(form, sample_dim, label_dim, label_name, label):
     samples, raw = _column(form, sample_dim, label_dim, label_name, label, object)
     enc = form.info.get("encoders", {}).get(label_dim, {}).get(label_name)
+    marker = form.info.get("missing_code")
     out = []
     for value in raw:
-        try:
-            numeric = float(value)
-        except (TypeError, ValueError):
-            out.append(str(value))
+        if value is None or value == marker:
+            out.append(None)
             continue
-        if enc is not None and np.isfinite(numeric):
-            out.append(str(enc.inverse.get(int(round(numeric)), numeric)))
+        if isinstance(value, (int, np.integer)):
+            number = int(value)
         else:
-            out.append(str(int(round(numeric))) if np.isfinite(numeric) else None)
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                if enc is not None:
+                    raise StepError(f"{label}: nonnumeric encoded class code")
+                out.append(str(value))
+                continue
+            if np.isnan(number):
+                out.append(None)
+                continue
+            if not np.isfinite(number):
+                raise StepError(f"{label}: expected finite class codes")
+        if enc is None:
+            out.append(str(int(number)) if number == int(number) else str(number))
+        elif number != int(number) or int(number) not in getattr(enc, "inverse", {}):
+            raise StepError(f"{label}: invalid encoded class code {number!r}")
+        else:
+            out.append(str(enc.inverse[int(number)]))
     return samples, out
 
 

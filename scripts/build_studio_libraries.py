@@ -12,17 +12,17 @@ import tempfile
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from operonsi.libraries import official
+from operonsi.libraries.package import file_sha256, wheel_filename
 from scripts import (
     build_agreement_library, build_alignment_library, build_annotation_library, build_association_library,
-    build_binomial_library, build_calibration_library, build_classification_library,
+    build_binomial_library, build_bivariate_library, build_calibration_library, build_classification_library,
     build_diagnostics_library, build_forecast_library, build_glm_library, build_grayscale_library, build_influence_library,
     build_matrix_library,
     build_official_library, build_operator_runtime, build_partial_library, build_partition_library,
     build_posthoc_library, build_probability_library, build_similarity_library, build_spatial_library,
     build_statistics_library, build_twosample_library,
 )
-from scripts.build_portable import digest, publish_table_files
-from scripts.build_windows_setup import build_table_wheel
 from scripts.verify_operator_assets import inventory
 
 BUILDERS = (
@@ -31,8 +31,16 @@ BUILDERS = (
     build_association_library, build_diagnostics_library, build_agreement_library, build_calibration_library,
     build_grayscale_library, build_similarity_library, build_partial_library, build_probability_library,
     build_posthoc_library, build_binomial_library, build_alignment_library, build_annotation_library,
-    build_glm_library, build_forecast_library,
+    build_glm_library, build_forecast_library, build_bivariate_library,
 )
+
+
+def builder_wheel(builder) -> str:
+    name, version = builder.LIBRARY["name"], builder.LIBRARY["version"]
+    filename = wheel_filename(name, version)
+    if official.identity(filename) != (name, version):
+        raise ValueError("Unexpected official library identity")
+    return filename
 
 
 def build(runtime: Path, out: Path) -> dict:
@@ -40,22 +48,27 @@ def build(runtime: Path, out: Path) -> dict:
         raise FileExistsError(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as temporary:
-        scratch = Path(temporary)
-        stage = scratch / "release"
+        stage = Path(temporary) / "release"
         stage.mkdir()
+        expected = {builder_wheel(builder): builder for builder in BUILDERS}
+        if len(expected) != len(BUILDERS):
+            raise ValueError("Conflicting library wheels")
         build_operator_runtime.publish(runtime, stage)
-        publish_table_files(stage, build_table_wheel(scratch))
-        for builder in BUILDERS:
-            wheel = builder.build(stage)
-            build_official_library.inspect_wheel(wheel, index=None)
-        if len(list(stage.glob("*.whl"))) != len(BUILDERS) + 1:
-            raise ValueError("Missing or conflicting library wheels")
-        inventory(stage)
-        files = {p.name: {"sha256": digest(p), "bytes": p.stat().st_size} for p in sorted(stage.iterdir())}
-        sums = "".join(f"{v['sha256']}  {name}\n" for name, v in files.items())
+        for name, builder in expected.items():
+            if builder.build(stage) != stage / name:
+                raise ValueError("Unexpected library wheel path")
+        files = sorted(stage.iterdir())
+        if ({p.name for p in files} != expected.keys() | {build_operator_runtime.FILENAME}
+                or any(p.is_symlink() or not p.is_file() for p in files)):
+            raise ValueError("Missing or unexpected library files")
+        reviewed = inventory(stage)
+        if any(official.identity(row["wheel"]) != key[:2] for key, row in reviewed.items()):
+            raise ValueError("Wheel name differs from library identity")
+        manifest = {p.name: {"sha256": file_sha256(p), "bytes": p.stat().st_size} for p in files}
+        sums = "".join(f"{v['sha256']}  {name}\n" for name, v in manifest.items())
         (stage / "SHA256SUMS.txt").write_bytes(sums.encode("utf-8"))
         stage.rename(out)
-    return files
+    return manifest
 
 
 if __name__ == "__main__":

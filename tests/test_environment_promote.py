@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from operon import environment_install
+from operonsi import environment_install
 
 
 def test_rewrite_shebangs_points_scripts_at_the_promoted_tree(tmp_path: Path) -> None:

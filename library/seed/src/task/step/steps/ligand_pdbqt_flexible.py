@@ -154,7 +154,7 @@ def prepare_flexible(smiles: str, *, seed: int = 0, optimize: bool = True):
 
 
 class LigandPdbqtFlexibleStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "ligand_pdbqt_flexible.LigandPdbqtFlexibleStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

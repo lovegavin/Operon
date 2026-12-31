@@ -183,7 +183,7 @@ def run_designer(params: dict, structure: Path, weights: Path | None) -> tuple[s
     if not runner.is_file():
         raise StepError("proteinmpnn_perplexity: the repository has no protein_mpnn_run.py at '{}'".format(repo))
     timeout = int(params.get("timeout", 1800))
-    out_dir = Path(tempfile.mkdtemp(prefix="operon-mpnn-perplexity-"))
+    out_dir = Path(tempfile.mkdtemp(prefix="operonsi-mpnn-perplexity-"))
     try:
         fasta = out_dir / "native.fa"
         command = designer_command(params, structure, out_dir, weights, fasta)
@@ -235,7 +235,7 @@ def run_designer(params: dict, structure: Path, weights: Path | None) -> tuple[s
 class ProteinmpnnPerplexityStep(Step):
     """Per-position ProteinMPNN perplexity from conditional amino-acid probabilities."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "proteinmpnn_perplexity.ProteinmpnnPerplexityStep.parameters.json"
 
     definition = {

@@ -25,7 +25,7 @@ from ._ext_common import (
 
 
 class RemoveBatchEffectStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'remove_batch_effect.RemoveBatchEffectStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

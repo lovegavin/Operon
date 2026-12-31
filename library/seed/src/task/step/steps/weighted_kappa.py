@@ -7,12 +7,13 @@ from scipy import stats
 from src.core import StepError
 from src.task.context import Context
 from src.task.step.base import Step
-from ._ext_common import reorder, require_dims
+from ._ext_common import require_dims
+from ._observed_values import observed_matrix
 from ._stats20_common import scalar_form
 
 
 class WeightedKappaStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'weighted_kappa.WeightedKappaStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -55,7 +56,7 @@ class WeightedKappaStep(Step):
         require_dims(form, subject_dim, rater_dim, label="weighted_kappa")
         if weighting not in ("linear", "quadratic"):
             raise StepError("weighted_kappa: weights must be 'linear' or 'quadratic'")
-        data = reorder(form, subject_dim, rater_dim)
+        data = observed_matrix(form, subject_dim, rater_dim, "weighted_kappa")
         if data.shape[1] != 2:
             raise StepError(
                 f"weighted_kappa: expected exactly two raters, got {data.shape[1]}")

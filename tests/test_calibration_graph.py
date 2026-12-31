@@ -42,7 +42,7 @@ def test_tied_groups_after_uninstall(workspace, tmp_path, record_property):
     graph, raw = graph_and_inputs("ties")
     terms = ("sample_key", "probability", "info.missing_code", "样本标识", "sample ID")
     record_property("calibration_graph", frozen_replay(
-        workspace, tmp_path, library, graph, raw, graph, _check(graph, "ties"), terms, "OPERON_CALIBRATION_EXPORT"))
+        workspace, tmp_path, library, graph, raw, graph, _check(graph, "ties"), terms, "OPERONSI_CALIBRATION_EXPORT"))
 
 
 @pytest.mark.usefixtures("provisioned")
@@ -54,8 +54,8 @@ def test_calibration_interfaces(analysts, official, tmp_path, record_property):
         analysts, official, tmp_path, library, graph, raw, _check(graph, "missing")))
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_CALIBRATION_PEER"), reason="Requires a pinned opposite-system export")
+@pytest.mark.skipif(not os.getenv("OPERONSI_CALIBRATION_PEER"), reason="Requires a pinned opposite-system export")
 def test_calibration_peer(tmp_path, record_property):
     graph, raw = graph_and_inputs("ties")
     record_property("calibration_peer", cross_system(
-        tmp_path, "OPERON_CALIBRATION_PEER", library, graph, raw, _check(graph, "ties")))
+        tmp_path, "OPERONSI_CALIBRATION_PEER", library, graph, raw, _check(graph, "ties")))

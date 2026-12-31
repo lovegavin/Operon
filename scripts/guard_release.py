@@ -64,7 +64,7 @@ def native_setup():
     if not root.is_dir():
         return "native installer suite missing: tests/native_setup"
     result = subprocess.run([dotnet, "run", "--project", "tests/native_setup", "-c", "Release",
-                             "--", "/tmp/operon-guard-native"], cwd=ROOT, capture_output=True, text=True)
+                             "--", "/tmp/operonsi-guard-native"], cwd=ROOT, capture_output=True, text=True)
     if result.returncode != 0:
         return "native installer suite failed: " + (result.stdout + result.stderr).strip()[-400:]
     return None

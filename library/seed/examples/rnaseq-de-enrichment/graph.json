@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "rnaseq_de_enrichment",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/rnaseq_de_enrichment",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/rnaseq_de_enrichment",
     "nodes": [
       {
         "id": "counts",
@@ -92,7 +92,7 @@
         "id": "filter_min_1",
         "kind": "operator",
         "operator": "filter_min",
-        "library": "operon-expression",
+        "library": "operonsi-expression",
         "library_version": "1.0.0",
         "title": "低表达过滤",
         "position": {
@@ -112,7 +112,7 @@
         "id": "compare_groups_2",
         "kind": "operator",
         "operator": "compare_groups",
-        "library": "operon-expression",
+        "library": "operonsi-expression",
         "library_version": "1.0.0",
         "title": "Group comparison",
         "position": {
@@ -137,7 +137,7 @@
         "id": "volcano_3",
         "kind": "operator",
         "operator": "volcano",
-        "library": "operon-plots",
+        "library": "operonsi-plots",
         "library_version": "1.0.0",
         "title": "Volcano",
         "position": {
@@ -166,7 +166,7 @@
         "id": "ma_plot_4",
         "kind": "operator",
         "operator": "ma_plot",
-        "library": "operon-plots",
+        "library": "operonsi-plots",
         "library_version": "1.0.0",
         "title": "MA plot",
         "position": {
@@ -196,7 +196,7 @@
         "id": "gsea_5",
         "kind": "operator",
         "operator": "gsea",
-        "library": "operon-expression",
+        "library": "operonsi-expression",
         "library_version": "1.0.0",
         "title": "Preranked GSEA",
         "position": {
@@ -223,7 +223,7 @@
         "id": "enrichment_plot_6",
         "kind": "operator",
         "operator": "enrichment_plot",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "enrichment_plot",
         "position": {
@@ -247,7 +247,7 @@
         "id": "describe_7",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {

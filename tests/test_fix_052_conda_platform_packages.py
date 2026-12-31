@@ -1,7 +1,7 @@
 """FIX-052: linux-only conda packages must not fail a Windows environment."""
 import json
 
-from operon import environment_install as ei
+from operonsi import environment_install as ei
 
 SOLVE_ERROR = """  Pinned packages:
   - python=3.11
@@ -52,16 +52,16 @@ def test_install_retries_without_the_platform_only_package(tmp_path, monkeypatch
     assert len(calls) == 2
     assert "swig>=4.1" in calls[1]
     assert all("fpocket" not in str(item) for item in calls[1])
-    assert json.loads((staging / ".operon-conda-skipped.json").read_text()) == ["fpocket>=3.1"]
+    assert json.loads((staging / ".operonsi-conda-skipped.json").read_text()) == ["fpocket>=3.1"]
 
 
 def test_skipped_conda_package_is_optional_not_missing(tmp_path):
     """A package skipped for this platform must not keep the env incomplete."""
-    import operon.environment_install as ei
+    import operonsi.environment_install as ei
 
     env = tmp_path / "env"
     env.mkdir()
-    (env / ".operon-conda-skipped.json").write_text(json.dumps(["fpocket>=3.1"]), encoding="utf-8")
+    (env / ".operonsi-conda-skipped.json").write_text(json.dumps(["fpocket>=3.1"]), encoding="utf-8")
     entry = {"requirements": [], "conda_packages": ["fpocket>=3.1"],
              "imports": [], "binaries": [], "best_effort": []}
 

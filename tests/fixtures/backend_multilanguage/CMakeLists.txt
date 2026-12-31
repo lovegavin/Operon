@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(operon_multilanguage_fixture LANGUAGES C)
+project(operonsi_multilanguage_fixture LANGUAGES C)
 
 add_executable(numeric_transform numeric_transform.c)
 target_compile_features(numeric_transform PRIVATE c_std_11)

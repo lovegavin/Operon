@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 
-from operon.libraries import official
+from operonsi.libraries import official
 
 
 def _text(zh, en):
@@ -15,40 +15,39 @@ def _text(zh, en):
 
 
 LEGACY_IDS = {
-    "operon-library-main": _text("主库", "Main library"),
-    "operon-library": _text("独立库", "Independent library"),
-    "operon-library-fork1": _text("分支库", "Fork"),
-    "Operon-Library": _text("跨平台分发包", "Platform packages"),
-    "operon_builtin_library": _text("内置库", "Built-in library"),
+    "operonsi-library-main": _text("主库", "Main library"),
+    "operonsi-library": _text("独立库", "Independent library"),
+    "operonsi-library-fork1": _text("分支库", "Fork"),
+    "OperonSI-Library": _text("跨平台分发包", "Platform packages"),
+    "operonsi_builtin_library": _text("内置库", "Built-in library"),
     "BioPipe-Library": _text("早期跨平台包", "Earlier platform packages"),
     "biopipe_builtin_library": _text("早期内置库", "Earlier built-in library"),
 }
 GROUPS = [
     (_text("数据读写与整理", "Data preparation"), {
-        "operon-seed": _text("基础读写与转换", "Input, output and transforms"),
-        "tables": _text("表格分析", "Tables"),
-        "operon-matrix": _text("矩阵运算", "Matrix operations"),
-        "operon-partition": _text("数据划分", "Partitioning"),
+        "operonsi-seed": _text("基础读写与转换", "Input, output and transforms"),
+        "operonsi-matrix": _text("矩阵运算", "Matrix operations"),
+        "operonsi-partition": _text("数据划分", "Partitioning"),
     }),
     (_text("统计与推断", "Statistics and inference"), {
-        "operon-statistics": _text("统计分析", "Statistics"),
-        "operon-association": _text("关联分析", "Association"),
-        "operon-twosample": _text("双样本检验", "Two-sample tests"),
-        "operon-analysis": _text("比较与推断", "Comparison and inference"),
+        "operonsi-statistics": _text("统计分析", "Statistics"),
+        "operonsi-association": _text("关联分析", "Association"),
+        "operonsi-twosample": _text("双样本检验", "Two-sample tests"),
+        "operonsi-analysis": _text("比较与推断", "Comparison and inference"),
     }),
     (_text("建模与评估", "Modeling and evaluation"), {
-        "operon-classification": _text("分类评估", "Classification"),
-        "operon-influence": _text("影响诊断", "Influence diagnostics"),
-        "operon-modeling": _text("模型诊断与预测", "Model diagnostics and forecasting"),
+        "operonsi-classification": _text("分类评估", "Classification"),
+        "operonsi-influence": _text("影响诊断", "Influence diagnostics"),
+        "operonsi-modeling": _text("模型诊断与预测", "Model diagnostics and forecasting"),
     }),
     (_text("空间分析", "Spatial analysis"), {
-        "operon-spatial": _text("空间数据处理", "Spatial data processing"),
+        "operonsi-spatial": _text("空间数据处理", "Spatial data processing"),
     }),
     (_text("早期格式归档", "Legacy formats"), LEGACY_IDS),
 ]
 LEGACY = re.compile(
     r"([A-Za-z0-9_-]+?)-v?([0-9]+(?:\.[0-9]+){2,3})"
-    r"(?:-py3-none-any\.whl|(?:-Windows|-Linux)?\.(?:operon|biopipe)-library\.zip|-source\.zip)"
+    r"(?:-py3-none-any\.whl|(?:-Windows|-Linux)?\.(?:operonsi|biopipe)-library\.zip|-source\.zip)"
 )
 ARCHIVE = _text("历史原件", "Original archive")
 MAINTENANCE = _text("每项资产提供多个官方下载源，移除本地路径", "Multiple official sources per asset, local paths removed")
@@ -68,6 +67,10 @@ def _archives(client):
             for asset in release["assets"]:
                 name = asset["name"]
                 if "library" not in name.lower() or not name.endswith((".whl", ".zip")):
+                    continue
+                # Historical packages keep their original identity outside the current store.
+                if name.startswith(("operon_table_library-", "operonsi_table_library-",
+                                    "operon_library-", "operonsi_library-operonsi-tables-")):
                     continue
                 if official.WHEEL.fullmatch(name):
                     key = official.identity(name)
@@ -116,6 +119,8 @@ def build(client, folder, report, pin, commit, previous=None):
 
     def insert(key, item, change):
         identifier, version = key
+        if item["tag"] == official.TAG and official.identity(item["name"]) != key:
+            raise ValueError("Invalid official package identity")
         releases = versions.setdefault(identifier, {})
         if version in releases and item["tag"] == official.TAG:
             raise ValueError("A library version cannot be republished")

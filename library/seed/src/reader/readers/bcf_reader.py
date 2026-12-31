@@ -15,7 +15,7 @@ from src.reader.readers._table_common import table_form
 
 
 class BcfReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """BCF variant reader; exposes position, quality and allele/sample counts."""
     parameters_file = 'bcf_reader.BcfReader.parameters.json'
     definition = {

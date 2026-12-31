@@ -2,10 +2,10 @@
 # Durable fetch loop for the seed asset plan (keeps resuming from state).
 set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-DEST="${1:-D:/OperonAssets}"
+DEST="${1:-D:/OperonSIAssets}"
 LOG="$DEST/fetch.log"
 CONC="${FETCH_CONCURRENCY:-32}"
-export OPERON_FETCH_SKIP_HOSTS="${OPERON_FETCH_SKIP_HOSTS:-}"
+export OPERONSI_FETCH_SKIP_HOSTS="${OPERONSI_FETCH_SKIP_HOSTS:-}"
 mkdir -p "$DEST"
 cd "$REPO"
 GUARD=${GUARD_GB:-30}
@@ -22,8 +22,8 @@ EOF
     continue
   fi
   python scripts/fetch_coverage.py >> "$LOG" 2>&1
-  echo "=== attempt $attempt $(date -u +%FT%TZ) concurrency $CONC subranges ${OPERON_FETCH_SUBRANGES:-4} free ${free_gb}GB ===" >> "$LOG"
-  python -m operon.root_cli --root C:/OperonTrial/root-gw54 --json \
+  echo "=== attempt $attempt $(date -u +%FT%TZ) concurrency $CONC subranges ${OPERONSI_FETCH_SUBRANGES:-4} free ${free_gb}GB ===" >> "$LOG"
+  python -m operonsi.root_cli --root C:/OperonSITrial/root-gw54 --json \
     library-installer fetch-assets --dest "$DEST" --concurrency "$CONC" >> "$LOG" 2>&1
   sleep 20
 done

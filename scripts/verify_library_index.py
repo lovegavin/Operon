@@ -18,7 +18,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-INDEX_FORMAT = "operon-library-index/1"
+INDEX_FORMAT = "operonsi-library-index/1"
 ASSET_SUFFIX = ".operon-library.zip"
 PLATFORMS = {"windows", "linux", "darwin", "any"}
 SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
@@ -202,7 +202,7 @@ def main(argv: list | None = None) -> int:
     parser.add_argument("--bundle-dir", type=Path, default=None, help="directory holding the real bundle assets")
     parser.add_argument("--annotations", type=Path, default=None, help="repository annotations the index must mirror")
     parser.add_argument("--release", type=Path, default=None, help="library/release.json declaring the minimum application")
-    parser.add_argument("--repository", default="lovegavin/Operon")
+    parser.add_argument("--repository", default="lovegavin/OperonSI")
     parser.add_argument("--json", action="store_true", help="print a machine-readable verdict")
     arguments = parser.parse_args(argv)
 

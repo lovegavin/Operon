@@ -1,4 +1,4 @@
-﻿# Operon working policy
+﻿# OperonSI working policy
 
 The only product and architecture specification is the complete signed protocol set in
 `docs/protocol/`. Read it directly before touching code. It supersedes every deleted

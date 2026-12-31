@@ -1,14 +1,14 @@
 """One distinguishable saved selection per entry, docs/protocol/asset-plan.md."""
 
-from copy import deepcopy
 import json
 import os
 
 import pytest
 
-from operon import analysis, mcp_server, root_modules
-from operon.accounts import Accounts
-from operon.assets import plan, saved
+from operonsi import analysis, mcp_server, root_modules
+from operonsi.accounts import Accounts
+from operonsi.assets import plan, saved
+from runtime_assets import select_links
 from test_analysis_surfaces import analysts
 from test_verify_saved_assets import ref
 
@@ -17,7 +17,7 @@ def selection(accounts, username, *names):
     data = accounts.data_root
     actor, = accounts.list(only=username)
     access = saved.PlanAccess(accounts, actor, saved.local_identity(data.parent, data))
-    document = analysis.Workspace(data, actor).asset_plan(access.creator(), version="1.3.0", names=names)
+    document = analysis.Workspace(data, actor).asset_plan(access.creator(), version="1.4.2", names=names)
     return saved.import_plan(data, document, access)
 
 
@@ -97,14 +97,15 @@ def test_ambiguous_plans_are_not_editable_by_guessing(analysts, tmp_path, action
     backup.parent.mkdir(exist_ok=True)
     original = target.read_bytes()
     backup.write_bytes(original)
-    payload = deepcopy(document)
+    payload = document
     if action == "delete":
         route = "/api/asset-plans/delete"
         body = {"plan_id": document["plan_id"]}
     else:
         route = "/api/asset-plans/save"
         if action == "save":
-            payload["entries"][0]["sources"][0]["path"] = "choice.csv"
+            payload = select_links(document)
+            payload["entries"][1]["sources"][0]["path"] = "choice.csv"
         body = {"plan": payload, "upload": action == "upload"}
     response = alice.client.post(route, headers=headers, json=body)
     assert response.status_code in (409, 422)
@@ -112,21 +113,19 @@ def test_ambiguous_plans_are_not_editable_by_guessing(analysts, tmp_path, action
     assert target.read_bytes() == backup.read_bytes() == original
 
 
-def test_cli_remote_and_studio_agree_after_one_selection_becomes_ambiguous(analysts, tmp_path, record_property):
+def test_cli_and_studio_agree_after_one_selection_becomes_ambiguous(analysts, tmp_path, record_property):
     from contextlib import redirect_stderr, redirect_stdout
     from io import StringIO
 
-    from operon import entry
-    from operon.root_cli import CLIError
-    from test_asset_plan_ownership_v0 import _remote_token, _root_app
+    from operonsi import entry
 
     alice, _ = analysts
-    app = _root_app(tmp_path)
-    token = _remote_token(app, "alice")
-    good = selection(app.accounts, "alice", "table.m49_region")
-    bad = selection(app.accounts, "alice", "table.group")
-    other = selection(app.accounts, "bob", "table.m49_region")
-    data = app.accounts.data_root
+    headers = {"Authorization": "Bearer " + alice.token}
+    data = tmp_path / "data"
+    accounts = Accounts(data, tmp_path / "secrets")
+    good = selection(accounts, "alice", "table.m49_region")
+    bad = selection(accounts, "alice", "table.group")
+    other = selection(accounts, "bob", "table.m49_region")
     original = plan.plan_path(data, bad["plan_id"])
     copy = data / plan.PLAN_DIR / ("legacy-" + bad["plan_id"][:12] + ".json")
     copy.parent.mkdir(exist_ok=True)
@@ -139,25 +138,24 @@ def test_cli_remote_and_studio_agree_after_one_selection_becomes_ambiguous(analy
             code = entry.main(["--root", str(tmp_path), "--json", "--token", alice.token, "asset", "list", "--plans"])
         assert code == 0, err.getvalue()
         cli = json.loads(out.getvalue())["receipt"]["detail"]
-        remote = app._remote_asset_plan_list({"remote_session": token})
-        assert cli.get("plans_incomplete", False) == remote.get("plans_incomplete", False) == partial
-        assert sorted(doc["plan_id"] for doc in remote["plans"]) == sorted(expected)
+        studio = alice.client.get("/api/asset-plans", headers=headers).raise_for_status().json()
+        assert cli.get("plans_incomplete", False) == studio.get("plans_incomplete", False) == partial
+        assert sorted(doc["plan_id"] for doc in studio["plans"]) == sorted(expected)
         assert sorted(doc["plan_id"] for doc in cli["verification_refs"]) == sorted(expected)
-        assert other["plan_id"] not in str([cli, remote])
+        assert other["plan_id"] not in str([cli, studio])
+
+    def rejected(action, **body):
+        denied = alice.client.post("/api/asset-plans/" + action, headers=headers, json=body)
+        assert denied.is_client_error and denied.json()["error"]["code"] == "asset_plan_invalid"
 
     read([good["plan_id"]], True)
-    with pytest.raises(CLIError) as denied:
-        app._remote_asset_plan_delete({"remote_session": token, "plan_id": bad["plan_id"]})
-    assert denied.value.code == "asset_plan_invalid"
-    with pytest.raises(CLIError) as denied:
-        app._remote_asset_plan_save({"remote_session": token, "plan": bad})
-    assert denied.value.code == "asset_plan_invalid"
+    rejected("delete", plan_id=bad["plan_id"])
+    rejected("save", plan=bad)
     assert original.read_bytes() == copy.read_bytes() == raw
     copy.write_bytes(b"{")
     read([good["plan_id"]], True)
-    with pytest.raises(CLIError) as denied:
-        app._remote_asset_plan_delete({"remote_session": token, "plan_id": bad["plan_id"]})
-    assert denied.value.code == "asset_plan_invalid" and original.read_bytes() == raw
+    rejected("delete", plan_id=bad["plan_id"])
+    assert original.read_bytes() == raw
     copy.unlink()
     read([good["plan_id"], bad["plan_id"]], False)
     record_property("plan_restore", json.dumps({"intact": good["plan_id"], "restored": bad["plan_id"]}))
@@ -195,8 +193,8 @@ def test_exclusive_saved_plan_update_rechecks_candidates(analysts, tmp_path, pro
                 yield
 
         monkeypatch.setattr(plan, "_exclusive", add_copy_before_lock)
-    changed = deepcopy(document)
-    changed["entries"][0]["sources"][0]["path"] = "second.csv"
+    changed = select_links(document)
+    changed["entries"][1]["sources"][0]["path"] = "second.csv"
     reply = alice.client.post("/api/asset-plans/save", headers={"Authorization": "Bearer " + alice.token},
                               json={"plan": changed})
     assert reply.status_code == 422 and reply.json()["error"]["code"] == "asset_plan_invalid"
@@ -225,15 +223,15 @@ def test_extract_again_never_guesses_or_creates_a_second_selection(analysts, tmp
         target.rename(old)
         target = old
     else:
-        changed = deepcopy(original)
-        changed["entries"][0]["sources"][0]["path"] = "revised.csv"
+        changed = select_links(original)
+        changed["entries"][1]["sources"][0]["path"] = "revised.csv"
         doc = alice.client.post("/api/asset-plans/save", headers={"Authorization": "Bearer " + alice.token},
                                 json={"plan": changed}).raise_for_status().json()["plan"]
         assert doc["content_sha256"] != original["plan_id"]
     content = target.read_bytes()
     context = {"root": tmp_path, "data": data, "account": "alice", "role": "agent"}
     result = root_modules.handle({"module": "asset", "kind": "resolve", "library": "tables", "save": True,
-                                  "operators": "table.m49_region", "version": "1.3.0"}, context)
+                                  "operators": "table.m49_region", "version": "1.4.2"}, context)
     assert target.read_bytes() == content
     if problem in ("duplicate", "folder-link"):
         assert result.get("code") == "asset_plan_invalid" and "plan" not in result
@@ -260,7 +258,7 @@ def test_store_id_selection_cannot_show_or_remove_a_duplicate(analysts, tmp_path
 
 @pytest.mark.parametrize("problem", ["duplicate", "only-in-other-folder", "unreadable", "linked-directory"])
 def test_read_only_resolution_checks_both_folders(tmp_path, problem):
-    from operon.assets import inspection
+    from operonsi.assets import inspection
     from test_asset_resolver_plan_v0 import _resolved_plan
     from test_analysis_sync_recovery import directory_link
 
@@ -307,7 +305,7 @@ def test_a_short_name_collision_does_not_replace_an_existing_selection(analysts,
     accounts = Accounts(data, tmp_path / "secrets")
     actor, = accounts.list(only="alice")
     access = saved.PlanAccess(accounts, actor, saved.local_identity(tmp_path, data))
-    doc = analysis.Workspace(data, actor).asset_plan(access.creator(), version="1.3.0", names=["table.group"])
+    doc = analysis.Workspace(data, actor).asset_plan(access.creator(), version="1.4.2", names=["table.group"])
     fresh = plan.finalize_plan(doc)
     taken = data / plan.ASSET_PLAN_DIR / plan._published_name(fresh, plan.plan_origin(fresh))
     taken.parent.mkdir()
@@ -320,36 +318,48 @@ def test_a_short_name_collision_does_not_replace_an_existing_selection(analysts,
 
 
 @pytest.mark.parametrize("success", [True, False])
-def test_remote_deployment_material_cannot_change_saved_inventory(tmp_path, success):
-    from test_asset_resolver_plan_v0 import _accounts, _resolved_plan, _resource_plan, _root_app
-    from operon.root_cli import CLIError
+def test_local_deployment_material_cannot_change_saved_inventory(tmp_path, success):
+    from fastapi.testclient import TestClient
+    from operonsi.libraries import LibraryError, deploy_assets
+    from src.web.v0 import create_app
+    from test_asset_resolver_plan_v0 import _accounts, _headers, _resolved_plan, _resource_plan
 
-    _accounts(tmp_path)
-    app = _root_app(tmp_path)
+    accounts = _accounts(tmp_path)
     historical, _ = _resolved_plan(tmp_path)
-    source = tmp_path / "data/workspaces/alice/rows.csv"
+    data = accounts.data_root
+    source = data / "workspaces/owner/rows.csv"
+    source.parent.mkdir(exist_ok=True)
     source.write_bytes(b"a,b\n1,2\n")
     doc = _resource_plan(source)
-    session = app.accounts.issue_remote_session("owner")["session_token"]
-    args = {"remote_session": session, "plan": doc, "mode": "copy"}
-    before = app._remote_asset_plan_list(args)
-    assert [item["plan_id"] for item in before["plans"]] == [historical["plan_id"]]
-    files = plan._plan_files(app.data)
-    if success:
-        result = app._remote_asset_deploy_plan(args)
-        assert result["plan_id"] == doc["plan_id"] and [row["id"] for row in result["installed"]] == ["rows"]
-    else:
-        source.unlink()
-        with pytest.raises(CLIError):
-            app._remote_asset_deploy_plan(args)
-    assert app._remote_asset_plan_list(args) == before
-    assert plan._plan_files(app.data) == files
-    folder = tmp_path / "data" / plan.ASSET_PLAN_DIR
+    with TestClient(create_app(tmp_path)) as client:
+        owner = _headers(client, "owner", "owner-pass-1")
+        alice = _headers(client, "alice", "alice-pass-1")
+
+        def listing(headers):
+            return client.get("/api/asset-plans", headers=headers).raise_for_status().json()["plans"]
+
+        before = listing(alice)
+        assert [item["plan_id"] for item in before] == [historical["plan_id"]]
+        assert not listing(owner)
+        files = plan._plan_files(data)
+        staged = client.post("/api/plans", headers=owner, json={"document": doc}).raise_for_status().json()
+        admin, = accounts.list(only="owner")
+        args = dict(plan=staged["path"], account=admin, mode="copy")
+        if success:
+            result = deploy_assets(data, **args)
+            assert result["plan_id"] == doc["plan_id"] and [row["id"] for row in result["installed"]] == ["rows"]
+        else:
+            source.unlink()
+            with pytest.raises(LibraryError):
+                deploy_assets(data, **args)
+        assert listing(alice) == before and not listing(owner)
+    assert plan._plan_files(data) == files
+    folder = data / plan.ASSET_PLAN_DIR
     assert not folder.exists() or not [p for p in folder.iterdir() if p.is_file()]
 
 
 def test_injecting_a_declared_selection_cannot_choose_one_copy(analysts, tmp_path):
-    from operon.assets.inject import inject_from_capsule
+    from operonsi.assets.inject import inject_from_capsule
 
     data = tmp_path / "data"
     accounts = Accounts(data, tmp_path / "secrets")

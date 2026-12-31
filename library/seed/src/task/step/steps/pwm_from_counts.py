@@ -20,7 +20,7 @@ from src.task.step.steps._pwm_utils import (
 class PwmFromCountsStep(Step):
     """Convert a PFM (counts per position and base) into a log-odds PWM."""
 
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'pwm_from_counts.parameters.json'
     definition = {
         'protocol_revision': '1.0',

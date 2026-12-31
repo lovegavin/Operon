@@ -78,7 +78,7 @@ def parse_row(text: str, query_name: str, target_name: str) -> dict:
 
 
 class FoldseekAlignStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "foldseek_align.FoldseekAlignStep.parameters.json"
 
     definition = {

@@ -107,7 +107,7 @@ def chi_rows(form: Form, atom_dim: str, field_dim: str) -> list[dict]:
 
 
 class StructureChiAnglesStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_chi_angles.StructureChiAnglesStep.parameters.json"
 
     definition = {

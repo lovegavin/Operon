@@ -11,9 +11,9 @@ from zipfile import ZipFile
 
 import pytest
 
-from operon import analysis
-from operon.analysis_export import save_capsule_export
-from operon.capsules import exchange, frozen, interpreter
+from operonsi import analysis
+from operonsi.analysis_export import save_capsule_export
+from operonsi.capsules import exchange, frozen, interpreter
 from test_analysis_exchange_flow import analysis_cli, export_cli
 from test_codex_portable_peer_live import Initiator, _release_sums
 
@@ -22,7 +22,7 @@ ARCHIVES = {
     "linux": "6e21657f26faa728236735260cd78ad1778ee8baa4f0e8d1b387742db228a66f",
     "win32": "1f7d5ac160eca6b726a011916c77827549aa6f784f5fac2a7fa223574db2bba6",
 }
-WHEEL = "operon_table_library-1.0.2-py3-none-any.whl"
+WHEEL = "operonsi_table_library-1.0.2-py3-none-any.whl"
 WHEEL_SHA256 = "555a5e6ba5b668ece07983acc2b48775fa2e817a040a72413df60b5dfc1ba314"
 OPERATORS = {"grouped": "table.group", "chart": "chart.bar", "summary": "report.summary"}
 MEDIA = {"groups.json": "application/json", "chart.svg": "image/svg+xml", "report.txt": "text/plain"}
@@ -119,12 +119,12 @@ def _cli_history(app, runs):
     _history(lambda g, v: analysis_cli(app, "list", "--group", g, "--value", v), runs.items())
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_TABLES_102_OUT"), reason="Requires a 1.0.2 portable export destination")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_TABLES_102_OUT"), reason="Requires a 1.0.2 portable export destination")
 def test_export_tables_102(tmp_path, record_property):
-    target = Path(os.environ["OPERON_TEST_TABLES_102_OUT"])
+    target = Path(os.environ["OPERONSI_TEST_TABLES_102_OUT"])
     target.mkdir()
-    archive = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"])
-    assert os.environ["OPERON_TEST_INITIATOR_SHA256"] == ARCHIVES[sys.platform]
+    archive = Path(os.environ["OPERONSI_TEST_INITIATOR_ARCHIVE"])
+    assert os.environ["OPERONSI_TEST_INITIATOR_SHA256"] == ARCHIVES[sys.platform]
     wheel = archive.parent / WHEEL
     pins = _pins(wheel)
     app = Initiator(tmp_path, record_property)
@@ -174,14 +174,14 @@ BASELINE = {
 
 
 def _references(folder=None, expected=None):
-    folder = folder or Path(os.environ["OPERON_TEST_TABLES_102_PEER"])
+    folder = folder or Path(os.environ["OPERONSI_TEST_TABLES_102_PEER"])
     contents = (folder / "proof.json").read_bytes()
-    assert _sha(contents) == (expected or os.environ["OPERON_TEST_TABLES_102_PEER_SHA256"])
+    assert _sha(contents) == (expected or os.environ["OPERONSI_TEST_TABLES_102_PEER_SHA256"])
     proof = json.loads(contents)
     package = proof["package"]
     assert package["mode"] == "portable" and package["archive_sha256"] == ARCHIVES[package["platform"]]
     assert proof["wheel_sha256"] == WHEEL_SHA256 and proof["removed_before_export"]
-    pins = _pins(Path(os.environ["OPERON_TEST_TABLES_102_WHEEL"]))
+    pins = _pins(Path(os.environ["OPERONSI_TEST_TABLES_102_WHEEL"]))
     assert {k: list(pair) for k, pair in pins.items()} == proof["pins"]
     assert proof["cases"].keys() == CASES.keys()
     records = {}
@@ -202,7 +202,7 @@ def _references(folder=None, expected=None):
     return proof, pins, records
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_TABLES_102_PEER"), reason="Requires archived 1.0.2 exports")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_TABLES_102_PEER"), reason="Requires archived 1.0.2 exports")
 def test_frozen_tables_102_with_current_library_and_without_it(tmp_path, monkeypatch, record_property):
     proof, pins, records = _references()
     ws = analysis.Workspace(tmp_path / "data", {"username": "alice", "created_at": "test"})
@@ -224,8 +224,8 @@ def test_frozen_tables_102_with_current_library_and_without_it(tmp_path, monkeyp
             assert preview["graph"]["outputs"]["groups"] == "grouped.groups"
             assert list(frozen.asset_declarations(json.loads(plan))) == [[], [], []]
             assert original == ws.result(cap, run)
-            assert ws.inspect_capsule(plan) == preview
-            archive = ws.export_capsule(cap, run, format="operon")
+            assert ws.inspect_capsule(exchange.pack(data["plan.json"])) == preview
+            archive = ws.export_capsule(cap, run, format="operonsi")
             target = tmp_path / "delivery" / key
             saved = save_capsule_export(archive, str(target), protected=[ws.data])
             assert set(saved["files"]) == {exchange.NAME, "record.json"}
@@ -236,7 +236,7 @@ def test_frozen_tables_102_with_current_library_and_without_it(tmp_path, monkeyp
             assert external.inspect_capsule(payload) == preview
             assert not (external.capsules / cap).exists()
             for command, args in [(ws.run, (cap,)), (ws.run, (cap, None, run)),
-                                  (ws.import_capsule, (plan, cap)), (external.import_capsule, (payload, cap))]:
+                                  (ws.import_capsule, (payload, cap)), (external.import_capsule, (payload, cap))]:
                 with pytest.raises(analysis.AnalysisError) as blocked:
                     command(*args)
                 assert blocked.value.code == "invalid_plan"
@@ -245,10 +245,11 @@ def test_frozen_tables_102_with_current_library_and_without_it(tmp_path, monkeyp
                 ws.compare(cap, run, data["record.json"].decode())
             assert self_compare.value.code == "invalid_reference"
             saved = ws.export_capsule(cap, run)["files"]
-            assert {name: item["content"].encode() for name, item in saved.items()} == {
-                name: data[name] for name in ("plan.json", "record.json")}
+            assert set(saved) == {exchange.NAME, "record.json"}
+            assert saved[exchange.NAME] == exchange.attachment(data["plan.json"])
+            assert saved["record.json"]["content"].encode() == data["record.json"]
             bundle = ws.export(cap, run)
-            from operon.workspace_actions import validate_result
+            from operonsi.workspace_actions import validate_result
             validate_result("export", {"capsule": cap, "run": run}, bundle, _frozen_graph=preview["graph"])
             assert bundle["files"].keys() == MEDIA.keys()
             for name, item in bundle["files"].items():
@@ -262,7 +263,7 @@ def test_frozen_tables_102_with_current_library_and_without_it(tmp_path, monkeyp
     assert not (ws.base / "cache").exists()
     record_property("tables_102_source", json.dumps(dict(
         acceptance=False, installed=installed["library_version"], source=proof["package"],
-        reference_sha256=os.environ["OPERON_TEST_TABLES_102_PEER_SHA256"],
+        reference_sha256=os.environ["OPERONSI_TEST_TABLES_102_PEER_SHA256"],
         runs=[dict(case=key, run=row["run_id"], result=row["result_sha256"]) for key, row in steps])))
 
 
@@ -279,9 +280,9 @@ def _existing_workspace(ws, original, data, *, verify=False):
     assert list(record.parent.iterdir()) == [record]
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_TABLES_102_PAIR"), reason="Requires both original 1.0.2 exports")
+@pytest.mark.skipif(not os.getenv("OPERONSI_TEST_TABLES_102_PAIR"), reason="Requires both original 1.0.2 exports")
 def test_compare_archived_tables_across_roots(tmp_path, record_property):
-    directory = Path(os.environ["OPERON_TEST_TABLES_102_PAIR"])
+    directory = Path(os.environ["OPERONSI_TEST_TABLES_102_PAIR"])
     _, _, windows = _references(directory / "windows-export",
                                 "a9f108b4deecf5cac418dd170ba398a25cd54efd680150a854d682486da974dd")
     _, _, linux = _references(directory / "linux-export",
@@ -301,13 +302,13 @@ def test_compare_archived_tables_across_roots(tmp_path, record_property):
     record_property("read_only_comparisons", json.dumps(comparisons))
 
 
-@pytest.mark.skipif(not (os.getenv("OPERON_TEST_INITIATOR_ARCHIVE") and os.getenv("OPERON_TEST_TABLES_102_PEER")),
+@pytest.mark.skipif(not (os.getenv("OPERONSI_TEST_INITIATOR_ARCHIVE") and os.getenv("OPERONSI_TEST_TABLES_102_PEER")),
                     reason="Requires a portable destination and archived 1.0.2 exports")
 def test_read_only_tables_102_on_other_os(tmp_path, record_property):
     proof, pins, records = _references()
     assert proof["package"]["platform"] == ("linux" if os.name == "nt" else "win32")
-    directory = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"]).parent
-    wheel, = directory.glob("operon_table_library-*-py3-none-any.whl")
+    directory = Path(os.environ["OPERONSI_TEST_INITIATOR_ARCHIVE"]).parent
+    wheel, = directory.glob("operonsi_table_library-*-py3-none-any.whl")
     checksum = _release_sums(directory)[wheel.name]
     assert _sha(wheel.read_bytes()) == checksum
     app = Initiator(tmp_path, record_property)
@@ -318,12 +319,12 @@ def test_read_only_tables_102_on_other_os(tmp_path, record_property):
         _manager(app, "install", wheel)
         library = analysis_cli(app, "discover")["table_library"]
         assert library["state"] == "ready" and library["library_id"] == "tables"
-        assert wheel.name == "operon_table_library-" + library["library_version"] + "-py3-none-any.whl"
+        assert wheel.name == "operonsi_table_library-" + library["library_version"] + "-py3-none-any.whl"
         _manager(app, "remove")
         assert not analysis_cli(app, "discover")["operators"]
         for key, (original, data) in records.items():
             plan = data["plan.json"]
-            from operon.accounts import Accounts
+            from operonsi.accounts import Accounts
             accounts = Accounts(app.root / "data", app.root / "secrets")
             ws = analysis.Workspace(accounts.data_root, accounts._peer_account("alice"))
             _existing_workspace(ws, original, data)
@@ -344,4 +345,4 @@ def test_read_only_tables_102_on_other_os(tmp_path, record_property):
         app.call("logout")
     record_property("tables_102_inspection", json.dumps(dict(
         acceptance=False, source=proof["package"], destination=app.proof, removed=library["library_version"],
-        reference_sha256=os.environ["OPERON_TEST_TABLES_102_PEER_SHA256"], wheel_sha256=checksum, cases=reports)))
+        reference_sha256=os.environ["OPERONSI_TEST_TABLES_102_PEER_SHA256"], wheel_sha256=checksum, cases=reports)))

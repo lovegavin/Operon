@@ -4,9 +4,9 @@ import json
 import zipfile
 
 from src.web.models import Graph
-from operon.library_install import install_routes_collection
-from operon.planning.parameters import split_execution, split_graph
-from operon.pins import strip_pins
+from operonsi.library_install import install_routes_collection
+from operonsi.planning.parameters import split_execution, split_graph
+from operonsi.pins import strip_pins
 
 
 def graph_with(lock):
@@ -16,7 +16,7 @@ def graph_with(lock):
 
 
 def test_strip_pins_returns_and_clears_lock():
-    pin = {'package': 'operon-core', 'version': '0.1.28', 'code_sha': 'a' * 40}
+    pin = {'package': 'operonsi-core', 'version': '0.1.28', 'code_sha': 'a' * 40}
     graph = graph_with({'demo': pin})
     removed = strip_pins(graph)
     assert removed == {'demo': pin}
@@ -24,8 +24,8 @@ def test_strip_pins_returns_and_clears_lock():
 
 
 def test_strip_pins_follows_nested_route_graphs():
-    inner = graph_with({'inner': {'package': 'operon-core', 'version': '0.1.28'}})
-    outer = graph_with({'outer': {'package': 'operon-readers', 'version': '0.1.28'}})
+    inner = graph_with({'inner': {'package': 'operonsi-core', 'version': '0.1.28'}})
+    outer = graph_with({'outer': {'package': 'operonsi-readers', 'version': '0.1.28'}})
     outer.nodes = Graph.model_validate({
         'nodes': [{
             'id': 'r1', 'kind': 'route', 'position': {'x': 0, 'y': 0},
@@ -91,7 +91,7 @@ def bundle(tmp_path):
         'edges': [],
     })
     graph.plugin_lock['FastaReader'] = {
-        'package': 'operon-readers', 'version': '0.1.28', 'code_sha': 'b' * 40}
+        'package': 'operonsi-readers', 'version': '0.1.28', 'code_sha': 'b' * 40}
     inner = io.BytesIO()
     with zipfile.ZipFile(inner, 'w') as archive:
         topology, values = split_graph(graph)
@@ -100,7 +100,7 @@ def bundle(tmp_path):
         archive.writestr('parameters.json', json.dumps(values))
         archive.writestr('execution.json', json.dumps(config))
     payload = inner.getvalue()
-    outer = tmp_path / 'operon-routes-main-v0.1.28.zip'
+    outer = tmp_path / 'operonsi-routes-main-v0.1.28.zip'
     with zipfile.ZipFile(outer, 'w') as archive:
         archive.writestr('routes/demo.operon.zip', payload)
         archive.writestr('routes.json', json.dumps({'routes': [{
@@ -116,5 +116,5 @@ def test_collection_import_keeps_pins_as_provenance(tmp_path):
     assert result['count'] == 1
     saved = service.application.workflows.saved[0]
     assert saved.plugin_lock == {}
-    manifest = json.loads((tmp_path / 'collections' / 'operon-routes-main-v0.1.28.json').read_text('utf-8'))
+    manifest = json.loads((tmp_path / 'collections' / 'operonsi-routes-main-v0.1.28.json').read_text('utf-8'))
     assert manifest['routes'][0]['pins']['FastaReader']['version'] == '0.1.28'

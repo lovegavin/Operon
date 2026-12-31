@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Model validation on breast cancer: learning curve, grid search and FDR",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/ml_validation",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/ml_validation",
     "nodes": [
       {
         "id": "features",
@@ -90,7 +90,7 @@
         "id": "ml_learning_curve_1",
         "kind": "operator",
         "operator": "ml_learning_curve",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "ml_learning_curve",
         "position": {
@@ -116,7 +116,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -141,7 +141,7 @@
         "id": "ml_grid_search_3",
         "kind": "operator",
         "operator": "ml_grid_search",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "ml_grid_search",
         "position": {
@@ -166,7 +166,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -191,7 +191,7 @@
         "id": "stats_fdr_5",
         "kind": "operator",
         "operator": "stats_fdr",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "stats_fdr",
         "position": {
@@ -212,7 +212,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

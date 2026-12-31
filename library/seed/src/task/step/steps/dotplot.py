@@ -52,7 +52,7 @@ _PROP_MODES = ("nonzero", "threshold")
 
 class DotplotStep(Step):
     """Dot plot of features grouped by a label column."""
-    provider = 'operon-plots'
+    provider = 'operonsi-plots'
     parameters_file = 'dotplot.parameters.json'
     definition = {
         'protocol_revision': '1.0',

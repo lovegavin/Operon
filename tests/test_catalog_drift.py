@@ -9,9 +9,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-CATALOG_PATH = ROOT / "operon" / "builtin.json"
+CATALOG_PATH = ROOT / "operonsi" / "builtin.json"
 COMMAND_NAME = re.compile(r"^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$")
-ROLES = {"owner", "admin", "agent", "anonymous"}
+ROLES = {"owner", "admin", "user", "anonymous"}
 TICKETS = {"none", "plan", "command"}
 ARG_TYPES = {"string", "integer", "number", "boolean", "object"}
 CORE_MODULES = {
@@ -64,14 +64,14 @@ def test_studio_queries_are_registered():
 
 
 def test_tool_names_are_unique_and_cover_catalog():
-    from operon import mcp_server
+    from operonsi import mcp_server
     tools = mcp_server.tool_definitions()
     assert len(tools) == len({tool.name for tool in tools})
     assert {tool.command.id for tool in tools} == set(_catalog_commands(_load_catalog()))
 
 
 def test_review_requires_an_exact_destination_and_sends_no_work():
-    from operon import mcp_server, root_cli
+    from operonsi import mcp_server, root_cli
     tools = {tool.command.id: tool for tool in mcp_server.tool_definitions()}
     assert "remote.run" not in tools
     for name in ("remote.check", "root.targets"):
@@ -86,25 +86,25 @@ def test_review_requires_an_exact_destination_and_sends_no_work():
     assert parsed.capsule == "frozen" and parsed.target == "peer"
 
 
-def test_agent_can_choose_but_not_register_targets():
-    from operon import mcp_server
+def test_agent_can_manage_personal_targets():
+    from operonsi import mcp_server
     tools = mcp_server.tool_definitions(account={"role": "agent"})
     names = {tool.command.id for tool in tools}
     assert {"root.targets", "remote.login", "remote.use", "remote.check"} <= names
-    assert not {"remote.add", "remote.remove", "remote.connect"} & names
+    assert {"remote.add", "remote.remove", "remote.connect"} <= names
 
 
-def test_workspace_file_map_is_typed_and_does_not_allow_inline_content():
-    from operon import mcp_server
+def test_private_save_file_map_excludes_text_and_build_can_reuse_selection():
+    from operonsi import mcp_server
 
     tools = {tool.command.id: tool for tool in mcp_server.tool_definitions()}
     objects = {(name, key) for name, tool in tools.items()
                for key, field in tool.input_schema["properties"].items() if field["type"] == "object"}
-    assert objects == {("workspace.build", "files"), ("analysis.build-files", "files")}
-    files = tools["workspace.build"].input_schema["properties"]["files"]
+    assert objects == {("analysis.save", "files"), ("analysis.build-files", "files")}
+    files = tools["analysis.save"].input_schema["properties"]["files"]
     local = tools["analysis.build-files"].input_schema["properties"]["files"]
-    assert local["additionalProperties"] == files["additionalProperties"]
-    assert local["minProperties"] == files["minProperties"] == 1
+    assert local["additionalProperties"]["oneOf"][0] == files["additionalProperties"]
+    assert local["minProperties"] == files["minProperties"] == 0
     item = files["additionalProperties"]
     assert item["additionalProperties"] is False
     assert set(item["required"]) == set(item["properties"]) == {"path", "bytes", "sha256"}
@@ -134,7 +134,11 @@ def test_builtin_catalog_schema_and_metadata() -> None:
         if not isinstance(command.get("description"), str) or not command.get("description"):
             problems.append(f"{name}: description must be a non-empty string")
         roles = command.get("roles")
-        if not isinstance(roles, list) or not roles:
+        if not isinstance(roles, list) or (not roles and name not in {
+            "account.create", "account.disable", "account.enable", "account.unlock", "elevated.list", "elevated.revoke", "host.run",
+            "host.serve", "host.service", "library-build.build", "root.audit", "root.backup", "root.gc",
+            "root.mode", "root.restore", "root.shared-mount", "root.tls",
+        }):
             problems.append(f"{name}: roles must be a non-empty array")
         elif not set(roles) <= ROLES:
             problems.append(f"{name}: invalid roles {roles!r}")
@@ -197,9 +201,9 @@ def test_builtin_catalog_schema_and_metadata() -> None:
 
 def _manifest_documents() -> dict[str, dict[str, object]]:
     documents: dict[str, dict[str, object]] = {}
-    for path in sorted((ROOT / "operon" / "module_manifests").glob("*/*/module.json")):
+    for path in sorted((ROOT / "operonsi" / "module_manifests").glob("*/*/module.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
-        assert data.get("schema") in {"operon.module/1", "module/1"}
+        assert data.get("schema") in {"operonsi.module/1", "module/1"}
         module = data.get("id")
         assert isinstance(module, str)
         assert module not in documents, f"duplicate manifest: {module}"
@@ -212,7 +216,7 @@ def test_module_manifests_mirror_the_catalog() -> None:
     documents = _manifest_documents()
 
     assert set(documents) == CORE_MODULES, sorted(set(documents) ^ CORE_MODULES)
-    assert not (ROOT / "operon" / "module_manifests" / "slot-pack").exists()
+    assert not (ROOT / "operonsi" / "module_manifests" / "slot-pack").exists()
 
     declared: set[str] = set()
     for module, document in documents.items():
@@ -246,7 +250,7 @@ def test_module_manifests_mirror_the_catalog() -> None:
 
 
 def test_runtime_catalog_loader_matches_the_files() -> None:
-    from operon import command_catalog
+    from operonsi import command_catalog
 
     loaded = command_catalog.load_catalog(ROOT)
     catalog = _catalog_commands(_load_catalog())
@@ -302,7 +306,7 @@ def test_logout_requires_exact_fields_and_a_boolean_mode_in_http():
 
 
 def test_logout_is_an_explicit_scope_and_never_takes_sign_in_secrets():
-    from operon import mcp_server
+    from operonsi import mcp_server
 
     def tools(scope):
         return {spec.command.id: spec.input_schema for spec in

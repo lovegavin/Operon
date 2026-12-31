@@ -58,7 +58,7 @@ def scan_rows(records: list[dict], temperature: float) -> dict:
 
 
 class ProteinmpnnInterfaceTemperatureScanStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "proteinmpnn_interface_temperature_scan.ProteinmpnnInterfaceTemperatureScanStep.parameters.json"
 
     definition = {

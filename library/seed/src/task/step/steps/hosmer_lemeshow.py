@@ -13,7 +13,7 @@ from ._ext_common import make_form
 
 
 class HosmerLemeshowStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'hosmer_lemeshow.HosmerLemeshowStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -54,10 +54,12 @@ class HosmerLemeshowStep(Step):
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         outcome_label = ctx.step_params["outcome_label"]
         probability_label = ctx.step_params["probability_label"]
-        groups = int(ctx.step_params.get("groups", 10))
+        groups = ctx.step_params.get("groups", 10)
         out_name = ctx.step_params.get("output", self.name)
-        if groups < 2:
-            raise StepError("hosmer_lemeshow: groups must be at least 2")
+        if outcome_label == probability_label:
+            raise StepError("hosmer_lemeshow: outcome_label and probability_label must differ")
+        if not isinstance(groups, int) or groups < 3:
+            raise StepError("hosmer_lemeshow: groups must be an integer of at least 3 for positive df")
         frame = table_frame(form, sample_dim, feature_dim, "hosmer_lemeshow")
         outcome = numeric_column(frame, outcome_label, "hosmer_lemeshow")
         probability = numeric_column(frame, probability_label, "hosmer_lemeshow")
@@ -67,6 +69,8 @@ class HosmerLemeshowStep(Step):
             raise StepError("hosmer_lemeshow: fewer observations than groups")
         if not np.all(np.isin(outcome, (0.0, 1.0))):
             raise StepError("hosmer_lemeshow: outcome must be binary 0/1")
+        if np.unique(outcome).size != 2:
+            raise StepError("hosmer_lemeshow: both outcome classes are required")
         if np.any(probability < 0.0) or np.any(probability > 1.0):
             raise StepError("hosmer_lemeshow: probabilities must lie in [0, 1]")
 
@@ -76,22 +80,24 @@ class HosmerLemeshowStep(Step):
         if breaks.size < 2:
             raise StepError("hosmer_lemeshow: probabilities have no spread")
         bins = np.searchsorted(breaks[1:-1], probability, side="left")
-        n_bins = int(bins.max()) + 1
-        if n_bins < 2:
-            raise StepError("hosmer_lemeshow: fewer than two populated bins")
+        populated = np.unique(bins)
+        n_bins = len(populated)
+        if n_bins < 3:
+            raise StepError("hosmer_lemeshow: fewer than three populated bins")
 
         statistic = 0.0
-        for b in range(n_bins):
+        for b in populated:
             mask = bins == b
             observed_1 = float(outcome[mask].sum())
             observed_0 = float(mask.sum()) - observed_1
             expected_1 = float(probability[mask].sum())
-            expected_0 = float(mask.sum()) - expected_1
+            expected_0 = float((1.0 - probability[mask]).sum())
             for observed, expected in ((observed_0, expected_0), (observed_1, expected_1)):
-                if expected > 0:
-                    statistic += (observed - expected) ** 2 / expected
+                if expected <= 0:
+                    raise StepError("hosmer_lemeshow: zero expected count in a populated bin")
+                statistic += (observed - expected) ** 2 / expected
         df = n_bins - 2
-        p = float(stats.chi2.sf(statistic, df)) if df > 0 else 1.0
+        p = float(stats.chi2.sf(statistic, df))
         out = make_form(
             [[statistic], [float(df)], [p], [float(n_bins)], [float(outcome.size)]],
             ["statistic", "value"],
@@ -99,6 +105,7 @@ class HosmerLemeshowStep(Step):
                 "statistic": {"statistic": 0, "df": 1, "p": 2, "n_bins": 3, "n": 4},
                 "value": {"value": 0},
             },
+            dtype=np.float64,
         )
         ctx[out_name] = out
         self._export_data = {

@@ -29,7 +29,7 @@ from src.task.step.steps.esm_if_redesign import _fixed_partial
 
 
 class EsmIfInterfaceRedesignStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = (
         "esm_if_interface_redesign.EsmIfInterfaceRedesignStep.parameters.json"
     )

@@ -13,7 +13,7 @@ _STATISTICS = ("nominal_mass", "nitrogen_count", "even_mass", "even_nitrogen", "
 
 
 class LigandNitrogenRuleStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     """Ligand nitrogen rule"""
     parameters_file = "ligand_nitrogen_rule.LigandNitrogenRuleStep.parameters.json"
     definition = {

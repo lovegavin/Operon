@@ -10,7 +10,7 @@ from src.task.step.base import Step
 class RestrictionFragmentStatsStep(Step):
     """Length distribution of a restriction digest."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "restriction_fragment_stats.parameters.json"
     definition = {
         'protocol_revision': '1.0',

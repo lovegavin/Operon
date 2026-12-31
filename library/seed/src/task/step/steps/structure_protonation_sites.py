@@ -84,7 +84,7 @@ def residue_groups(form: Form, atom_dim: str, field_dim: str) -> list[dict]:
 
 
 class StructureProtonationSitesStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_protonation_sites.StructureProtonationSitesStep.parameters.json"
 
     definition = {

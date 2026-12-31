@@ -6,11 +6,11 @@ import numpy as np
 from src.core import Form
 from src.task.context import Context
 from src.task.step.base import Step
-from ._matrix_common import matrix
+from ._matrix_common import alternative, observations
 
 
 class TTestOneSampleStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'ttest_one_sample.TTestOneSampleStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -49,15 +49,15 @@ class TTestOneSampleStep(Step):
         form = inputs[0]
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         feature_dim = ctx.step_params.get("feature_dim", "feature")
-        X, _samples, features = matrix(form, sample_dim, feature_dim)
+        X, _samples, features = observations(form, sample_dim, feature_dim, 2)
         popmean = float(ctx.step_params.get("popmean", 0.0))
-        alternative = ctx.step_params.get("alternative", "two-sided")
+        tail = alternative(ctx.step_params)
         from scipy import stats
 
         rows = []
         for i in range(len(features)):
             try:
-                statistic, pvalue = stats.ttest_1samp(X[:, i], popmean, alternative=alternative, nan_policy="omit")
+                statistic, pvalue = stats.ttest_1samp(X[np.isfinite(X[:, i]), i], popmean, alternative=tail)
             except ValueError:
                 statistic, pvalue = float("nan"), float("nan")
             rows.append([float(statistic), float(pvalue)])

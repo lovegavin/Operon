@@ -18,7 +18,7 @@ import threading
 import httpx
 import pytest
 
-from operon.libraries import read_library_wheel
+from operonsi.libraries import read_library_wheel
 from library_fixtures import legacy_wheel
 from sales_library import RUNTIME, RUNTIME_REF
 from scripts.build_operator_runtime import FILENAME, SHA256, SIZE
@@ -30,7 +30,7 @@ from test_selected_library_assets import FILES, NAME, VERSION, _approved, _sourc
 from test_supplied_library_live import _execute, approved_supply
 
 
-PYTHON = "Operon/python/bin/python3"
+PYTHON = "OperonSI/python/bin/python3"
 ROUTES = {"/" + name + ".csv": FILES[name] for name in ("prices", "totals")}
 OPERATORS = ["count", "empty", "total"]
 
@@ -45,7 +45,7 @@ def _origin(routes):
     from tempfile import TemporaryDirectory
     import threading
 
-    from operon.root_maintenance import tls_rotate
+    from operonsi.root_maintenance import tls_rotate
 
     calls = []
 
@@ -151,7 +151,7 @@ def _peer_mirror(peer):
     with _mirror([*SSH, "-o", "ClearAllForwardings=yes", HOST, command]) as (url, ca, calls):
         original = peer.prefix
         try:
-            peer.prefix += f'export OPERON_ASSET_CA_BUNDLE="$PWD/{ca}"; '
+            peer.prefix += f'export OPERONSI_ASSET_CA_BUNDLE="$PWD/{ca}"; '
             yield url, calls
         finally:
             peer.prefix = original
@@ -161,9 +161,9 @@ def _stock(raw, prepare, filename, digest, size):
     """Use the supplied ZIP and synthetic CSV only inside the new trial's workspace."""
     from hashlib import sha256
     from pathlib import Path
-    from operon.accounts import Accounts
+    from operonsi.accounts import Accounts
 
-    data = Path.cwd() / "Operon/workspace/data"
+    data = Path.cwd() / "OperonSI/workspace/data"
     workspace = Accounts.workspace_directory(data, "supplier")
     original = Path.cwd().parent / filename
     assert original.resolve() == original and original.stat().st_size == size
@@ -217,7 +217,7 @@ def _approve(admin, root, plan, password):
 def _scope(peer, web, scope):
     config, key = _select(peer.cli, web, scope, account="analyst")
     try:
-        assert config["url"] == str(web.base_url.join("/mcp"))
+        assert config["url"] == web.get("/api/status").raise_for_status().json()["listeners"]["mcp"]["url"]
         yield config
     finally:
         peer.cli("mcp-token", "revoke", key)
@@ -321,17 +321,17 @@ def _journey(peer, tmp_path, record_property, mirror):
 
 
 @native_client
-@pytest.mark.skipif(os.environ.get("OPERON_TEST_REMOTE_INSTALLED_LIBRARY") != "1" or not (HOST and SHA and BUNDLE),
-                    reason="Set OPERON_TEST_REMOTE_INSTALLED_LIBRARY=1 and select a dedicated peer with a pinned bundle")
+@pytest.mark.skipif(os.environ.get("OPERONSI_TEST_REMOTE_INSTALLED_LIBRARY") != "1" or not (HOST and SHA and BUNDLE),
+                    reason="Set OPERONSI_TEST_REMOTE_INSTALLED_LIBRARY=1 and select a dedicated peer with a pinned bundle")
 def test_remote_installed_library(tmp_path, record_property, request):
     peer = Peer()
     record_property("trial", peer.folder)
     record_property("bundle_sha256", SHA)
     peer.prefix += f'test "$(pwd -P)" = "$HOME/{BUNDLE}/{peer.folder}"; '
-    peer.shell("test ! -e Operon && test ! -L Operon", label="empty temporary trial")
+    peer.shell("test ! -e OperonSI && test ! -L OperonSI", label="empty temporary trial")
     record_property("install_seconds", peer.install())
-    peer.prefix += 'test ! -L Operon; test ! -L Operon/workspace; unset OPERON_ASSET_CA_BUNDLE; '
+    peer.prefix += 'test ! -L OperonSI; test ! -L OperonSI/workspace; unset OPERONSI_ASSET_CA_BUNDLE; '
     request.addfinalizer(lambda: peer.shell(
-        "if test -f Operon/workspace/data/root/session.json; then Operon/operon --json logout; fi",
+        "if test -f OperonSI/workspace/data/root/session.json; then OperonSI/operonsi --json logout; fi",
         label="logout"))
     _journey(peer, tmp_path, record_property, _peer_mirror)

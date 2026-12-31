@@ -114,7 +114,7 @@ def strain_energy(
 class StructureLigandStrainStep(Step):
     """Estimate the internal strain of a bound ligand conformation."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_ligand_strain.StructureLigandStrainStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

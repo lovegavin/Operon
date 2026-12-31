@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from operon.capsules import frozen, interpreter, validation
-from operon.libraries import install_library
+from operonsi.capsules import frozen, interpreter, validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_binomial_library as library
 from scripts.build_operator_runtime import runtime_declaration
@@ -32,7 +32,7 @@ def canvas(method):
 def test_binomial_csv(binomial_root, live_studio, name, tmp_path, record_property):
     seen = live_studio[0].get(timeout=75)
     assert "csv" in seen, seen
-    assert seen["catalog"] == [["operon-binomial", "1.0.0", "binomial.interval"]]
+    assert seen["catalog"] == [["operonsi-binomial", "1.0.0", "binomial.interval"]]
     for lang, text in zip(("zh", "en"), ("后验", "posterior"), strict=True):
         hint = seen["hints"][lang]
         assert text in hint["argument"]
@@ -46,7 +46,7 @@ def test_binomial_csv(binomial_root, live_studio, name, tmp_path, record_propert
     graph, raw, ops = frozen.verify(plan, check_operators=interpreter.check_trusted)
     interpreter.verify_record(record, graph, ops)
     assert len(ops) == 3 and all(runtime_declaration().items() <= meta.items() for meta, _ in ops.values())
-    assert raw == {"csv1": csv_text(table()).replace("\r\n", "\n")}
+    assert raw == {"source1": csv_text(table()).replace("\r\n", "\n")}
     reader, method, writer = record["steps"]
     assert method["operator"]["operator_id"] == "binomial.interval"
     assert graph["nodes"][1]["params"] == settings(name)

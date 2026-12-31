@@ -4,7 +4,7 @@ from ._ml_common import _ClassificationBase
 
 
 class RandomForestClassifierStep(_ClassificationBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'random_forest_classifier.RandomForestClassifierStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

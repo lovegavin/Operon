@@ -24,10 +24,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from operon.version import release_stamp
-from operon.analysis import parse_table_metadata
-from operon.table_data import REGION_FILE, read_reference
-from operon.table_wheel import present, release_bytes
+from operonsi.version import release_stamp
+from operonsi.table_data import REGION_FILE, read_reference
+from operonsi.table_wheel import present
 
 
 def digest(path: Path) -> str:
@@ -44,11 +43,11 @@ def build_stamp(build: int) -> bytes:
 def verify_build(archive: Path, build: int) -> str:
     """Read the embedded identity from the wheel or the packaged Python installation."""
     expected = build_stamp(build)
-    module = "operon/__build__.py"
+    module = "operonsi/__build__.py"
     if archive.suffix == ".whl":
         pattern = re.compile(re.escape(module))
     else:
-        pattern = re.compile(r"Operon/python/(?:Lib|lib/python[0-9]+\.[0-9]+t?)/site-packages/" + re.escape(module))
+        pattern = re.compile(r"OperonSI/python/(?:Lib|lib/python[0-9]+\.[0-9]+t?)/site-packages/" + re.escape(module))
     matches = []
     if archive.suffix in (".zip", ".whl"):
         with zipfile.ZipFile(archive) as bundle:
@@ -68,19 +67,6 @@ def verify_build(archive: Path, build: int) -> str:
     if len(matches) != 1:
         raise ValueError(f"missing or duplicate build identity in {archive.name}")
     return matches[0]
-
-
-def _table_data() -> bytes:
-    operator = ROOT / "library/tables/table.m49_region/operator.json"
-    assets = parse_table_metadata(operator.read_bytes())["assets"]
-    asset, = (entry for entry in assets if entry["id"] == "m49_regions")
-    selector = asset["selector"]
-    payload = read_reference(ROOT / "assets/tables" / REGION_FILE)
-    if (asset["mount"] != REGION_FILE or payload is None
-            or hashlib.sha256(payload).hexdigest() != selector["sha256"]
-            or not selector["min_bytes"] <= len(payload) <= selector["max_bytes"]):
-        raise ValueError("table data does not match the operator declaration")
-    return payload
 
 
 def _publish(out: Path, entries: dict[str, bytes]) -> dict:
@@ -112,13 +98,10 @@ def _publish(out: Path, entries: dict[str, bytes]) -> dict:
 
 def publish_table_data(out: Path) -> dict:
     """Publish the independent file for docs/protocol/asset-library.md beside the application."""
-    return _publish(out, {REGION_FILE: _table_data()})[REGION_FILE]
-
-
-def publish_table_files(out: Path, wheel: Path) -> dict:
-    """Publish two separate, verified downloads. Neither is installed into the application."""
-    rows = _publish(out, {wheel.name: release_bytes(wheel, require_region=True), REGION_FILE: _table_data()})
-    return {"table_library": rows[wheel.name], "table_data": rows[REGION_FILE]}
+    payload = read_reference(ROOT / "assets/tables" / REGION_FILE)
+    if payload is None:
+        raise ValueError("table data does not match the pinned M49 reference")
+    return _publish(out, {REGION_FILE: payload})[REGION_FILE]
 
 
 def launcher(directory: Path, name: str, command: str) -> None:
@@ -126,7 +109,7 @@ def launcher(directory: Path, name: str, command: str) -> None:
         path = directory / (name + ".cmd")
         text = (
             '@echo off\nsetlocal DisableDelayedExpansion\n'
-            'set "OPERON_ROOT=%~dp0workspace"\nset "OPERON_DATA="\nset "OPERON_SECRETS="\n'
+            'set "OPERONSI_ROOT=%~dp0workspace"\nset "OPERONSI_DATA="\nset "OPERONSI_SECRETS="\n'
             '"%~dp0python\\python.exe" -I -B -X utf8 ' + command + ' %*\n'
         )
     else:
@@ -134,7 +117,7 @@ def launcher(directory: Path, name: str, command: str) -> None:
         text = (
             '#!/bin/sh\nset -eu\n'
             'here="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"\n'
-            'export OPERON_ROOT="$here/workspace"\nunset OPERON_DATA OPERON_SECRETS\n'
+            'export OPERONSI_ROOT="$here/workspace"\nunset OPERONSI_DATA OPERONSI_SECRETS\n'
             'exec "$here/python/bin/python3" -I -B -X utf8 ' + command + ' "$@"\n'
         )
     path.write_text(text, encoding="ascii")
@@ -152,6 +135,22 @@ def archive_target(system: str, machine: str) -> str:
     if system == "linux" and cpu == "x86_64":
         return "linux-x86_64.tar.gz"
     raise ValueError(f"unsupported native build target {system}/{machine}")
+
+
+def verify_quota_calendar(command, directory):
+    """Probe the packaged interpreter across a local month boundary without consulting the host Python."""
+    probe = """
+import os
+from datetime import datetime, timedelta, timezone
+from operonsi.transfer_usage import month
+instant = datetime(2031, 3, 1, 7, 59, tzinfo=timezone.utc)
+os.environ.pop("OPERONSI_TIMEZONE", None)
+assert month(instant) == "2031-03"
+os.environ["OPERONSI_TIMEZONE"] = "America/Los_Angeles"
+assert month(instant) == "2031-02"
+assert month(instant + timedelta(minutes=1)) == "2031-03"
+"""
+    subprocess.run([*command, "-c", probe], cwd=directory, check=True, timeout=60)
 
 
 def verify_runtime(command, directory: Path, target: str) -> None:
@@ -214,32 +213,27 @@ def _archive(directory: Path, destination: Path, windows: bool) -> None:
         with destination.open("wb") as raw, gzip.GzipFile(filename="", mode="wb", compresslevel=3,
                                                           fileobj=raw, mtime=0) as stream:
             with tarfile.open(fileobj=stream, mode="w") as bundle:
-                bundle.add(directory, arcname="Operon", filter=_portable_member)
+                bundle.add(directory, arcname="OperonSI", filter=_portable_member)
 
 
 def build(runtime: Path, sha256: str, wheel: Path, out: Path, wheelhouse: Path | None = None,
-          *, include_table_data: bool = False, table_wheel: Path | None = None, build: int | None = None) -> dict:
+          *, include_table_data: bool = False, build: int | None = None) -> dict:
     target = archive_target(sys.platform, platform.machine())
     if build is not None:
         verify_build(wheel, build)
     if digest(runtime) != sha256:
         raise ValueError("standalone CPython archive SHA256 mismatch")
-    if not wheel.match("operon_studio-*-py3-none-any.whl") or not wheel.is_file():
-        raise ValueError("expected the Operon Studio application wheel")
-    if include_table_data and table_wheel is None:
-        candidates = list(wheel.parent.glob("operon_table_library-*-py3-none-any.whl"))
-        if len(candidates) != 1:
-            raise ValueError("specify --table-wheel or supply one table wheel beside the application wheel")
-        table_wheel, = candidates
+    if not wheel.match("operonsi_studio-*-py3-none-any.whl") or not wheel.is_file():
+        raise ValueError("expected the OperonSI Studio application wheel")
     out.mkdir(parents=True, exist_ok=True)
     windows = os.name == "nt"
     version = wheel.name.split("-")[1]
-    archive = out / f"operon-{version}-portable-{target}"
+    archive = out / f"operonsi-{version}-portable-{target}"
     # The unpacked Unix runtime needs native symlink and case semantics even
     # when the release directory is a mounted Windows drive. Only the completed
     # archive needs staging on the destination filesystem for atomic replace.
     with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir=out) as stage:
-        directory = Path(tmp).resolve() / "Operon"
+        directory = Path(tmp).resolve() / "OperonSI"
         directory.mkdir()
         with tarfile.open(runtime, "r:gz") as bundle:
             bundle.extractall(directory, filter="data")
@@ -258,7 +252,7 @@ def build(runtime: Path, sha256: str, wheel: Path, out: Path, wheelhouse: Path |
         scripts = directory / ("python/Scripts" if windows else "python/bin")
         original = set(scripts.glob("*"))
         subprocess.run([*pip, "install", "--quiet", "--no-compile", "--no-warn-script-location",
-                        "--no-index", "--find-links", downloads, f"operon-studio=={version}"],
+                        "--no-index", "--find-links", downloads, f"operonsi-studio=={version}"],
                        cwd=directory, check=True, timeout=120)
         _prune_shims(scripts, original)
         # The installed platform has no need for CPython's offline pip installer.
@@ -267,13 +261,14 @@ def build(runtime: Path, sha256: str, wheel: Path, out: Path, wheelhouse: Path |
         if any(file.suffix.lower() == ".whl" for file in directory.rglob("*")):
             raise ValueError("Unexpected wheel in platform package")
         subprocess.run([*pip, "check"], cwd=directory, check=True, timeout=60)
+        verify_quota_calendar(command, directory)
         # Verify the installed package from outside the source checkout, before publishing it.
         probe = """
 import sys
 from pathlib import Path
 import bcrypt, nacl.bindings, numpy, paramiko
 from cryptography import x509
-from operon import analysis, serve
+from operonsi import analysis, serve
 from mcp.server import Server
 assert Path(analysis.__file__).resolve().is_relative_to(Path.cwd())
 assert not analysis.TABLES.exists()
@@ -286,33 +281,35 @@ assert product()["build"] == int(sys.argv[1]), "Installed Studio build mismatch"
 assert product()["version"] == sys.argv[2], "Installed Studio version mismatch"
 """
         env = os.environ.copy()
-        env.pop("OPERON_BUILD", None)
+        env.pop("OPERONSI_BUILD", None)
         subprocess.run([*command, "-c", probe, *([str(build), version] if build is not None else [])],
                        cwd=directory, check=True, timeout=60, env=env if build is not None else None)
         for name in ("LICENSE", "NOTICE"):
             shutil.copyfile(ROOT / name, directory / name)
         shutil.copytree(ROOT / "THIRD_PARTY_NOTICES", directory / "THIRD_PARTY_NOTICES")
-        launcher(directory, "operon", "-m operon.entry")
-        launcher(directory, "studio", "-m operon.entry host serve --open")
+        launcher(directory, "operonsi", "-m operonsi.entry")
+        launcher(directory, "studio", "-m operonsi.entry host serve --open")
+        for tool in ("service", "uninstall"):
+            script = tool + (".cmd" if windows else ".sh")
+            shutil.copyfile(ROOT / "scripts" / script, directory / script)
+            (directory / script).chmod(0o755)
         if not windows:
-            # RemoteAdapter invokes <remote-root>/bin/operon with --root.
+            # RemoteAdapter invokes <remote-root>/bin/operonsi with --root.
             # Keep it relocatable and use the same runtime as the local CLI.
-            remote = directory / "workspace/bin/operon"
+            remote = directory / "workspace/bin/operonsi"
             remote.parent.mkdir(parents=True)
-            remote.write_text(
-                '#!/bin/sh\nset -eu\n'
-                'here="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"\n'
-                'exec "$here/operon" "$@"\n',
-                encoding="ascii",
-            )
+            from operonsi.removal_payload import REMOTE_LAUNCHER
+            remote.write_bytes(REMOTE_LAUNCHER)
             remote.chmod(0o755)
+        from operonsi.removal_payload import stamp
+        stamp(directory)
         temp_archive = Path(stage) / archive.name
         _archive(directory, temp_archive, windows)
         extra = {}
         if build is not None:
             extra.update(build=build, build_member=verify_build(temp_archive, build))
-        if table_wheel is not None:
-            extra.update(publish_table_files(out, table_wheel))
+        if include_table_data:
+            extra["table_data"] = publish_table_data(out)
         temp_archive.replace(archive)
     return {"target": target, "archive": str(archive), "sha256": digest(archive), "bytes": archive.stat().st_size,
             "runtime_sha256": sha256, "app_sha256": digest(wheel), **extra}
@@ -326,7 +323,6 @@ if __name__ == "__main__":
     parser.add_argument("--build", type=int, default=release_stamp(), help="override the version stamp for historical packages")
     parser.add_argument("--wheelhouse", type=Path, help="resolve dependencies offline from this directory")
     parser.add_argument("--include-table-data", action="store_true",
-                        help="publish the sibling table wheel and M49 file separately beside the archive")
-    parser.add_argument("--table-wheel", type=Path, help="publish this table wheel and the separate M49 file")
+                        help="publish the verified M49 file separately beside the archive")
     parser.add_argument("--out", type=Path, required=True)
     print(json.dumps(build(**vars(parser.parse_args()))))

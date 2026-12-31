@@ -51,7 +51,7 @@ def window_rows(sequence: str, designs: list[str], windows: list[tuple[int, int]
 class EsmIfMaskedRegionScanStep(Step):
     """Scan a sliding masked window along a chain and score each window."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "esm_if_masked_region_scan.EsmIfMaskedRegionScanStep.parameters.json"
 
     @classmethod

@@ -7,16 +7,16 @@ import re
 
 import pytest
 
-from operon.root_state import root_fingerprint
+from operonsi.root_state import root_fingerprint
 from test_codex_portable_peer_live import (BUNDLE, HOST, SHA, _browser, _incoming_proof,
                                           _installed_https, _verify_downloads)
 
 
-@pytest.mark.skipif(not (HOST and BUNDLE and SHA and os.getenv("OPERON_TEST_SSH_BROWSER") and
-                         os.getenv("OPERON_TEST_INITIATOR_ARCHIVE")),
+@pytest.mark.skipif(not (HOST and BUNDLE and SHA and os.getenv("OPERONSI_TEST_SSH_BROWSER") and
+                         os.getenv("OPERONSI_TEST_INITIATOR_ARCHIVE")),
                     reason="Dedicated peer, portable builds and browser required")
 def test_studio_portable_delegate(tmp_path, request, record_property):
-    browser = os.environ["OPERON_TEST_SSH_BROWSER"]
+    browser = os.environ["OPERONSI_TEST_SSH_BROWSER"]
     with _installed_https(tmp_path, record_property, request, receive=True) as (source, peer, ticket, pin, _):
         assert not peer.cli("analysis", "discover")["operators"]
         assert peer.cli("account", "grant-compute", "worker",
@@ -35,7 +35,7 @@ def test_studio_portable_delegate(tmp_path, request, record_property):
             digest = hashlib.sha256(plan.read_bytes()).hexdigest()
             outgoing = plan.parents[2] / "outgoing"
             assert not list(outgoing.glob("*.json"))
-            peer.shell("test ! -e Operon/workspace/data/incoming", label="no delegation before confirmation")
+            peer.shell("test ! -e OperonSI/workspace/data/incoming", label="no delegation before confirmation")
 
             receipt = studio("delegate-send", capsule=cap, executor=pin)
             run = receipt["run"]

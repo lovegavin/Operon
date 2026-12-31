@@ -11,7 +11,7 @@ from ._regression54_common import gq_points, ols_rss, regression_series
 
 
 class GoldfeldQuandtStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'goldfeld_quandt.GoldfeldQuandtStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

@@ -60,7 +60,7 @@ export function LibraryCatalog({onInstalled}: {onInstalled?: () => Promise<void>
   return <section className="operator-install-card">
     <div className="operator-install-heading">
       <span><Package size={24}/></span>
-      <div><h3>{t('在线算子库目录')}</h3><code>github.com/lovegavin/Operon</code></div>
+      <div><h3>{t('在线算子库目录')}</h3><code>github.com/lovegavin/OperonSI</code></div>
     </div>
     <div className="catalog-search">
       <input aria-label={t('搜索算子库')} value={query}

@@ -7,15 +7,15 @@ from zipfile import ZipFile
 
 import pytest
 
-from operon import analysis
-from operon.assets.plan import finalize_plan
-from operon.capsules import exchange, frozen, interpreter, validation
-from operon.graphs.bindings import _identity
-from operon.libraries import install_library, uninstall_library
+from operonsi import analysis
+from operonsi.assets.plan import finalize_plan
+from operonsi.capsules import exchange, frozen, interpreter, validation
+from operonsi.graphs.bindings import _identity
+from operonsi.libraries import install_library, uninstall_library
 from scripts import build_matrix_library, build_spatial_library, build_statistics_library
 from scripts import build_classification_library, build_influence_library, build_partition_library
 from scripts import build_agreement_library, build_association_library, build_calibration_library
-from scripts import build_forecast_library
+from scripts import build_forecast_library, build_bivariate_library
 from scripts import build_glm_library
 from scripts import build_annotation_library
 from scripts import build_alignment_library
@@ -35,14 +35,17 @@ def test_every_current_operator_has_matching_scientific_evidence(workspace, tmp_
                    build_agreement_library, build_calibration_library, build_grayscale_library,
                    build_similarity_library, build_partial_library, build_probability_library, build_posthoc_library,
                    build_binomial_library, build_alignment_library, build_annotation_library, build_glm_library,
-                   build_forecast_library):
+                   build_forecast_library, build_bivariate_library):
         install_library(workspace.data, module.build(tmp_path / "wheels"))
     catalog, _, ambiguous = analysis._available(workspace.data, analysis._catalog())
     assert not ambiguous
     approved = {k for k in interpreter._APPROVED if k[:2] in validation.RELEASES}
     assert approved == validation._REVIEWED.keys()
-    assert len(approved - catalog.keys()) == 117 + 85
-    assert catalog.keys() <= approved and len(catalog) == 117
+    prior_matrix = {("operonsi-matrix", "1.3.1", name) for lib, version, name in catalog
+                    if (lib, version) == ("operonsi-matrix", "1.3.2")}
+    assert len(prior_matrix) == 5 and prior_matrix <= approved - catalog.keys()
+    assert len(approved - catalog.keys() - prior_matrix) == 117 + 85 + 123 + 119
+    assert catalog.keys() <= approved and len(catalog) == 123
     rows = []
     for key, pair in sorted(catalog.items()):
         files = catalog.companions[key]
@@ -55,25 +58,25 @@ def test_every_current_operator_has_matching_scientific_evidence(workspace, tmp_
         assert all(case["conclusion"] == "pass" and case["deviation"] <= case["tolerance"]
                    for case in result["cases"])
         rows.append(dict(identity=key, sha256=sha256(raw).hexdigest(), cases=len(result["cases"])))
-    expected = {("operon-seed", "2.7.1"): (14, 14), ("tables", "1.4.1"): (4, 6),
-                ("operon-spatial", "1.4.1"): (6, 8), ("operon-matrix", "1.3.1"): (5, 7),
-                ("operon-statistics", "1.5.1"): (24, 53), ("operon-partition", "1.1.1"): (8, 24),
-                ("operon-classification", "1.0.2"): (7, 35), ("operon-influence", "1.0.1"): (8, 32),
-                ("operon-twosample", "1.0.1"): (4, 24), ("operon-association", "1.0.1"): (5, 40),
-                ("operon-diagnostics", "1.0.0"): (4, 32), ("operon-agreement", "1.0.0"): (5, 40),
-                ("operon-calibration", "1.0.0"): (3, 24), ("operon-grayscale", "1.0.0"): (1, 12),
-                ("operon-similarity", "1.0.0"): (1, 30), ("operon-partial", "1.0.0"): (1, 17),
-                ("operon-probability", "1.0.0"): (3, 61), ("operon-posthoc", "1.0.0"): (2, 72),
-                ("operon-binomial", "1.0.0"): (1, 55), ("operon-alignment", "1.0.0"): (1, 54),
-                ("operon-annotation", "1.0.0"): (1, 64),
-                ("operon-glm", "1.0.0"): (4, 48),
-                ("operon-forecast", "1.0.0"): (5, 60)}
+    expected = {("operonsi-seed", "2.7.1"): (14, 14), ("tables", "1.4.2"): (4, 6),
+                ("operonsi-spatial", "1.4.1"): (6, 8), ("operonsi-matrix", "1.3.2"): (5, 9),
+                ("operonsi-statistics", "1.5.1"): (24, 53), ("operonsi-partition", "1.1.1"): (8, 24),
+                ("operonsi-classification", "1.0.2"): (7, 35), ("operonsi-influence", "1.0.1"): (8, 32),
+                ("operonsi-twosample", "1.0.1"): (4, 24), ("operonsi-association", "1.0.1"): (5, 40),
+                ("operonsi-diagnostics", "1.0.0"): (4, 32), ("operonsi-agreement", "1.0.0"): (5, 40),
+                ("operonsi-calibration", "1.0.0"): (3, 24), ("operonsi-grayscale", "1.0.0"): (1, 12),
+                ("operonsi-similarity", "1.0.0"): (1, 30), ("operonsi-partial", "1.0.0"): (1, 17),
+                ("operonsi-probability", "1.0.0"): (3, 61), ("operonsi-posthoc", "1.0.0"): (2, 72),
+                ("operonsi-binomial", "1.0.0"): (1, 55), ("operonsi-alignment", "1.0.0"): (1, 54),
+                ("operonsi-annotation", "1.0.0"): (1, 64),
+                ("operonsi-glm", "1.0.0"): (4, 48),
+                ("operonsi-forecast", "1.0.0"): (5, 60), ("operonsi-bivariate", "1.0.0"): (6, 48)}
     assert {key[:2] for key in catalog} == expected.keys()
     for pair, counts in expected.items():
         cases = [row["cases"] for row in rows if row["identity"][:2] == pair]
         assert (len(cases), sum(cases)) == counts
     current = rows
-    assert len(current) == 117 and sum(row["cases"] for row in current) == 812
+    assert len(current) == 123 and sum(row["cases"] for row in current) == 862
     record_property("scientific_evidence", json.dumps(current))
 
 
@@ -86,8 +89,10 @@ def test_frozen_evidence_is_the_original_file_even_after_uninstall(workspace, of
     by_key = {_identity(json.loads(data)["operator"]): data for data in raw}
     originals = {frozen._operator_dir(k) + "/validation.json": by_key[k] for k in selected}
     assert {p: v.encode() for p, v in plan["files"].items() if p.endswith("/validation.json")} == originals
-    assert [p for p in plan["files"] if p.endswith("asset-plan.json")] == ["asset-plan.json"]
-    assert len(json.loads(plan["files"]["asset-plan.json"])["operators"]) == len(selected)
+    assert not any(p.endswith("asset-plan.json") for p in plan["files"])
+    from operonsi.assets.local_files import requirements
+    assert json.loads(plan["files"][frozen.REQUIREMENTS]) == requirements(selected)
+    assert len(json.loads(plan["files"][frozen.REQUIREMENTS])["requirements"]) == 1
     cap = plan["capsule_id"]
     data = analysis._encode(plan)
     package = exchange.pack(data)
@@ -110,7 +115,7 @@ def test_frozen_evidence_is_the_original_file_even_after_uninstall(workspace, of
     install(workspace.data)
     run = workspace.run(cap)
     assert run["status"] == "succeeded"
-    assert workspace.export_capsule(cap)["files"]["plan.json"]["content"].encode() == data
+    assert workspace.export_capsule(cap)["files"][exchange.NAME] == exchange.attachment(data)
     assert frozen.freeze(*frozen.verify(plan)) == plan
     record_property("frozen_validation", json.dumps(dict(
         capsule=cap, run=run["run_id"], result=run["result_sha256"],
@@ -126,7 +131,7 @@ def test_recalculated_manifest_cannot_cover_rewritten_comparisons(workspace, dam
     plan = _build(workspace)
     files = plan["files"].copy()
     paths = {json.loads(v)["operator"]["operator_id"]: p for p, v in files.items() if p.endswith("/validation.json")}
-    path = paths["operon-seed.rank_transform"]
+    path = paths["operonsi-seed.rank_transform"]
     doc = json.loads(files[path])
     case, = doc["cases"]
     if damage == "all":
@@ -135,7 +140,7 @@ def test_recalculated_manifest_cannot_cover_rewritten_comparisons(workspace, dam
     elif damage == "partial":
         del files[path]
     elif damage == "swap":
-        other = paths["operon-seed.to_csv"]
+        other = paths["operonsi-seed.to_csv"]
         files[path], files[other] = files[other], files[path]
     elif damage in ("extra", "alias"):
         dest = "operators/other/validation.json" if damage == "extra" else path.replace("/validation", "/./validation")
@@ -240,15 +245,18 @@ def test_freeze_cannot_replace_the_acquisition_in_verified_operator_files():
     mapping["sources"] = [{"kind": "https", "url": url}]
     files["asset-plan.json"] = validation.canonical(finalize_plan(doc))
     plan = frozen.freeze(graph, raw, catalog)
-    entries = json.loads(plan["files"]["asset-plan.json"])["entries"]
-    assert len(entries) == 2
+    assert url not in json.dumps(plan) and "asset-plan.json" not in plan["files"]
+    entries = json.loads(plan["files"][frozen.REQUIREMENTS])["requirements"]
+    assert len(entries) == 2 and all("sources" not in row for row in entries)
     entry, = [e for e in entries if e["id"] == "m49_regions"]
-    assert entry["sources"] == [{"kind": "https", "url": url}]
+    assert entry["selector"]["sha256"] == mapping["sha256"]
+    with pytest.raises(ValueError):
+        frozen.verify(repack({**plan["files"], "asset-plan.json": files["asset-plan.json"].decode()}))
     checked = frozen.verify(plan)
     assert frozen.freeze(*checked) == plan
     for source in (catalog, checked[2]):
-        with pytest.raises(ValueError, match="asset sources"):
-            frozen.freeze(graph, raw, source, sources={})
+        with pytest.raises(ValueError, match="acquisition instructions"):
+            frozen.freeze(graph, raw, source, sources={"m49_regions": mapping["sources"]})
     modified = deepcopy(checked)
     modified[1]["csv"] = "code,value\n142,11\n"
     with pytest.raises(ValueError):

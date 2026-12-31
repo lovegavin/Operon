@@ -46,7 +46,7 @@ def _read_rows(path: Path) -> pd.DataFrame:
 
 
 class CytobandReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """Cytogenetic band reader."""
     parameters_file = 'cytoband_reader.CytobandReader.parameters.json'
     definition = {

@@ -85,7 +85,7 @@ def disorder_segments(
 
 
 class SequenceDisorderPredictorStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "sequence_disorder_predictor.SequenceDisorderPredictorStep.parameters.json"
 
     definition = {

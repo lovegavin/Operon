@@ -7,10 +7,12 @@ import shutil
 
 import pytest
 
-from operon import analysis
-from operon.assets.inspection import saved_inventory
+from operonsi import analysis
+from operonsi.assets import official
+from operonsi.assets.inspection import saved_inventory
 from test_analysis_queue import stored
-from operon.libraries import install_library
+from test_studio_canvas_capsule_live import SETUP, CHART, BUILD, runtime
+from operonsi.libraries import install_library
 from library_fixtures import legacy_wheel
 from test_fixed_library_package import make_package
 from test_studio_analysis_live import live_studio, studio_chrome
@@ -25,7 +27,7 @@ def tables(tmp_path, monkeypatch):
 
 
 def _binding(name):
-    return dict(library_id='tables', library_version='1.4.1', operator_id=name)
+    return dict(library_id='tables', library_version='1.4.2', operator_id=name)
 
 
 def _add_group(tmp_path):
@@ -51,6 +53,7 @@ DRIVER = r"""
   const refresh = () => q('#refresh-operators').click();
   const clear = () => detail.hidden && !detail.textContent;
   const raw = () => detail.querySelector('.operator-raw-json');
+  await wait('initial canvas inventory', () => q('#canvas-palette [data-operator="table.group"]'));
   const calls = [], send = win.fetch;
   let hold, release, truncate;
   win.fetch = async (url, init) => {
@@ -82,13 +85,13 @@ DRIVER = r"""
 
 
 DETAILS = DRIVER + r"""
-  check(Array.from(versions.options, o => o.value).sort().join() === ',tables@1.4.1' && versions.value === '' &&
+  check(Array.from(versions.options, o => o.value).sort().join() === ',tables@1.4.2' && versions.value === '' &&
     el('prev').disabled && el('next').disabled && !health, 'installed version and pagination');
   const catalog = {};
   for (const name of names()) {
     const item = row(name);
-    check(item.dataset.library === 'tables' && item.dataset.version === '1.4.1' &&
-          item.innerText.includes('tables@1.4.1'), 'exact library release');
+    check(item.dataset.library === 'tables' && item.dataset.version === '1.4.2' &&
+          item.innerText.includes('tables@1.4.2'), 'exact library release');
     const metadata = await inspect(name);
     const zh = detail.innerText, zhRow = row(name).innerText;
     language('en');
@@ -98,13 +101,13 @@ DETAILS = DRIVER + r"""
     check(detail.innerText === zh, 'translate back');
   }
   const reads = calls.length;
-  change(versions, 'tables@1.4.1');
+  change(versions, 'tables@1.4.2');
   check(names().length === 4, 'all operators belong to one library release');
-  change(search, '有效值数量  CSV 1.4.1');
+  change(search, '有效值数量  CSV 1.4.2');
   check(names().join() === 'table.group' && clear(), 'Chinese query hides unrelated selection');
   language('en');
   check(names().join() === 'table.group' && search.value.includes('有效值数量'), 'search survives language change');
-  check(versions.value === 'tables@1.4.1', 'version survives language change');
+  check(versions.value === 'tables@1.4.2', 'version survives language change');
   change(versions, '');
   change(search, '  BAR   svg ');
   check(names().join() === 'chart.bar', 'case-insensitive English search');
@@ -143,7 +146,7 @@ def test_versioned_operator_details_and_local_search(tables, live_studio, record
             text = item[lang]
             summary = descriptions[name][lang]
             assert summary in text and summary in item[lang + 'Row']
-            assert name in text and 'tables@1.4.1' in text
+            assert name in text and 'tables@1.4.2' in text
             for port, kind in (op['inputs'] | op['outputs']).items():
                 assert port in text and kind in text
             for param, spec in op['parameters'].items():
@@ -168,7 +171,7 @@ def spatial_library(tmp_path):
 
 SMOOTH_RUNTIME = r"""/* canvas */
   const q = selector => doc.querySelector(selector);
-  const smooth = '[data-library="operon-spatial"][data-version="1.4.1"][data-operator="spatial.smooth"]';
+  const smooth = '[data-library="operonsi-spatial"][data-version="1.4.1"][data-operator="spatial.smooth"]';
   const item = () => q('#canvas-palette ' + smooth);
   await wait('installed smooth operator', () => item()?.draggable && !item().disabled);
   item().click();
@@ -199,7 +202,7 @@ def test_smooth_has_explicit_runtime_without_packages_or_resources(spatial_libra
     seen = live_studio[0].get(timeout=45)
     assert 'metadata' in seen, seen
     op = seen['metadata']
-    assert (op['library_id'], op['library_version'], op['operator_id']) == ('operon-spatial', '1.4.1', 'spatial.smooth')
+    assert (op['library_id'], op['library_version'], op['operator_id']) == ('operonsi-spatial', '1.4.1', 'spatial.smooth')
     expected = runtime_declaration()
     assert {name: op[name] for name in expected} == expected
     runtime = '{version} · {asset}'.format(**expected['python_runtime'])
@@ -274,7 +277,7 @@ def test_operator_catalog_tracks_broken_missing_and_restored_files_without_resta
 
 LATE = DRIVER + r"""
   change(search, 'M49');
-  change(versions, 'tables@1.4.1');
+  change(versions, 'tables@1.4.2');
   hold = true;
   if (pending === 'list') refresh();
   else row('table.m49_region').click();
@@ -283,9 +286,15 @@ LATE = DRIVER + r"""
   check(!rows().length && !search.value && !versions.value && clear() && !health &&
     !el('status').textContent && !el('page-info').textContent, 'discard account view');
   await observe({lease:'change'});
-  q('#login-account').value = 'bob';
-  q('#login-password').value = 'Bob-Test-12345';
-  q('#login-form').requestSubmit();
+  const beforeLogin = calls.length;
+  await login('Bob', true);
+  await wait('new canvas inventory', () => q('#canvas-palette [data-operator="table.group"]'));
+  const startup = calls.splice(beforeLogin);
+  check(startup.every(call => ['analysis.jobs', 'analysis.list', 'analysis.discover',
+    'canvas.list', 'canvas.create'].includes(call.command)) &&
+    ['analysis.discover', 'canvas.list', 'canvas.create'].every(command =>
+      startup.some(call => call.command === command)), 'discover and initialize the new account canvas only');
+  await workspacePage('operators');
   await wait('new account catalog', () => q('#whoami').textContent === 'bob' && rows().length === 3 &&
     !health && !row('table.m49_region'));
   await inspect('table.group');
@@ -369,7 +378,7 @@ PAGER = DRIVER + r"""
       const group = data.operators.find(op => op.operator_id === 'table.group');
       for (let i = 0; i < 37; ++i) data.operators.push({...group, operator_id:'demo.g' + i});
       data.operators.push({...group, library_version:'2.1.0'});
-      data.operators.push({...group, library_id:'alternate'});
+      data.operators.push({...group, library_id:'alternate', library_version:'1.4.1'});
     }
     return win.Response.json(document);
   };
@@ -388,9 +397,9 @@ PAGER = DRIVER + r"""
     'filter by release');
   change(versions, 'alternate@1.4.1');
   check(rows().length === 1 && row('table.group').dataset.library === 'alternate', 'filter by library');
-  change(versions, 'tables@1.4.1');
+  change(versions, 'tables@1.4.2');
   change(search, 'table.group');
-  check(rows().length === 1 && row('table.group').dataset.version === '1.4.1' && row('table.group').dataset.library === 'tables', 'narrow by name and version');
+  check(rows().length === 1 && row('table.group').dataset.version === '1.4.2' && row('table.group').dataset.library === 'tables', 'narrow by name and version');
   win.fetch = originalFetch;
   row('table.group').dispatchEvent(new win.KeyboardEvent('keydown', {bubbles:true,key:'Enter'}));
   await wait('keyboard detail', () => raw());
@@ -405,136 +414,105 @@ def test_operator_pager_and_exact_version_with_extended_browser_response(tables,
     assert _requests(seen, record_property)[-1] == _binding('table.group')
 
 
-@pytest.fixture
-def stale_example(tables, monkeypatch, tmp_path):
-    from runtime_assets import install
-
-    install(tmp_path / 'data')
-    discover = analysis.discover
-
-    def earlier_template(*args, **kwargs):
-        catalog = discover(*args, **kwargs)
-        if catalog['example']:
-            catalog['example']['graph']['name'] = 'Previous CSV template'
-        return catalog
-
-    monkeypatch.setattr(analysis, 'discover', earlier_template)
-
-
-SWAP = r"""
-  const graph = () => JSON.parse(field('graph').textContent);
-  const version = () => graph().nodes.find(n => n.operator.operator_id === 'table.group' &&
-    n.operator.library_id === 'tables').operator.library_version;
-  check(version() === '1.4.1' && graph().name === 'Previous CSV template', 'stale template');
-  await observe({lease:'replace'});
-  const win = doc.defaultView, send = win.fetch, calls = [];
-  win.fetch = async (url, init) => {
-    const reply = await send.call(win, url, init);
-    if (url !== '/api/execute') return reply;
-    const {command} = JSON.parse(init.body);
-    calls.push(command);
-    if (command === 'analysis.show' && damage) {
-      const data = await reply.json();
-      data.result.graph.nodes[0].operator.library_version = '2.0.0';
-      return win.Response.json(data);
-    }
-    return reply;
-  };
-  input('group','group'); input('value','value');
-  input('csv', 'group,value,other\nF,bad,3\n');
-  await click('quick');
-  const failed = {run:field('run-id').value, capsule:field('capsule').value, rev:field('revision').textContent,
-    shown:graph(), status:field('status').textContent};
-  check(failed.run && failed.capsule && failed.status.includes('CSV line 2'), 'keep failed node');
-  input('csv', 'group,value,other\nF,9007199254740993,3\nF,-9007199254740992,4\n');
-  await click('quick');
-  const id = field('run-id').value, capsule = field('capsule').value;
-  const rev = field('revision').textContent, shown = graph(), status = field('status').textContent;
-  if (damage) {
-    check(failed.rev === '—' && failed.status.includes('无法核对') && status.includes('无法核对') &&
-      rev === '—' && id && capsule && field('recovery').hidden && field('build').disabled &&
-      field('result').hidden, 'unverified revision, no retry');
-    await click('lookup');
-    check(field('run-id').value === id && field('capsule').value === capsule, 'same IDs');
-  } else {
-    check(version() === '1.4.1' && failed.rev === rev && field('result-revision').textContent === rev,
-      'actual grouping version');
-  }
-  const out = await result();
-  let edit = null;
-  if (!damage) {
-    input('value', 'other');
-    const edited = await save();
-    check(edited !== rev && version() === '1.4.1', 'retain the executed binding on edit');
-    edit = {rev:edited, saved:graph()};
-  }
-  await observe({failed, out, shown, rev, status, edit, calls, damage});
+PINNED = SETUP + CHART + """
+  await observe({lease:'install'});
+  check(!q('#page-analysis') && !q('#analysis-quick'), 'no retired shortcut');
+""" + BUILD + """
+  const graph = [...dialog.querySelectorAll('pre')].map(el => JSON.parse(el.textContent))
+    .find(section => section.graph_id === 'store_sales');
+  check(graph.nodes[0].operator.library_id === 'tables' &&
+    graph.nodes[0].operator.library_version === '1.4.2', 'same operator after adding a second library');
+  press('confirm-submit');
+  await wait('terminal receipt', () => ['failed','succeeded'].includes(receipt.dataset.state) && visible(c('rerun')));
+  check(receipt.dataset.capsule === capsule && revision() === saved, 'same capsule and graph');
+  check(!calls('group').length && !calls('run').length && calls('submit').length === 1, 'explicit submission');
+  await observe({saved, capsule, graph, run:receipt.dataset.run, state:receipt.dataset.state});
 """
 
 
-@pytest.mark.parametrize('live_studio', ['const damage = ' + case + ';\n' + SWAP for case in ('false', 'true')],
-                         indirect=True, ids=['changed', 'wrong-graph'])
-def test_quick_uses_the_executed_revision_after_library_change(stale_example, live_studio, tmp_path, record_property):
+@pytest.mark.parametrize(('live_studio','expected'), [
+    (PINNED, 'succeeded'), (PINNED.replace(',7\\n', ',bad\\n'), 'failed')
+], indirect=['live_studio'], ids=['completed','bad-value'])
+def test_canvas_keeps_exact_binding_after_library_change(tables, runtime, live_studio, tmp_path,
+                                                        record_property, expected):
     observations, resume, accounts, _ = live_studio
-    assert observations.get(timeout=35) == {'lease': 'replace'}
+    assert observations.get(timeout=35) == {'lease': 'install'}
     _add_group(tmp_path)
     resume.set()
     seen = observations.get(timeout=40)
-    assert 'out' in seen, seen
+    assert seen.get('state') == expected, seen
     ws = analysis.Workspace(tmp_path / 'data', accounts.list(only='alice')[0])
-    failed, out = seen['failed'], seen['out']
-    first, second = (stored(ws, row['capsule'], row['run']) for row in (failed, out))
-    assert first['status'] == 'failed' and second['status'] == 'succeeded'
-    assert first['steps'][-1]['id'] == 'grouped' and '失败节点 · grouped' in failed['status']
-    assert 'analysis.run' not in seen['calls'] and 'analysis.submit' not in seen['calls']
-    assert len(list(ws.capsules.glob('*/runs/*.json'))) == 2
-    assert first['revision'] == second['revision'] and first['run_id'] != second['run_id']
-    assert seen['calls'].count('analysis.group') == seen['calls'].count('analysis.show') == 2
-    assert out['rows'] == [['F', '2', '1', '0.5']]
-    assert out['chart'] == second['result']['chart'] and out['report'] == second['result']['report']
-    if not seen['damage']:
-        assert seen['rev'] == second['revision']
-        assert failed['shown'] == seen['shown'] == ws.show(seen['rev'])['graph']
-        assert seen['edit']['saved'] == ws.show(seen['edit']['rev'])['graph']
-    record_property('studio_quick', json.dumps(dict(view=seen, failed=first, run=second, acceptance=False)))
+    record = stored(ws, seen['capsule'], seen['run'])
+    assert record['status'] == expected and record['revision'] == seen['saved']
+    assert ws.show(seen['saved'])['graph'] == seen['graph']
+    assert seen['graph']['nodes'][0]['operator'] == _binding('table.group')
+    assert len(list(ws.capsules.glob('*/runs/*.json'))) == 1
+    if expected == 'succeeded':
+        assert record['steps'][0]['outputs']['groups'] == [dict(group='北店', count=2, sum=12, mean=6)]
+        assert set(record['result']) == {'chart'}
+    else:
+        assert record['steps'][0]['status'] == 'failed' and 'CSV line 2' in record['error']['message']
+        assert 'result' not in record
+    record_property('pinned_graph', json.dumps(seen, ensure_ascii=False))
 
 
-MIXED_TABLES = r"""
-  const q = selector => doc.querySelector(selector);
+ASSET_ADMIN = r"""
+  const win = doc.defaultView, q = selector => doc.querySelector(selector);
+  const picker = q('#asset-plan-library');
   const boxes = () => [...doc.querySelectorAll('#asset-operators input[data-asset-operator]')];
+  const button = q('#asset-resolve-library'), confirmPlan = q('#asset-plan-run');
+  const status = () => q('#asset-status').textContent;
+  const choose = async key => {
+    await wait('available original ' + key, () => [...picker.options].some(o => o.value === key));
+    picker.value = key;
+    picker.dispatchEvent(new win.Event('change', {bubbles:true}));
+    check(picker.selectedOptions[0].textContent === key, 'exact original release');
+  };
+  const review = async () => {
+    await wait('shared plan', () => q('[data-review-plan]') && !q('#asset-saved-rows').inert);
+    q('[data-review-plan]').click();
+    await wait('reviewed exact plan', () => !confirmPlan.disabled);
+    const path = q('#asset-preview-path').textContent;
+    check(path.startsWith('@root/asset-plans/') && !q('#asset-plan-editor') &&
+      !q('#asset-plan-save') && !q('#asset-resolve-capsule'), 'shared read-only plan');
+    return {path, summary:q('#asset-preview-summary').textContent,
+      title:q('#asset-preview-title').textContent, files:q('#asset-preview-items').textContent};
+  };
+  await workspacePage('assets');
+  check(q('#asset-authoring').hidden && !boxes().length, 'ordinary account has no plan authoring');
+  await logout();
+  await login('Owner', true);
+"""
+
+
+MIXED_TABLES = ASSET_ADMIN + r"""
   await observe({lease:'install'});
-  q('#nav a[href="#/assets"]').click();
-  await wait('independent tables', () => q('#asset-plan-library').value === 'tables' && boxes().length);
+  await workspacePage('assets');
+  await choose('tables@1.4.2');
   const labels = boxes().map(el => [el.value, el.closest('label').textContent]);
   check(labels.length === 4 && new Set(labels.map(row => row[0])).size === 4, 'unique tables');
-  for (const name of ['table.group','table.m49_region']) {
-    const el = boxes().find(item => item.value === name);
-    check(el && el.closest('label').textContent.includes('tables@1.4.1'), 'standalone version ' + name);
-    el.click();
-  }
-  const button = q('#asset-resolve-library'), editor = q('#asset-plan-editor');
-  const status = () => q('#asset-status').textContent;
+  for (const name of ['table.group','table.m49_region']) boxes().find(item => item.value === name).click();
   await observe({lease:'switch'});
   button.click();
-  await wait('missing operator', () => !button.disabled && status().includes('operator_not_found'));
-  check(editor.hidden, 'missing operator blocks saving');
+  await wait('missing operator', () => !button.disabled && q('#asset-status').classList.contains('error'));
+  check(!q('[data-review-plan]') && confirmPlan.disabled, 'missing operator blocks issuing');
+  const refused = status();
   await observe({lease:'restore'});
-  const win = doc.defaultView, send = win.fetch.bind(win);
+  button.click();
+  await wait('saved selection', () => !button.disabled && q('[data-review-plan]'));
+  const send = win.fetch;
   win.fetch = async (url, init) => {
-    const reply = await send(url, init);
-    if (url !== '/api/execute' || JSON.parse(init.body).command !== 'asset.resolve') return reply;
+    const reply = await send.call(win, url, init);
+    if (url !== '/api/execute' || JSON.parse(init.body).command !== 'asset.deploy') return reply;
     const data = await reply.json();
-    data.result.plan.source.implementations['tables@1.4.1:table.group'].library_id = 'alternate';
+    data.result.content_sha256 = '0'.repeat(64);
     return win.Response.json(data);
   };
-  button.click();
-  await wait('selection changed', () => !button.disabled && status().includes('operator_selection_changed'));
-  check(editor.hidden && status().includes('重新选择'), 'no editor for mismatched plan');
-  const refused = status();
+  q('[data-review-plan]').click();
+  await wait('mismatched deployment', () => !button.disabled && q('#asset-status').classList.contains('error'));
+  check(q('#asset-deployment').hidden && confirmPlan.disabled, 'never confirm mismatched plan');
   win.fetch = send;
-  button.click();
-  await wait('saved selection', () => !button.disabled && !editor.hidden);
-  await observe({labels, refused, status:status()});
+  await observe({labels, refused, ...await review()});
 """
 
 
@@ -558,38 +536,25 @@ def test_table_plan_tracks_the_standalone_versions_only(tables, live_studio, tmp
     plans, incomplete = saved_inventory(data)
     assert not incomplete and len(plans) == 1
     saved = plans[0]
-    assert saved['plan_id'] in seen['status']
+    assert seen['path'] == '@root/asset-plans/' + saved['plan_id'] + '.json'
+    assert seen['refused'] and saved['created_by']['username'] == 'owner'
     assert saved['source']['implementations'] == {
-        'tables@1.4.1:' + name: _binding(name) for name in ('table.group', 'table.m49_region')}
+        'tables@1.4.2:' + name: _binding(name) for name in ('table.group', 'table.m49_region')}
     assert [row['id'] for row in saved['entries']] == ['cpython_3_12_16_x86_64', 'm49_regions']
     record_property('studio_table_plan', json.dumps(dict(view=seen, plan=saved, acceptance=False)))
 
 
-COMBINED = r"""
-  const q = s => doc.querySelector(s), picker = q('#asset-plan-library');
-  const boxes = () => [...doc.querySelectorAll('#asset-operators [data-asset-operator]')];
+COMBINED = ASSET_ADMIN + r"""
   const ids = () => boxes().map(item => item.value).sort().join();
-  const select = version => {
-    const options = [...picker.options].filter(item => item.textContent === 'tables · ' + version);
-    check(options.length === 1, 'one entry per table release ' + version);
-    picker.value = options[0].value;
-    picker.dispatchEvent(new Event('change', {bubbles:true}));
-  };
-  q('#nav a[href="#/assets"]').click();
-  await wait('both releases', () => picker.options.length === 2 && boxes().length === 5);
-  select('7.0.0');
+  await workspacePage('assets');
+  await wait('both releases', () => picker.options.length === 2);
+  await choose('tables@7.0.0');
   await wait('other table release', () => ids() === 'table.copies,table.m49_region');
-  check(boxes().every(box => box.closest('label').innerText.includes('tables@7.0.0')), 'exact release');
-  select('1.4.1');
+  await choose('tables@1.4.2');
   await wait('combined table release', () => ids() === 'chart.bar,report.summary,table.copies,table.group,table.m49_region');
   for (const box of boxes()) if (['table.group','table.m49_region'].includes(box.value)) box.click();
-  const button = q('#asset-resolve-library');
   button.click();
-  await wait('confirmed mixed selection', () => !button.disabled);
-  check(!q('#asset-plan-editor').hidden, 'saved selection: ' + q('#asset-status').textContent);
-  const rows = [...doc.querySelectorAll('#asset-deps-list .asset-dep-row')];
-  check(rows.length === 2 && rows.every(r => r.innerText.includes('tables@1.4.1')), 'same release');
-  await observe({names: rows.map(r => r.querySelector('.asset-dep-id').textContent).sort()});
+  await observe(await review());
 """
 
 
@@ -598,7 +563,7 @@ def combined_tables(tmp_path, tables):
     from test_library_supply_journey import _package
 
     data = tmp_path / 'data'
-    for version in ('1.4.1', '7.0.0'):
+    for version in ('1.4.2', '7.0.0'):
         install_library(data, _package(tmp_path, 'https://mirror.invalid', name='tables', version=version))
     (tables / 'table.m49_region').rename(tmp_path / 'missing-m49')
     return data
@@ -608,14 +573,18 @@ def combined_tables(tmp_path, tables):
 def test_combined_table_sources_in_one_release(combined_tables, live_studio, record_property):
     observed = live_studio[0].get(timeout=45)
     names = ['table.group', 'table.m49_region']
-    assert observed.get('names') == names, observed
+    assert 'tables · 1.4.2' in observed.get('title', ''), observed
+    assert observed['summary'].startswith(', '.join(names))
     plans, incomplete = saved_inventory(combined_tables)
     assert not incomplete and len(plans) == 1
     plan, = plans
-    assert plan['source']['implementations'] == {'tables@1.4.1:' + name: _binding(name) for name in names}
+    assert plan['source']['implementations'] == {'tables@1.4.2:' + name: _binding(name) for name in names}
     runtime, entry = plan['entries']
     assert runtime['id'] == 'cpython_3_12_16_x86_64'
-    assert entry['id'] == 'm49_regions' and {'kind': 'https', 'url': 'https://mirror.invalid/codes.csv'} in entry['sources']
+    assert entry['id'] == 'm49_regions' and 'mirror.invalid' not in json.dumps(plan)
+    for item in plan['entries']:
+        assert item['sources'] == official.sources(item['sha256'], item['size'])
+        assert item['sha256'] in observed['files']
     record_property('studio_combined_table_plan', json.dumps(plan))
 
 
@@ -636,13 +605,14 @@ OFFICIAL_INDEX = r"""/* canvas */
     const list = element(prefix === 'canvas' ? 'palette' : 'list');
     const ids = () => [...list.querySelectorAll('[data-reference]')].map(el => el.dataset.reference);
     const query = value => change(element('search'), value);
-    await wait('official library on ' + prefix, () => tab('operators') && tab('writer'));
+    await wait('official library on ' + prefix, () => tab('reader') && tab('writer'));
     const counts = {};
     const measure = source => counts[source] = Number(tab(source).querySelector('strong').innerText);
-    check(!tab('readers') && !sources.innerText.includes('可编排') && sources.innerText.includes('只读'),
-      'originals are clearly separate from installed roles');
-    for (const [source,id] of [['reader','operon-seed.read_table'], ['writer','operon-seed.to_csv'],
-                               ['compute','operon-seed.scale_features']]) {
+    const compact = () => !tab('readers') && !tab('operators') && !tab('installed') && !tab('aggregate') &&
+      !element('category') && !sources.querySelector('.catalog-actions') && !ids().length;
+    check(compact(), 'no reference index, combined CSV or all-installed shortcuts');
+    for (const [source,id] of [['reader','operonsi-seed.read_table'], ['writer','operonsi-seed.to_csv'],
+                               ['compute','operonsi-seed.scale_features']]) {
       measure(source);
       tab(source).click();
       const label = {reader:'搜索读取器',writer:'搜索写出器',compute:'搜索算子'}[source];
@@ -655,81 +625,59 @@ OFFICIAL_INDEX = r"""/* canvas */
         rows.length === counts[source] && !ids().length, 'installed ' + source);
       if (source === 'writer') {
         const writer = rows.find(row => row.dataset.operator === id);
-        check(writer.dataset.library === 'operon-seed' &&
+        check(writer.dataset.library === 'operonsi-seed' &&
           (prefix === 'canvas' ? writer.draggable && writer.title.includes('写出器') :
             writer.innerText.includes('写出器')), 'writer visible with exact identity');
       }
     }
-    tab('installed').click();
-    for (const [terms, id] of [['operon-seed@' + version + ' 无表头 CSV_NO_HEADER','operon-seed.read_table'],
-                              ['中位数 MEDIAN min_scale','operon-seed.impute'],
-                              ['min_max_scale dim','operon-seed.min_max_scale'],
-                              ['SOFTMAX feature_dim','operon-seed.softmax'],
-                              ['读取器 operon-seed','operon-seed.read_table'], ['writer operon-seed','operon-seed.to_csv'],
-                              ['写出器 operon-seed','operon-seed.to_csv'],
+    tab('compute').click();
+    check(!sources.querySelector('[aria-pressed=true]') && compact(), 'toggle current filter to clear');
+    for (const [terms, id] of [['operonsi-seed@' + version + ' 无表头 CSV_NO_HEADER','operonsi-seed.read_table'],
+                              ['中位数 MEDIAN min_scale','operonsi-seed.impute'],
+                              ['min_max_scale dim','operonsi-seed.min_max_scale'],
+                              ['SOFTMAX feature_dim','operonsi-seed.softmax'],
+                              ['读取器 operonsi-seed','operonsi-seed.read_table'], ['writer operonsi-seed','operonsi-seed.to_csv'],
+                              ['写出器 operonsi-seed','operonsi-seed.to_csv'],
                               ['  TABLE.group  ', 'table.group'],
                               ['positive integer 1.0 table.group', 'report.summary'],
-                              ['tables@1.4.1 m49-regions.csv C6DDCD90','table.m49_region']]) {
+                              ['tables@1.4.2 m49-regions.csv C6DDCD90','table.m49_region']]) {
       query(terms);
       const results = list.querySelectorAll('[data-operator]');
       check(results.length === 1 && results[0].dataset.operator === id, 'only matching operator for ' + terms);
     }
     query('');
-    const allowed = list.querySelector('[data-operator="operon-seed.describe"]');
-    check(tab('installed').getAttribute('aria-pressed') === 'true' && !ids().length && allowed &&
-      allowed.title.includes('operon-seed.describe') && allowed.title.includes('operon-seed@' + version),
+    const allowed = list.querySelector('[data-operator="operonsi-seed.describe"]');
+    check(compact() && allowed &&
+      allowed.title.includes('operonsi-seed.describe') && allowed.title.includes('operonsi-seed@' + version),
       'available operators first; exact current release on hover');
     if (prefix === 'canvas') {
       check(allowed.draggable && allowed.querySelector('.palette-name').innerText === 'describe',
         'compact draggable label');
       allowed.click();
-      check(q('#canvas-nodes .workflow-node strong').title.includes('operon-seed.describe'), 'exact graph identity');
+      check(q('#canvas-nodes .workflow-node strong').title.includes('operonsi-seed.describe'), 'exact graph identity');
     }
     const heading = sources.innerText;
-    tab('operators').click();
-    measure('operators');
-    measure('readers');
-    const page1 = ids();
-    check(page1.length && page1.length <= 40 && page1.length < counts.operators &&
-      !list.querySelector('[data-operator], [draggable=true], [data-add-input]') &&
-      sources.innerText.includes('只读'), 'read-only paged original catalog');
-    (prefix === 'canvas' ? element('pages').querySelector('[data-page="1"]') : element('next')).click();
-    check(ids().length && ids().every(id => !page1.includes(id)), 'non-overlapping second page');
-    query('operon-seed.zscore scaling');
-    check(ids().join() === 'operon-seed.zscore' && list.querySelector('[data-reference]').title.includes('operon-seed@1.0.0'),
-      'search outside visible page');
-    list.querySelector('[data-reference]').click();
-    if (prefix === 'canvas') check(q('#canvas-nodes').children.length === 1, 'original index never adds a node');
-    else check(element('detail').hidden && element('version').disabled, 'no stale metadata or version selector');
-    change(element('category'), 'Statistics');
-    check(!ids().length, 'category and text combined');
-    query('autocorrelation function');
-    check(ids().includes('operon-seed.acf'), 'search title');
+    for (const term of ['ZarrReader', 'operonsi-seed.zscore scaling']) {
+      query(term);
+      check(compact() && !list.querySelector('[data-operator]'), 'originals never appear in search');
+    }
+    if (prefix === 'canvas') check(q('#canvas-nodes').children.length === 1, 'no extra nodes');
+    else check(!element('version').disabled, 'version selector remains available');
     change(q('#lang'), 'en');
-    check(sources.innerText.includes('Read only') && element('category').value === 'Statistics' &&
-      ids().includes('operon-seed.acf'), 'language switch preserves catalog and filters');
+    check(compact() && sources.innerText.includes('Readers'), 'English installed view only');
     query('');
-    tab('readers').click();
-    check(element('category').value === '' && ids().length && ids().length <= 40, 'readers separate');
-    query('ZarrReader');
-    check(ids().join() === 'ZarrReader' && !list.querySelector('[draggable=true], [data-operator]'),
-      'full reader index, not graph bindings');
-    const reader = list.querySelector('[data-reference]').title;
-    query('');
-    tab('installed').click();
     change(q('#lang'), 'zh');
-    check(!ids().length && list.querySelector('[data-operator="operon-seed.describe"]') &&
-      element('category').hidden, 'back to installed');
+    check(compact() && list.querySelector('[data-operator="operonsi-seed.describe"]'), 'installed view restored');
     if (prefix === 'operator') {
-      query('operon-seed@' + version + ' 中位数 MEDIAN');
-      list.querySelector('[data-operator="operon-seed.impute"]').click();
+      query('operonsi-seed@' + version + ' 中位数 MEDIAN');
+      list.querySelector('[data-operator="operonsi-seed.impute"]').click();
       await wait('parameter descriptions', () => q('#operator-detail .operator-param-table'));
       check(q('#operator-detail').innerText.includes('一整列或一整行均缺失'), 'Chinese parameter help');
       change(q('#lang'), 'en');
       check(q('#operator-detail').innerText.includes('entirely missing group'), 'English parameter help');
       change(q('#lang'), 'zh');
     }
-    observations[prefix] = {counts, heading, page_size:page1.length, reader};
+    observations[prefix] = {counts, heading};
   }
   await observe(observations);
 """
@@ -739,13 +687,13 @@ OFFICIAL_INDEX = r"""/* canvas */
 def official_library(tmp_path, tables):
     from scripts.build_official_library import LIBRARY, build, inspect_wheel
 
-    supplied = os.getenv('OPERON_TEST_OFFICIAL_WHEEL')
+    supplied = os.getenv('OPERONSI_TEST_OFFICIAL_WHEEL')
     wheel = Path(supplied) if supplied else build(tmp_path / 'dist')
     data = tmp_path / 'data'
     proof = inspect_wheel(wheel)
     installed = install_library(data, wheel, expected_sha256=proof['sha256'])
     version = installed['version']
-    assert installed['name'] == 'operon-seed'
+    assert installed['name'] == 'operonsi-seed'
     previous = {
         '2.2.0': 'f8f1df8b13fdb2836a30b3fdcf408be8a0642f041b919436dbbcbb489d25760d',
         '2.3.0': '0a3bf2d600a77eac9f9f227cb34b283da200aaa1944a80120ee515edb0720907',
@@ -769,93 +717,54 @@ def _official_index(request):
 
 
 @pytest.mark.parametrize('live_studio', [_official_index], indirect=True, ids=['official-index'])
-def test_official_catalog_keeps_original_index_read_only(official_library, live_studio, record_property):
+def test_official_catalog_shows_installed_roles_without_source_shortcuts(official_library, live_studio, record_property):
     listing, wheel = official_library
     original = listing['official_catalog']
     seen = live_studio[0].get(timeout=45)
     assert seen.keys() == {'canvas', 'operator'}, seen
-    counts = dict(reader=3, compute=len(listing['operators']) - 6, writer=3, operators=len(original['operators']),
-                  readers=len(original['readers']))
+    assert 'ZarrReader' in {row['id'] for row in original['readers']}
+    assert 'operonsi-seed.zscore' in {row['operator_id'] for row in original['operators']}
+    counts = dict(reader=1, compute=len(listing['operators']) - 6, writer=3)
     for view in seen.values():
-        assert view['counts'] == counts and 'ZarrReader' in view['reader']
-        assert '全部已安装' in view['heading'] and '仅打包' not in view['heading']
+        assert view['counts'] == counts
+        assert all(word not in view['heading'] for word in ('全部已安装', 'CSV 读取并汇总', '原库索引', '仅打包'))
     record_property('official_catalog', json.dumps(dict(
         wheel=wheel['sha256'], index=wheel['index_sha256'], views=seen,
         discovery_bytes=len(json.dumps(listing, ensure_ascii=False).encode()), acceptance=False)))
 
 
-OFFICIAL_DOWNLOADS = r"""
-  const win = doc.defaultView, q = selector => doc.querySelector(selector);
-  const resources = () => q('#asset-resources-list');
-  const edit = () => q('[data-asset-resource-edit="0"]').click();
-  const apply = () => q('[data-asset-resource-apply="0"]').click();
-  const urls = () => [...resources().querySelectorAll('.asset-download-sources code')].map(n => n.textContent);
-  const language = value => {
-    q('#lang').value = value;
-    q('#lang').dispatchEvent(new win.Event('change', {bubbles:true}));
-  };
-  const saveChoice = async () => {
-    const button = q('#asset-plan-save');
-    button.click();
-    await wait('saved workspace choice', () => !button.disabled &&
-      q('#asset-plan-edit-status').textContent.includes('Plan saved'));
-  };
-  q('#nav a[href="#/assets"]').click();
-  const choice = () => q('#asset-operators [value="table.m49_region"]');
-  await wait('M49 available', choice);
-  choice().click();
-  q('#asset-resolve-library').click();
-  await wait('full plan', () => !q('#asset-plan-editor').hidden && urls().length === 4);
-  const first = urls();
-  check(resources().innerText.includes('下载来源') && !resources().querySelector('.asset-tag-link'), 'no built-in link');
-  language('en');
-  check(resources().innerText.includes('Download sources'), 'translated downloads');
-  edit();
-  const pathBox = () => q('#asset-rs-path');
-  check(!pathBox().value && !q('#asset-rs-urls'), 'empty workspace choice and read-only downloads');
-  pathBox().value = '../bad.zip';
-  apply();
-  check(pathBox() && !q('#asset-plan-edit-status').hidden, 'reject traversal');
-  pathBox().value = '专用/我的解释器.zip';
-  apply();
-  await saveChoice();
-  check(resources().innerText.includes('Local override') && resources().innerText.includes('Downloads disabled'),
-    'show the override priority');
-  await observe({lease:'edited', first, edited:urls()});
-  q('#asset-editor-close').click();
-  q('[data-asset-plan-action="edit"]').click();
-  await wait('reopen saved selection', () => !q('#asset-plan-editor').hidden && urls().length === 4);
-  edit();
-  check(pathBox().value === '专用/我的解释器.zip', 'reload own path');
-  pathBox().value = '';
-  apply();
-  await saveChoice();
-  check(!resources().querySelector('.asset-tag-link') && !resources().innerText.includes('我的解释器'),
-    'clear local choice');
-  await observe({restored:urls()});
+OFFICIAL_DOWNLOADS = ASSET_ADMIN + r"""
+  await workspacePage('assets');
+  await choose('tables@1.4.2');
+  boxes().find(item => item.value === 'table.m49_region').click();
+  button.click();
+  const first = await review();
+  const lang = q('#lang');
+  lang.value = 'en';
+  lang.dispatchEvent(new win.Event('change', {bubbles:true}));
+  check(!q('[data-asset-resource-edit]') && !q('#asset-rs-path') && !q('#asset-rs-urls') &&
+    !q('[data-asset-plan-action="edit"]') && !q('#asset-upload-submit'), 'no local override or remote edit');
+  q('#asset-saved-refresh').click();
+  await wait('refresh clears confirmation', () => !q('#asset-saved-refresh').disabled && confirmPlan.disabled);
+  await observe({first, restored:await review()});
 """
 
 
-@pytest.mark.parametrize('live_studio', [OFFICIAL_DOWNLOADS], indirect=True, ids=['public-and-private'])
-def test_official_urls_are_read_only_and_workspace_choice_is_optional(tables, live_studio, tmp_path, record_property):
-    observations, resume, _, _ = live_studio
+@pytest.mark.parametrize('live_studio', [OFFICIAL_DOWNLOADS], indirect=True, ids=['root-controlled-sources'])
+def test_official_urls_are_read_only_without_workspace_override(tables, live_studio, tmp_path, record_property):
     path = tables / 'table.m49_region/asset-plan.json'
     original = path.read_bytes()
-    entries = json.loads(original)['entries']
-    urls = [source['url'] for entry in entries for source in entry['sources']]
-    edited = observations.get(timeout=40)
-    assert edited == dict(lease='edited', first=urls, edited=urls), edited
+    observed = live_studio[0].get(timeout=45)
+    assert 'first' in observed, observed
     plans, incomplete = saved_inventory(tmp_path / 'data')
     assert not incomplete and len(plans) == 1
-    item, region = plans[0]['entries']
-    assert item['sources'] == [dict(kind='local', mode='hardlink', path='专用/我的解释器.zip'),
-                               *entries[0]['sources']]
-    assert region == entries[1] and path.read_bytes() == original
-    resume.set()
-    restored = observations.get(timeout=40)
-    assert restored == dict(restored=urls), restored
-    again, incomplete = saved_inventory(tmp_path / 'data')
-    assert not incomplete and len(again) == 1 and again[0]['entries'] == entries
-    assert again[0]['plan_id'] == plans[0]['plan_id'] and path.read_bytes() == original
-    assert not (tmp_path / 'data/assets/blobs').exists()
-    record_property('workspace_choice', json.dumps(dict(edited=edited, restored=restored)))
+    saved, = plans
+    assert len(saved['entries']) == 2 and saved['created_by']['username'] == 'owner'
+    for view in observed.values():
+        assert view['path'] == '@root/asset-plans/' + saved['plan_id'] + '.json'
+        assert 'table.m49_region' in view['summary']
+        for entry in saved['entries']:
+            assert entry['sources'] == official.sources(entry['sha256'], entry['size'])
+            assert entry['sha256'] in view['files'] and 'https://' not in view['files']
+    assert path.read_bytes() == original and not (tmp_path / 'data/assets/blobs').exists()
+    record_property('managed_sources', json.dumps(observed))

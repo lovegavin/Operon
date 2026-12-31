@@ -117,7 +117,7 @@ def adaptation_index(
 
 
 class SequenceCodonAdaptationStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "sequence_codon_adaptation.SequenceCodonAdaptationStep.parameters.json"
 
     definition: dict[str, Any] = {

@@ -22,7 +22,7 @@ _STATISTICS = (
 class SmilesStandardizeStep(Step):
     """Canonicalize SMILES strings and report basic composition statistics."""
 
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'smiles_standardize.SmilesStandardizeStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

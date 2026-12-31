@@ -80,7 +80,7 @@ _ALPHABETS = ("auto", "dna", "rna", "protein")
 
 class FastaReader(Reader):
     """Reader for .fasta / .fa / .fna / .faa files."""
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'fasta_reader.parameters.json'
     definition = {
         'protocol_revision': '1.0',

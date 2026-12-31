@@ -10,7 +10,7 @@ from ._bam_qc_utils import bam_path, read_length_histogram
 
 
 class BamReadLengthStatsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "bam_read_length_stats.parameters.json"
 
     definition = {

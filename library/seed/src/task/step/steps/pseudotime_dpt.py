@@ -75,7 +75,7 @@ def diffusion_pseudotime(embedding, root_index: int, n_neighbors: int = 15, n_dc
 class PseudotimeDptStep(Step):
     """Diffusion pseudotime from a cell-by-component embedding."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "pseudotime_dpt.parameters.json"
     definition = {
         'protocol_revision': '1.0',

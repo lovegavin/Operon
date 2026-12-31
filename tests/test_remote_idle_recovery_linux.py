@@ -34,7 +34,7 @@ def profile(workspace, port, user, key):
 
 
 def connect(value):
-    from operon.remote.client import SSHConnection
+    from operonsi.remote.client import SSHConnection
     connection = SSHConnection(value, {'password': ''}, install=False)
     assert connection.connected
     return connection
@@ -51,14 +51,14 @@ def wait_socket(path, present, timeout=90):
 
 def test_same_bridge_recovers_after_daemon_exit(tmp_path):
     workspace = tmp_path / 'workspace'; workspace.mkdir()
-    port = os.environ['OPERON_LOCAL_SSH_PORT']
-    user = os.environ['OPERON_LOCAL_SSH_USER']
-    key = Path(os.environ['OPERON_LOCAL_SSH_KEY'])
+    port = os.environ['OPERONSI_LOCAL_SSH_PORT']
+    user = os.environ['OPERONSI_LOCAL_SSH_USER']
+    key = Path(os.environ['OPERONSI_LOCAL_SSH_KEY'])
     value = profile(workspace, port, user, key)
     connection = connect(value)
     try:
         assert connection.call('bootstrap', {})['workspace']
-        from operon.remote.server import socket_path
+        from operonsi.remote.server import socket_path
         path = socket_path(workspace)
         assert path.exists()
         retired = connection.call('retire_if_idle', {})
@@ -76,17 +76,17 @@ def test_same_bridge_recovers_after_daemon_exit(tmp_path):
         connection.close()
 
 
-@pytest.mark.skipif(os.environ.get('OPERON_REAL_IDLE') != '1',
-                    reason='slow production-timeout smoke; set OPERON_REAL_IDLE=1')
+@pytest.mark.skipif(os.environ.get('OPERONSI_REAL_IDLE') != '1',
+                    reason='slow production-timeout smoke; set OPERONSI_REAL_IDLE=1')
 def test_same_bridge_recovers_after_production_idle_timeout(tmp_path):
     workspace = tmp_path / 'workspace'; workspace.mkdir()
-    value = profile(workspace, os.environ['OPERON_LOCAL_SSH_PORT'],
-                    os.environ['OPERON_LOCAL_SSH_USER'],
-                    Path(os.environ['OPERON_LOCAL_SSH_KEY']))
+    value = profile(workspace, os.environ['OPERONSI_LOCAL_SSH_PORT'],
+                    os.environ['OPERONSI_LOCAL_SSH_USER'],
+                    Path(os.environ['OPERONSI_LOCAL_SSH_KEY']))
     connection = connect(value)
     try:
         connection.call('bootstrap', {})
-        from operon.remote.server import socket_path
+        from operonsi.remote.server import socket_path
         path = socket_path(workspace)
         wait_socket(path, False, timeout=330)
         assert connection.connected and connection.channel.active

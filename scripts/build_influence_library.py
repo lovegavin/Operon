@@ -10,11 +10,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
-from operon.libraries.package import build_library_wheel, canonical_json_bytes
+from operonsi.libraries.package import build_library_wheel, canonical_json_bytes
 from scripts.build_official_library import inspect_wheel, stage_files, stage_operator
 from scripts.build_operator_runtime import runtime_declaration
 
-LIBRARY = {"name": "operon-influence", "version": "1.0.1"}
+LIBRARY = {"name": "operonsi-influence", "version": "1.0.1"}
 SOURCES = ROOT / "library/influence"
 TITLES = {
     "cooks_distance": "Cook's distance",

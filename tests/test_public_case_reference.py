@@ -180,14 +180,14 @@ def test_group_contrast_detects_equal_totals_with_wrong_identifiers():
         _check_group({"form": bad}, "", "", expected)
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_CASE_REFERENCE_OUT"), reason="Requires two complete sets of case outputs")
+@pytest.mark.skipif(not os.getenv("OPERONSI_CASE_REFERENCE_OUT"), reason="Requires two complete sets of case outputs")
 def test_public_scientific_reference(record_property):
     import numpy as np
     import pandas as pd
     import scipy
     import sklearn
 
-    out = Path(os.environ["OPERON_CASE_REFERENCE_OUT"])
+    out = Path(os.environ["OPERONSI_CASE_REFERENCE_OUT"])
     out.mkdir()
     versions = dict(numpy=np.__version__, pandas=pd.__version__, scipy=scipy.__version__, sklearn=sklearn.__version__)
     sources = {}
@@ -202,7 +202,7 @@ def test_public_scientific_reference(record_property):
                          "spatial_domains": "Blind partition with two rounds and seed 1. Reference used only for scoring."},
                   cases={})
     for os_name in ("linux", "windows"):
-        parent = Path(os.environ["OPERON_CASE_" + os_name.upper()])
+        parent = Path(os.environ["OPERONSI_CASE_" + os_name.upper()])
         cases = {}
         for task, g in _graphs().items():
             folder = parent / task
@@ -234,7 +234,9 @@ def _read(file):
     return json.loads(file.read_bytes())
 
 
-def _case_matrix(roots, destinations, reference_file):
+def _case_matrix(roots, destinations, reference_file, *, graphs=None):
+    graphs = _graphs() if graphs is None else graphs
+    assert graphs.keys() == set(TASKS)
     science = _read(reference_file)
     assert set(science["cases"]) == set(roots)
     used, rows, baselines = set(), [], []
@@ -242,7 +244,7 @@ def _case_matrix(roots, destinations, reference_file):
         receiver = "linux" if os_name == "windows" else "windows"
         dest = destinations[receiver]
         assert _read(source / "parameters.json") == _read(dest / "parameters.json")
-        for task, graph in _graphs().items():
+        for task, graph in graphs.items():
             raw = _raw(task)
             original = science["cases"][os_name][task]["metadata"]
             before = _read(source / task / "record.json")["record"]
@@ -302,10 +304,10 @@ def test_audit_property_tracks_only_recomputed_rows(tmp_path):
     assert not (tmp_path / "invalid.json").exists()
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_CASE_AUDIT_OUT"), reason="Needs four independent case folders")
+@pytest.mark.skipif(not os.getenv("OPERONSI_CASE_AUDIT_OUT"), reason="Needs four independent case folders")
 def test_independent_case_matrix_is_disjoint(record_property):
-    roots = {os_name: Path(os.environ["OPERON_CASE_" + os_name.upper()]) for os_name in ("windows", "linux")}
-    destinations = {os_name: Path(os.environ["OPERON_CASE_REPLAY_" + os_name.upper()]) for os_name in roots}
-    reference_file = Path(os.environ["OPERON_CASE_REFERENCE_OUT"]) / "reference.json"
+    roots = {os_name: Path(os.environ["OPERONSI_CASE_" + os_name.upper()]) for os_name in ("windows", "linux")}
+    destinations = {os_name: Path(os.environ["OPERONSI_CASE_REPLAY_" + os_name.upper()]) for os_name in roots}
+    reference_file = Path(os.environ["OPERONSI_CASE_REFERENCE_OUT"]) / "reference.json"
     result = _case_matrix(roots, destinations, reference_file)
-    _record_case_matrix(Path(os.environ["OPERON_CASE_AUDIT_OUT"]), result, record_property)
+    _record_case_matrix(Path(os.environ["OPERONSI_CASE_AUDIT_OUT"]), result, record_property)

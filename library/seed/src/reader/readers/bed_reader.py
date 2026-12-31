@@ -72,7 +72,7 @@ _BED_COLUMNS = [
 
 class BedReader(Reader):
     """Reader for UCSC .bed files."""
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     parameters_file = 'bed_reader.parameters.json'
     definition = {
         'protocol_revision': '1.0',

@@ -4,12 +4,13 @@ from __future__ import annotations
 import numpy as np
 
 from src.core import Form, StepError
+from src.core.forms.metadata import project_metadata
 from src.task.context import Context
 from src.task.step.base import Step
 
 
 class BhAdjustStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'bh_adjust.BhAdjustStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -48,11 +49,11 @@ class BhAdjustStep(Step):
         value_dim = ctx.step_params.get("value_dim", "pvalue")
         if form.data.ndim != 2:
             raise StepError("bh_adjust expects a 2D form")
-        if feature_dim not in form.dims or value_dim not in form.dims:
+        if feature_dim == value_dim or feature_dim not in form.dims or value_dim not in form.dims:
             raise StepError(f"bh_adjust: expected {feature_dim!r} and {value_dim!r} in {form.dims}")
         axis = form.dims.index(value_dim)
         values = np.moveaxis(np.asarray(form.data, dtype=np.float64), axis, 1)
-        if values.shape[1] != 1:
+        if values.shape[1] != 1 or not len(values):
             raise StepError("bh_adjust expects exactly one value column")
         p = values[:, 0]
         if not np.isfinite(p).all() or (p < 0).any() or (p > 1).any():
@@ -68,11 +69,13 @@ class BhAdjustStep(Step):
         q_out = np.empty(n, dtype=np.float64)
         q_out[order] = np.clip(q, 0.0, 1.0)
         feature_labels = form.labels[feature_dim]
+        info, axis_info = project_metadata(form, keep_dims=[feature_dim], derived=True)
+        info["missing_code"] = np.nan
         ctx[ctx.step_params.get("output", self.name)] = Form(
-            data=q_out.reshape(-1, 1).astype(np.float32),
+            data=q_out.reshape(-1, 1),
             dims=[feature_dim, "statistic"],
             labels={feature_dim: dict(feature_labels), "statistic": {"qvalue": 0}},
-            info={"missing_code": np.nan},
+            info=info, axis_info=axis_info,
         )
         self._export_data = {"n_tests": n, "n_significant_0_05": int((q_out < 0.05).sum())}
         print(f"[bh_adjust] {n} tests, {(q_out < 0.05).sum()} at q<0.05")

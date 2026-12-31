@@ -4,8 +4,9 @@ import json
 
 import pytest
 
-from operon.analysis_queue import LocalQueue
+from operonsi.analysis_queue import LocalQueue
 from test_studio_analysis_live import live_studio, studio_chrome
+from test_studio_canvas_capsule_live import runtime
 from test_studio_canvas_queue_live import READY
 
 
@@ -34,7 +35,7 @@ REVOKED = READY + r"""
     trace[boundary].args.expanded === true, 'one rejected expanded queue query');
   await wait('login after revoked session', () => visible(q('#login-view')) &&
     visible(q('#login-account')) && q('#app-view').hidden);
-  check(!q('#whoami').textContent && !win.sessionStorage.getItem('operon.token'), 'signed out locally');
+  check(!q('#whoami').textContent && !win.sessionStorage.getItem('operonsi.token'), 'signed out locally');
   check(get('queue').hidden && !get('job-list').childElementCount && !rows().length &&
     !selected() && !receipt.dataset.capsule && !receipt.dataset.state && !receipt.childNodes.length &&
     !detail('outputs') && !detail('steps') && !get('result').textContent, 'no old queue or result');
@@ -46,7 +47,7 @@ REVOKED = READY + r"""
 
 
 @pytest.mark.parametrize('live_studio', [REVOKED], indirect=True, ids=['revoked'])
-def test_queue_refresh_after_server_revocation_clears_selected_result(live_studio, record_property):
+def test_queue_refresh_after_server_revocation_clears_selected_result(runtime, live_studio, record_property):
     observed, resume, accounts, _ = live_studio
     ready = observed.get(timeout=40)
     assert ready.get('lease') == 'ready', ready

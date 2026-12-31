@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from operon.capsules import frozen, interpreter, validation
-from operon.libraries import install_library
+from operonsi.capsules import frozen, interpreter, validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_alignment_library as library
 from scripts.build_operator_runtime import runtime_declaration
@@ -32,7 +32,7 @@ def canvas(how):
 def test_alignment_csv(alignment_root, live_studio, name, tmp_path, record_property):
     seen = live_studio[0].get(timeout=75)
     assert "csv" in seen, seen
-    assert seen["catalog"] == [["operon-alignment", "1.0.0", "alignment.join"]]
+    assert seen["catalog"] == [["operonsi-alignment", "1.0.0", "alignment.join"]]
     for lang, text in zip(("zh", "en"), ("共有行", "common rows"), strict=True):
         hint = seen["hints"][lang]
         assert text in hint["argument"]

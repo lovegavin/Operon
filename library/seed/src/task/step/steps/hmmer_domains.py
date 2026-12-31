@@ -157,7 +157,7 @@ def _export_summary(form) -> dict:
     }
 
 class HmmerDomainsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "hmmer_domains.HmmerDomainsStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',
@@ -220,7 +220,7 @@ class HmmerDomainsStep(Step):
         if not sequences:
             raise StepError("hmmer_domains: the input carries no sequence")
         hmm_text = str(params.get("hmm_path", "") or "").strip() or os.environ.get(
-            "OPERON_PFAM_HMM", ""
+            "OPERONSI_PFAM_HMM", ""
         )
         if not hmm_text:
             raise StepError(

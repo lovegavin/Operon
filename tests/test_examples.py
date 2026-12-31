@@ -8,17 +8,17 @@ from pathlib import Path
 
 import pytest
 
-from operon.examples._shared import union_entries
-from operon.examples.build import build_examples
-from operon.examples.service import (
+from operonsi.examples._shared import union_entries
+from operonsi.examples.build import build_examples
+from operonsi.examples.service import (
     ExampleError,
     open_example,
     verify_example,
     verify_examples,
 )
-from operon.libraries.binding import backfill_graph, ensure_bindings_present
-from operon.planning.graph_models import Graph
-from operon.planning.graph_protocol import graph_sha256, validate_graph_document
+from operonsi.libraries.binding import backfill_graph, ensure_bindings_present
+from operonsi.planning.graph_models import Graph
+from operonsi.planning.graph_protocol import graph_sha256, validate_graph_document
 
 ROOT = Path(__file__).resolve().parents[1]
 SEED = ROOT / "library" / "seed"
@@ -95,8 +95,8 @@ def test_every_route_expands_to_a_whole_graph(built):
     assert len([p for p in ROUTES.iterdir() if (p / "task.yaml").is_file()]) == EXPECTED_EXAMPLES
     for example_id in ids:
         record, document = _graph(parent, example_id)
-        assert document["format"] == "operon.graph/1"
-        assert record["graph_format"] == "operon.graph/1"
+        assert document["format"] == "operonsi.graph/1"
+        assert record["graph_format"] == "operonsi.graph/1"
         graph = document["graph"]
         assert graph["nodes"], example_id
         assert not any(
@@ -174,7 +174,7 @@ def test_open_returns_a_workflow_valid_graph_and_matching_plan(built):
         opened = open_example(example_id, root=parent)
         assert opened["example"]["id"] == example_id
         assert opened["example"]["plan_scope"] == "example"
-        assert opened["graph_format"] == "operon.graph/1"
+        assert opened["graph_format"] == "operonsi.graph/1"
         graph = validate_graph_document(opened["graph"], require_bindings=True)
         filled, _backfilled, unresolved = backfill_graph(graph)
         ensure_bindings_present(filled)

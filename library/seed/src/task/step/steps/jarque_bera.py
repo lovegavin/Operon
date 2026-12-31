@@ -7,11 +7,11 @@ from scipy import stats
 from src.core import Form
 from src.task.context import Context
 from src.task.step.base import Step
-from ._matrix_common import matrix
+from ._matrix_common import observations
 
 
 class JarqueBeraStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'jarque_bera.JarqueBeraStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -50,10 +50,10 @@ class JarqueBeraStep(Step):
         data = inputs[0]
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         sample_dim = ctx.step_params.get("sample_dim", "sample")
-        X, samples, features = matrix(data, sample_dim, feature_dim)
+        X, samples, features = observations(data, sample_dim, feature_dim, 2)
         rows = []
         for i in range(len(features)):
-            res = stats.jarque_bera(X[:, i])
+            res = stats.jarque_bera(X[np.isfinite(X[:, i]), i])
             rows.append([float(res.statistic), float(res.pvalue)])
         ctx[ctx.step_params.get("output", self.name)] = Form(
             data=np.asarray(rows, dtype=np.float32),

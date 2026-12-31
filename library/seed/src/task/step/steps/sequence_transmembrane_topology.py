@@ -88,7 +88,7 @@ def topology_rows(
 class SequenceTransmembraneTopologyStep(Step):
     """Assign inside/outside sides to transmembrane segments."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = (
         "sequence_transmembrane_topology."
         "SequenceTransmembraneTopologyStep.parameters.json"

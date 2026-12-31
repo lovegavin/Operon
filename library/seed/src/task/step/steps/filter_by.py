@@ -47,7 +47,7 @@ from ._axis_contracts import estimate_axis
 
 class FilterByStep(Step):
     """Keep positions along a dim that satisfy thresholds from another form."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'filter_by.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -135,7 +135,7 @@ class FilterByStep(Step):
         # Build a shared label list.
         data_labels = data_form.labels.get(dim, {})
         metrics_labels = metrics_form.labels.get(dim, {})
-        common = [l for l in data_labels if l in metrics_labels]
+        common = [l for l in sorted(data_labels, key=data_labels.get) if l in metrics_labels]
         if not common:
             raise StepError(
                 f"filter_by: data and metrics share no labels on "
@@ -143,7 +143,6 @@ class FilterByStep(Step):
             )
 
         # Gather metric arrays.
-        metrics_axis = metrics_form.dims.index(dim)
         stat_axis = metrics_form.dims.index(stat_dim)
 
         keep_mask = np.ones(len(common), dtype=bool)
@@ -161,15 +160,14 @@ class FilterByStep(Step):
                 stat_labels[field],
                 axis=stat_axis,
             )
-            metric_values = np.array(
-                [col[metrics_labels[l]] for l in common],
-                dtype=float,
-            )
+            metric_values = col[[metrics_labels[l] for l in common]]
             valid = np.isfinite(metric_values)
+            if np.issubdtype(metric_values.dtype, np.integer):
+                metric_values = metric_values.astype(object)
 
             if "min" in r:
                 threshold = float(r["min"])
-                pass_min = valid & (metric_values >= threshold)
+                pass_min = valid & (metric_values >= (r["min"] if type(r["min"]) is int else threshold))
                 for i, ok in enumerate(pass_min):
                     if not ok and keep_mask[i]:
                         reason_per_label[common[i]] = (
@@ -181,7 +179,7 @@ class FilterByStep(Step):
                 keep_mask &= pass_min
             if "max" in r:
                 threshold = float(r["max"])
-                pass_max = valid & (metric_values <= threshold)
+                pass_max = valid & (metric_values <= (r["max"] if type(r["max"]) is int else threshold))
                 for i, ok in enumerate(pass_max):
                     if not ok and keep_mask[i]:
                         reason_per_label[common[i]] = (

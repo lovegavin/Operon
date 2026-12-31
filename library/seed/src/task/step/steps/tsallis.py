@@ -39,7 +39,7 @@ def _profile(p, q, richness, hill, norm):
 
 
 class TsallisStep(Step):
-    provider = "operon-microbiome"
+    provider = "operonsi-microbiome"
     parameters_file = "tsallis.TsallisStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

@@ -5,17 +5,17 @@ import json
 import math
 import os
 
-from operon.bytecode import io_path
+from operonsi.bytecode import io_path
 
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--in-data", required=True)
 parser.add_argument("--out-result", required=True)
 args = parser.parse_args()
-params = json.loads(io_path(os.environ["OPERON_PARAMETERS_FILE"]).read_text(encoding="utf-8"))
+params = json.loads(io_path(os.environ["OPERONSI_PARAMETERS_FILE"]).read_text(encoding="utf-8"))
 assert set(params) == {"factor"}
 assert type(params["factor"]) in (int, float) and math.isfinite(params["factor"])
-assert int(os.environ["OPERON_MEMORY_BYTES"]) > 0
+assert int(os.environ["OPERONSI_MEMORY_BYTES"]) > 0
 assert int(os.environ["OMP_NUM_THREADS"]) > 0
 values = json.loads(io_path(args.in_data).read_text(encoding="utf-8"))["values"]
 assert values and all(type(value) in (int, float) and math.isfinite(value) for value in values)

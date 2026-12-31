@@ -122,7 +122,7 @@ _STATISTICS = (
 class SequenceSignalPeptideStep(Step):
     """Detect secretory signal peptides with a SignalP-style heuristic."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
 
     parameters_file = "sequence_signal_peptide.SequenceSignalPeptideStep.parameters.json"
 

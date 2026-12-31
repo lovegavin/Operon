@@ -42,7 +42,7 @@ def residue_sasa(
 class SasaPerResidueStep(Step):
     """Compute Shrake-Rupley SASA for every residue of a structure."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "sasa_per_residue.SasaPerResidueStep.parameters.json"
 
     definition = {

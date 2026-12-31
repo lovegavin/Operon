@@ -202,7 +202,7 @@ def test_original_review_roles_cover_every_entry_without_conferring_identity(rec
                                      report_written_by_step=1, figure_written_by_step=14, summary_only=1,
                                      no_form_on_either_side=11, form_and_file_inputs=8, no_external_input_declared=44)
     raw = json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False).encode()
-    if target := os.getenv("OPERON_SOURCE_ROLE_REVIEW"):
+    if target := os.getenv("OPERONSI_SOURCE_ROLE_REVIEW"):
         with Path(target).open("xb") as out:
             out.write(raw)
     summary = {k: v for k, v in report.items() if k != "rows"}

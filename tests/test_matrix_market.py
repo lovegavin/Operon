@@ -9,7 +9,7 @@ import runpy
 
 import pytest
 
-from operon.capsules.validation import canonical
+from operonsi.capsules.validation import canonical
 from scripts.build_matrix_library import SOURCES
 from scripts.check_form_info import check_output
 
@@ -45,6 +45,11 @@ def _expected(decoded, params):
     info = dict(missing_code=None, barcode=codes, feature_name=[v[1] for v in features],
                 feature_type=[v[2] for v in features], representation=params["representation"])
     axes = {"sample": ["barcode"], "feature": ["feature_name", "feature_type"]}
+    for dim, table, start, prefix in (("feature", features, 4, "feature"), ("sample", decoded["barcodes"], 2, "barcode")):
+        for i in range(start, len(table[0]) + 1):
+            key = f"{prefix}_column_{i}"
+            axes[dim].append(key)
+            info[key] = [row[i - 1] for row in table]
     if params.get("complete_counts"):
         import numpy as np
         info["total"] = np.sum(data, axis=1, dtype=np.int64).tolist()
@@ -57,17 +62,23 @@ def _invoke(name, inputs, params):
     return runpy.run_path(str(SOURCES / (name + ".py")))["run"](inputs, params)
 
 
-def measurement(name):
+def measurement(name, *, wide_columns=True):
     import scipy
     import pandas
 
     cases = []
-    for mode in CASES:
-        decoded = _reference(TRIPLET)
+    wide = dict(TRIPLET)
+    for port in ("features", "barcodes"):
+        wide[port] = "".join(line + "\tA\t\t 017 \tX\n" for line in TRIPLET[port].splitlines())
+    fixtures = [(mode, TRIPLET) for mode in CASES]
+    if wide_columns:
+        fixtures.append((CASES[0], wide))
+    for mode, files in fixtures:
+        decoded = _reference(files)
         form = _expected(decoded, mode)
         assert form["data"] == [[7, 0, 0, 2], [4, 0, 5, 0], [0, 9, 0, 0]]
         if name == "read_mtx":
-            inputs, params = deepcopy(TRIPLET), dict(mode)
+            inputs, params = deepcopy(files), dict(mode)
             expected = {"form": form}
         else:
             assert name == "to_mtx"
@@ -117,7 +128,7 @@ def test_exact_independent_decoding_and_recorded_proof(name, record_property):
 
 @pytest.mark.parametrize("port,old,new", [
     ("features", "01\t", "1\t"), ("features", "01\t", " 01\t"),
-    ("features", "\tB\t", "\t\t"), ("features", "\t甲\t", "\t"), ("features", "NA\t甲\tGene Expression\n", ""),
+    ("features", "\t甲\t", "\t"), ("features", "NA\t甲\tGene Expression\n", ""),
     ("barcodes", "001", "1"), ("barcodes", "NA", ""), ("barcodes", "1\nNA", "1\tNA"),
     ("matrix", "integer", "real"), ("matrix", "general", "symmetric"), ("matrix", "coordinate", "array"),
     ("matrix", "4 3 6", "4 3 5"), ("matrix", "4 3 6", "4 3 7"), ("matrix", "4 3 6", "4 3 13"),
@@ -191,3 +202,19 @@ def test_writer_rejects_ambiguous_labels_or_measurements(problem):
         form["info"]["transform"] = "cpm"
     with pytest.raises(ValueError):
         _invoke("to_mtx", {"form":form}, WRITE)
+
+
+@pytest.mark.parametrize("width", [4, 32, 300])
+def test_extra_tsv_columns_round_trip(width):
+    inputs = dict(TRIPLET)
+    for port in ("features", "barcodes"):
+        values = ["", " value "] + [str(n) for n in range(4, width + 1)]
+        inputs[port] = "".join("\t".join([line.split("\t")[0], *values]) + "\n"
+                               for line in TRIPLET[port].splitlines())
+    form = _invoke("read_mtx", inputs, CASES[0])["form"]
+    check_output(form)
+    files = _invoke("to_mtx", {"form": form}, WRITE)
+    for key in ("features", "barcodes"):
+        assert files[key] == inputs[key]
+        assert len(files[key].splitlines()[0].split("\t")) == width
+    assert _invoke("read_mtx", files, CASES[0])["form"] == form

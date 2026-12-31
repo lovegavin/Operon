@@ -145,7 +145,7 @@ def write_ranking(path: Path, rows: list[dict]) -> None:
 class Alphafold2RankModelsStep(Step):
     """Rank AlphaFold-2 models by pLDDT and copy the best one."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
 
     parameters_file = "alphafold2_rank_models.Alphafold2RankModelsStep.parameters.json"
 

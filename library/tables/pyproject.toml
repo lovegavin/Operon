@@ -3,9 +3,9 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "operon-table-library"
-version = "1.4.1"
-description = "Independent grouped CSV and UN M49 Form readers, SVG chart and text report writers for Operon"
+name = "operonsi-table-library"
+version = "1.4.2"
+description = "Independent grouped CSV and UN M49 Form readers, SVG chart and text report writers for OperonSI"
 requires-python = ">=3.11"
 
 [tool.setuptools]

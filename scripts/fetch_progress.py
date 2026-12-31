@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-state_path = Path("D:/OperonAssets/.fetch-state.json")
+state_path = Path("D:/OperonSIAssets/.fetch-state.json")
 if not state_path.is_file():
     print("no state")
     raise SystemExit(0)

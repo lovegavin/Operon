@@ -10,7 +10,7 @@ from src.task.step.steps._ml_validation import grid_search
 
 
 class MlGridSearchStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'ml_grid_search.parameters.json'
     definition = {
         'protocol_revision': '1.0',

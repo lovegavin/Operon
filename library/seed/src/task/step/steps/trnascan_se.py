@@ -117,7 +117,7 @@ def _export_summary(form) -> dict:
 
 
 class TrnascanSeStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "trnascan_se.TrnascanSeStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

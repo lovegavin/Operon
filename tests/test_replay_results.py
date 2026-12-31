@@ -11,9 +11,9 @@ from xml.etree import ElementTree
 
 import pytest
 
-from operon import analysis, mcp_server
-from operon.accounts import Accounts
-from operon.capsules import exchange, frozen, interpreter
+from operonsi import analysis, mcp_server
+from operonsi.accounts import Accounts
+from operonsi.capsules import exchange, frozen, interpreter
 from test_analysis_named_outputs import _json, _verify
 from test_analysis_queue import snapshot
 from test_analysis_surfaces import analysts, provisioned
@@ -207,14 +207,14 @@ def test_offline_revision_replay_preserves_siblings_and_failure(analysts, tmp_pa
     alice, _ = analysts
     source = Path(__file__).resolve().parents[1]
     install = tmp_path / 'isolated'
-    shutil.copytree(source / 'operon', install / 'operon', ignore=shutil.ignore_patterns('__pycache__'))
+    shutil.copytree(source / 'operonsi', install / 'operonsi', ignore=shutil.ignore_patterns('__pycache__'))
     tables = shutil.copytree(analysis.TABLES, install / 'library/tables')
     monkeypatch.setattr(analysis, 'TABLES', tables)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(('OPERON_', 'PYTHONPATH', 'PYTHONHOME'))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('OPERONSI_', 'PYTHONPATH', 'PYTHONHOME'))}
     env.update(PYTHONPATH=str(source), PYTHONUTF8='1')
 
     def restart(*args, stdin=''):
-        proc = subprocess.run([sys.executable, '-B', '-m', 'operon.entry', '--root', str(tmp_path), '--json', *args],
+        proc = subprocess.run([sys.executable, '-B', '-m', 'operonsi.entry', '--root', str(tmp_path), '--json', *args],
                               cwd=install, env=env, input=stdin, encoding='utf-8', capture_output=True, timeout=30)
         assert proc.returncode == 0, proc.stderr
         return json.loads(proc.stdout)
@@ -347,12 +347,12 @@ def _archived_iris(folder, expected, raw):
     return cap, plan, records
 
 
-@pytest.mark.skipif(not os.getenv('OPERON_TEST_TABLES_110_IRIS'), reason='Requires both 1.1.0 Iris Studio exports')
+@pytest.mark.skipif(not os.getenv('OPERONSI_TEST_TABLES_110_IRIS'), reason='Requires both 1.1.0 Iris Studio exports')
 @pytest.mark.parametrize('stride', [1, 2], ids=['150-rows', '75-rows'])
 def test_tables_110_cross_platform_history_stays_read_only(tmp_path, stride, record_property, monkeypatch):
     from test_table_observations import _input
 
-    folder = Path(os.environ['OPERON_TEST_TABLES_110_IRIS'])
+    folder = Path(os.environ['OPERONSI_TEST_TABLES_110_IRIS'])
     header, *lines = _input('iris').splitlines(keepends=True)
     raw = header + ''.join(lines[::stride])
     (cap, plan, left), (same, other, right) = [

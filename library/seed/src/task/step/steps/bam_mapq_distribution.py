@@ -10,7 +10,7 @@ from ._bam_qc_utils import bam_path, mapq_histogram, median_from_histogram
 
 
 class BamMapqDistributionStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "bam_mapq_distribution.parameters.json"
 
     definition = {

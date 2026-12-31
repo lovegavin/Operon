@@ -17,9 +17,9 @@ import pytest
 from field_models import penguin_calibration, penguin_mass, spray_counts
 from field_observations import ID, MASS, SOURCES, observations
 from field_reference import Case, conformal, declared, hourly, iris_regression, traits
-from operon import analysis
-from operon.capsules import exchange, frozen, interpreter
-from operon.libraries import install_library
+from operonsi import analysis
+from operonsi.capsules import exchange, frozen, interpreter
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_official_library
 from scripts.build_operator_runtime import SHA256
@@ -36,7 +36,7 @@ def _save(path, name, data):
 
 def _prepare(case, workspace, tmp_path):
     path = None
-    if parent := os.getenv("OPERON_FIELD_OUT"):
+    if parent := os.getenv("OPERONSI_FIELD_OUT"):
         path = Path(parent) / case.graph["graph_id"]
         path.mkdir(parents=True)
     libraries = {node["operator"]["library_id"] for node in case.graph["nodes"]}
@@ -46,7 +46,7 @@ def _prepare(case, workspace, tmp_path):
     install(workspace.data)
     assets_expected = [SHA256]
     if "tables" in libraries:
-        from operon.assets import blob_store
+        from operonsi.assets import blob_store
         from test_tables_validation_evidence import MAPPING
 
         receipt = blob_store.add_asset(workspace.data, str(MAPPING))
@@ -70,7 +70,7 @@ def _prepare(case, workspace, tmp_path):
     portable = workspace.export_graph(spec)
     _save(path, portable["filename"], portable["document"].encode())
     cap = workspace.build(rev, json.dumps(case.raw))["capsule_id"]
-    attachment = workspace.export_capsule(cap, format="operon")["files"][exchange.NAME]
+    attachment = workspace.export_capsule(cap, format="operonsi")["files"][exchange.NAME]
     packed = b64decode(attachment["content"], validate=True)
     _save(path, exchange.NAME, packed)
     assert sha256(packed).hexdigest() == attachment["sha256"]

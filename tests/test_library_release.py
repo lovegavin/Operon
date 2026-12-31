@@ -25,10 +25,10 @@ def test_library_version_and_tag_are_independent_of_application(tmp_path):
 
 
 def test_checkout_cannot_impersonate_released_application(tmp_path, monkeypatch):
-    import operon
-    monkeypatch.setattr(operon, '__file__', str(tmp_path / 'operon/__init__.py'))
+    import operonsi
+    monkeypatch.setattr(operonsi, '__file__', str(tmp_path / 'operonsi/__init__.py'))
     with pytest.raises(ValueError, match='source checkout|python -I'):
-        HELPER['released_application'](tmp_path, {'build_application': operon.__version__})
+        HELPER['released_application'](tmp_path, {'build_application': operonsi.__version__})
 
 
 def test_wrong_released_application_is_rejected(tmp_path):
@@ -50,7 +50,7 @@ import os, runpy, sys
 
 _, dependency, source, seed, checkout, numpy_parent = sys.argv
 sys.modules[dependency] = None
-if find_spec('operon') is None or find_spec('src') is None:
+if find_spec('operonsi') is None or find_spec('src') is None:
     sys.path.insert(0, checkout)
 if find_spec('numpy') is None:
     sys.path.append(numpy_parent)

@@ -12,7 +12,7 @@ from ._matrix_common import grouped
 
 
 class NemenyiTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """All-pairwise Nemenyi comparisons using mean ranks.
 
     The two-sided p-values use the studentized range distribution with

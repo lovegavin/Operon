@@ -9,9 +9,9 @@ import pytest
 from historical_capsule import seed_250_plan
 from runtime_assets import install
 
-from operon import _form_info, analysis, operator_help
-from operon.capsules import documentation, exchange, frozen, interpreter
-from operon.libraries import uninstall_library
+from operonsi import _form_info, analysis, operator_help
+from operonsi.capsules import documentation, exchange, frozen, interpreter
+from operonsi.libraries import uninstall_library
 from scripts.build_official_library import LIBRARY
 from test_frozen import repack
 from test_official_form_formats import _node, official, workspace
@@ -37,7 +37,7 @@ def _build(workspace, graph_id="notes"):
 def _snapshots(plan):
     graph, _, operators = frozen.verify(plan, check_operators=interpreter.check_trusted)
     preview = frozen.describe_verified(plan, graph, operators)
-    return {o["operator_id"].removeprefix("operon-seed."): o["documentation"] for o in preview["operators"]}
+    return {o["operator_id"].removeprefix("operonsi-seed."): o["documentation"] for o in preview["operators"]}
 
 
 def test_frozen_markdown_matches_reviewed_help_and_data_flow(workspace, record_property):
@@ -50,7 +50,7 @@ def test_frozen_markdown_matches_reviewed_help_and_data_flow(workspace, record_p
     axes = {k for k, definition in _form_info.catalog().items() if definition["axis"] is not None}
     proof = {}
     for name, note in notes.items():
-        operator_id = "operon-seed." + name
+        operator_id = "operonsi-seed." + name
         key = (LIBRARY["name"], LIBRARY["version"], operator_id)
         path = "operators/" + analysis._digest(key) + "/operator.md"
         text = plan["files"][path]
@@ -105,21 +105,23 @@ def test_changed_dictionary_affects_new_build_only(workspace, monkeypatch, recor
     monkeypatch.setattr(operator_help, "reviewed", forbidden)
     monkeypatch.setattr(documentation, "build", forbidden)
     monkeypatch.setattr(analysis, "_catalog", forbidden)
-    # A pre-runtime plan remains inspectable but may not be imported or executed.
+    # A pre-runtime plan is readable in place. It cannot be exchanged or executed.
     old_id = old["capsule_id"]
     original = analysis._encode(old)
     archived = exchange.pack(original)
-    preview = workspace.inspect_capsule(archived)
-    assert preview["run_supported"] is False and len(preview["missing_python_runtime"]) == 4
-    assert all("documentation" not in op and "validation" not in op for op in preview["operators"])
-    with pytest.raises(analysis.AnalysisError) as denied:
-        workspace.import_capsule(archived, old_id)
-    assert denied.value.code == "invalid_plan" and not (workspace.capsules / old_id).exists()
+    for action in (lambda: workspace.inspect_capsule(archived), lambda: workspace.import_capsule(archived, old_id)):
+        with pytest.raises(analysis.AnalysisError) as denied:
+            action()
+        assert denied.value.code == "invalid_plan" and not (workspace.capsules / old_id).exists()
     path = workspace.capsules / old_id / "plan.json"
     analysis._publish(path, old)
-    assert workspace.preview(old_id, expanded=True) == preview
+    preview = workspace.preview(old_id, expanded=True)
+    assert preview["run_supported"] is False and len(preview["missing_python_runtime"]) == 4
+    assert all("documentation" not in op and "validation" not in op for op in preview["operators"])
     assert "operator_documentation" not in workspace.preview(old_id)["includes"]
-    assert workspace.export_capsule(old_id)["files"]["plan.json"]["content"].encode() == original
+    with pytest.raises(analysis.AnalysisError) as denied:
+        workspace.export_capsule(old_id)
+    assert denied.value.code == "invalid_plan"
     with pytest.raises(analysis.AnalysisError) as denied:
         workspace.run(old_id)
     assert denied.value.code == "invalid_plan" and not (path.parent / "runs").exists()
@@ -137,7 +139,7 @@ def test_changed_dictionary_affects_new_build_only(workspace, monkeypatch, recor
         assert workspace.preview(cap, expanded=True) == inspected
         run = workspace.run(cap)
         assert run["status"] == "succeeded" and "001" in run["result"]["csv"]
-        assert workspace.export_capsule(cap)["files"]["plan.json"]["content"].encode() == data
+        assert workspace.export_capsule(cap)["files"][exchange.NAME] == exchange.attachment(data)
         assert workspace.preview(cap, expanded=True) == inspected
         proofs.append(dict(capsule=cap, revision=run["revision"], run=run["run_id"],
                            plan_sha256=sha256(data).hexdigest(), result_sha256=run["result_sha256"],
@@ -179,7 +181,7 @@ def test_incomplete_or_inconsistent_document_is_rejected_before_import(workspace
     elif case == "missing_referenced":
         files[path] = text.replace(row + "\n", "")
     elif case == "wrong_identity":
-        files[path] = text.replace("operon-seed.rank_transform", "operon-seed.missing")
+        files[path] = text.replace("operonsi-seed.rank_transform", "operonsi-seed.missing")
     else:
         files[path] = text.split("| Key |")[0]
     assert files != plan["files"]
@@ -187,7 +189,7 @@ def test_incomplete_or_inconsistent_document_is_rejected_before_import(workspace
     with pytest.raises(ValueError):
         frozen.verify(bad)
     with pytest.raises(analysis.AnalysisError) as rejected:
-        workspace.inspect_capsule(analysis._encode(bad).decode())
+        workspace.inspect_capsule(exchange.pack(analysis._encode(bad)))
     assert rejected.value.code == "invalid_plan"
     assert [p.name for p in workspace.capsules.iterdir()] == [plan["capsule_id"]]
 
@@ -258,7 +260,9 @@ def test_frozen_writers_disclose_display_loss_and_count_type(tmp_path, record_pr
     label = "long sample label"
     raw = f"group,value\nA,1.0000000000004\nB,1.0000000000003\n{label},1e-12\n"
     install(ws.data)
-    run = ws.group(raw, "group", "value")
+    revision = ws.save(json.dumps(analysis._group_graph("group", "value")))["revision"]
+    capsule = ws.build(revision, json.dumps({"csv": raw}))["capsule_id"]
+    run = ws.run(capsule)
     notes = _snapshots(json.loads((ws.capsules / run["capsule_id"] / "plan.json").read_bytes()))
     groups = run["steps"][0]["outputs"]["groups"]
     assert [g["mean"] for g in groups] == [1.0000000000004, 1.0000000000003, 1e-12]
@@ -282,7 +286,7 @@ def test_frozen_writers_disclose_display_loss_and_count_type(tmp_path, record_pr
 
 
 def test_reference_reader_freezes_csv_layout_and_label_limits(workspace, tmp_path):
-    from operon.libraries import install_library
+    from operonsi.libraries import install_library
     from scripts import build_spatial_library as spatial
 
     install_library(workspace.data, spatial.build(tmp_path / "spatial"))

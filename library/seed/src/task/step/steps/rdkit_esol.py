@@ -62,7 +62,7 @@ def esol_row(molecule) -> dict[str, float]:
 class RdkitEsolStep(Step):
     """Estimate aqueous solubility with the Delaney/ESOL regression."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "rdkit_esol.RdkitEsolStep.parameters.json"
 
     definition = {

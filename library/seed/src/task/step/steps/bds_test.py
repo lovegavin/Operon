@@ -12,7 +12,7 @@ from ._timeseries63_common import numeric_series
 
 
 class BdsTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'bds_test.BdsTestStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -52,29 +52,33 @@ class BdsTestStep(Step):
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         value_label = ctx.step_params["value_label"]
-        max_dim = int(ctx.step_params.get("max_dim", 2))
-        distance = float(ctx.step_params.get("distance", 1.5))
+        max_dim = ctx.step_params.get("max_dim", 2)
+        distance = ctx.step_params.get("distance", 1.5)
+        if type(distance) not in (int, float) or not 0.1 <= distance <= 5:
+            raise StepError("bds_test: distance must be between 0.1 and 5")
         out_name = ctx.step_params.get("output", self.name)
         _, values = numeric_series(inputs[0], sample_dim, feature_dim, value_label, self.name)
         n = int(values.size)
-        if max_dim < 2:
-            raise StepError("bds_test: max_dim must be at least 2")
+        if type(max_dim) is not int or not 2 <= max_dim <= 10:
+            raise StepError("bds_test: max_dim must be an integer between 2 and 10")
         if n < max_dim + 2:
             raise StepError("bds_test: need more observations than max_dim + 1")
         if float(np.var(values)) <= 0:
             raise StepError("bds_test: series has no variation")
         epsilon = ctx.step_params.get("epsilon")
         if epsilon is None:
-            epsilon = 0.5 * float(values.std(ddof=0))
-        epsilon = float(epsilon)
-        if not np.isfinite(epsilon) or epsilon <= 0:
+            epsilon = distance * float(values.std(ddof=1))
+        if type(epsilon) not in (int, float) or not np.isfinite(epsilon) or epsilon <= 0:
             raise StepError("bds_test: epsilon must be positive and finite")
         try:
-            statistic, pvalue = bds(values, max_dim=max_dim, epsilon=epsilon, distance=distance)
-        except Exception as exc:  # pragma: no cover - statsmodels version guard
+            with np.errstate(invalid="raise", divide="raise", over="raise"):
+                statistic, pvalue = bds(values, max_dim=max_dim, epsilon=epsilon, distance=distance)
+        except (ValueError, ArithmeticError) as exc:
             raise StepError(f"bds_test: {exc}") from exc
         statistics = np.atleast_1d(np.asarray(statistic, dtype=np.float64))
         pvalues = np.atleast_1d(np.asarray(pvalue, dtype=np.float64))
+        if not np.isfinite(statistics).all() or not np.isfinite(pvalues).all():
+            raise StepError("bds_test: undefined statistic at this radius")
         expected = max_dim - 1
         if statistics.size != expected or pvalues.size != expected:
             raise StepError("bds_test: unexpected statsmodels output shape")

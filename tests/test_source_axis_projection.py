@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from field_observations import ID, MASS, observations
 from scripts.build_official_library import SEED
 from src.core import Form, StepError, ValidationError
 from test_seed_observation_statistics import _Context
@@ -42,6 +43,36 @@ INVALID = {
 CASES = [(method, axis, case) for method in METHODS for axis in ("sample", "feature")
          for case in ["base", "transposed", "reverse_map", "reversed", "wrong_axis",
                       *SPECIAL[method], *INVALID[method]]]
+
+
+CASES.extend((n, "sample", c) for n in METHODS for c in ("palmer", "palmer_transposed"))
+
+
+def _public_axis(name, case):
+    _, table, fields, _, details = observations("penguins")
+    ids = table[ID].tolist()
+    order = [None if pd.isna(v) else float(v) for v in table[MASS]]
+    info = dict(missing_code=np.nan, representation="measured", order=order,
+                location=table["Island"].tolist(), units=list(details["source"]["units"].values()),
+                encoders={"sample": {"location": _mapping(table["Island"].unique())}})
+    data = table[fields].to_numpy()
+    transposed = case.endswith("transposed")
+    form = Form(data.T if transposed else data, ["feature", "sample"] if transposed else ["sample", "feature"],
+                dict(sample=_mapping(ids, True), feature=_mapping(fields, True)), info,
+                {"sample": ["location", "order"], "feature": ["units"]})
+    forms = [form]
+    params = dict(dim="sample")
+    if name in ("drop", "select"):
+        params["labels"] = ids[::-11]
+    elif name == "order_axis":
+        params.update(descending=transposed, by="order")
+    elif name == "rename_dim":
+        params = {"from": "sample", "to": "record"}
+    else:
+        params.update(rules=[dict(field=MASS, min=3800, max=5000)])
+        forms.append(Form(table[[MASS]].to_numpy()[::-1], ["sample", "statistic"],
+                          dict(sample=_mapping(ids[::-1]), statistic={MASS: 0}), dict(missing_code=np.nan)))
+    return forms, params, dict(details["source"], key=details["key"], order_by=MASS)
 
 
 def _mapping(ids, reverse=False):
@@ -158,7 +189,7 @@ def _reference(name, inputs, axis, params):
     labels = list(frame.index)
     if name == "order_axis":
         scores = pd.Series(form.info["order"], index=frame.index, dtype=object)
-        ordered = scores.sort_values(ascending=not params["descending"], na_position="last")
+        ordered = scores.sort_values(ascending=not params["descending"], na_position="last", kind="stable")
         frame = frame.reindex(ordered.index)
         log = dict(**params, n_positions=len(scores), n_missing=int(scores.isna().sum()),
                    order=[dict(position=i, label=key, value=value) for i, (key, value) in enumerate(ordered.items())])
@@ -214,7 +245,11 @@ def _compare(a, b, path=()):
 def test_axis_projection(name, axis, case, isolated_runtime, record_property):
     step, proof = _source(name)
     step.name = name
-    inputs, params = _fixture(name, axis, case)
+    provenance = "Synthetic labeled matrices with distinct text IDs and both axis orientations."
+    if case.startswith("palmer"):
+        inputs, params, provenance = _public_axis(name, case)
+    else:
+        inputs, params = _fixture(name, axis, case)
     before = deepcopy([_snapshot(f) for f in inputs])
     iteration = [{k: list(v) for k, v in f.labels.items()} for f in inputs]
     # A malformed parallel field is tested at the source call boundary.
@@ -259,23 +294,10 @@ def test_axis_projection(name, axis, case, isolated_runtime, record_property):
                  label_iteration=iteration, input_dtypes=[str(f.data.dtype) for f in inputs],
                  environment=isolated_runtime, test_sha256=_sha(Path(__file__)), helpers={k: _sha(root / k) for k in helpers},
                  reference="pandas." + METHODS[name] + " and annotation lookup by original position",
-                 provenance="Synthetic labeled matrices with distinct text IDs and both axis orientations.",
+                 provenance=provenance,
                  tolerance=0, metric="Exact positions, cells, missingness, labels, annotations, encoder targets and log. "
                  "Filter survivors retain input position order independently of dictionary insertion order.",
                  limitations="Archived in-memory 2D Forms only. No external file paths, arbitrary rank or tie rule claims.",
                  expected=expected, observed=actual, errors=errors, deviation=len(errors), conclusion=state)
     record_property("source_axis", json.dumps(proof, sort_keys=True, ensure_ascii=False, allow_nan=False))
-    if name == "order_axis" and case.startswith("integer_"):
-        assert state == "discrepancy"
-        assert any(e["path"][0] == "log" and e["expected"] == 2**53 + 1 for e in errors)
-        assert (expected["form"] == actual["form"]) == (case == "integer_log")
-    elif name == "filter_by" and case in ("reverse_map", "integer_boundary"):
-        assert state == "discrepancy"
-        kept = expected["log"]["kept_labels"]
-        if case == "reverse_map":
-            assert actual["log"]["kept_labels"] == kept[::-1]
-        else:
-            assert expected["log"]["dropped_labels"] == [IDS[2]]
-            assert actual["log"]["kept_labels"] == IDS
-    else:
-        assert state == ("rejected" if invalid else "pass"), errors
+    assert state == ("rejected" if invalid else "pass"), errors

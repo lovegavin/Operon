@@ -106,7 +106,7 @@ def _pick_sides(
 class InterfaceBsaStep(Step):
     """Buried surface area and interface residues for two chain groups."""
 
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'interface_bsa.InterfaceBsaStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

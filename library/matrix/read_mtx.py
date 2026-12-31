@@ -11,13 +11,15 @@ def _lines(text):
     return text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n").removesuffix("\n").split("\n")
 
 
-def _table(text, size, widths, name):
+def _table(text, size, name):
     rows = [line.split("\t") for line in _lines(text)]
-    if len(rows) != size or len(rows[0]) not in widths or any(len(r) != len(rows[0]) for r in rows):
+    if len(rows) != size or any(len(r) != len(rows[0]) for r in rows):
         raise ValueError(f"Unexpected number of {name} rows or columns")
-    if any(not v or v.strip() != v or "\x00" in v or "\ufeff" in v for r in rows for v in r):
-        raise ValueError(f"Expected nonempty unpadded {name} fields")
+    if any("\x00" in v or "\ufeff" in v for r in rows for v in r):
+        raise ValueError(f"Invalid {name} field")
     ids = [r[0] for r in rows]
+    if any(not v or v.strip() != v for v in ids):
+        raise ValueError(f"Expected nonempty unpadded {name} ID")
     if len(set(ids)) != len(ids):
         raise ValueError(f"Duplicate {name} ID")
     return [list(col) for col in zip(*rows)]
@@ -45,8 +47,8 @@ def run(inputs, params):
         raise ValueError("Matrix dimensions outside supported range")
     if entries > genes * samples:
         raise ValueError("Too many coordinates")
-    features, *columns = _table(inputs["features"], genes, (1, 2, 3), "feature")
-    barcodes, = _table(inputs["barcodes"], samples, (1,), "barcode")
+    features, *columns = _table(inputs["features"], genes, "feature")
+    barcodes, *annotations = _table(inputs["barcodes"], samples, "barcode")
     # A matrix file is feature by sample. Omitted coordinates denote exact zeros.
     data = [[0] * genes for _ in barcodes]
     seen = set()
@@ -64,7 +66,12 @@ def run(inputs, params):
     axes = {"sample": ["barcode"]}
     if columns:
         axes["feature"] = ["feature_name", "feature_type"][:len(columns)]
-        info.update(zip(axes["feature"], columns))
+        axes["feature"].extend(f"feature_column_{i}" for i in range(4, len(columns) + 2))
+        info.update(zip(axes["feature"], columns, strict=True))
+    for i, column in enumerate(annotations, 2):
+        key = f"barcode_column_{i}"
+        axes["sample"].append(key)
+        info[key] = column
     if "representation" in params:
         info["representation"] = params["representation"]
     if complete:

@@ -18,16 +18,16 @@ def test_new_owner_offline_replay_and_integrity(tmp_path):
     # Standalone source copy: removing the table library here cannot change the checkout.
     install = tmp_path / "isolated install"
     root = tmp_path / "用户根"
-    shutil.copytree(SOURCE / "operon", install / "operon", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(SOURCE / "operonsi", install / "operonsi", ignore=shutil.ignore_patterns("__pycache__"))
     library = install / "library" / "tables"
     shutil.copytree(SOURCE / "library" / "tables", library)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERON_", "PYTHONPATH"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERONSI_", "PYTHONPATH"))}
 
     env["PYTHONPATH"] = str(SOURCE)  # Shared SDK and web storage, not the copied root.
 
     def cli(*args, stdin="", error=None):
         process = subprocess.run(
-            [sys.executable, "-B", "-m", "operon.entry", "--root", str(root), "--json", *args],
+            [sys.executable, "-B", "-m", "operonsi.entry", "--root", str(root), "--json", *args],
             input=stdin, encoding="utf-8", capture_output=True, timeout=20, cwd=install, env=env,
         )
         if error:

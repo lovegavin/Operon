@@ -20,7 +20,7 @@ _METRICS = ["degree", "betweenness", "closeness", "eigenvector", "pagerank"]
 
 
 class NetworkCentralityStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "network_centrality.parameters.json"
     definition = {
         'protocol_revision': '1.0',

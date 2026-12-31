@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from operon.capsules import frozen, interpreter, validation
-from operon.libraries import install_library
+from operonsi.capsules import frozen, interpreter, validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_grayscale_library as library
 from scripts.build_operator_runtime import runtime_declaration
@@ -25,7 +25,7 @@ def grayscale_root(official_library, tmp_path):
 
 
 def canvas(case):
-    return csv_canvas("operon-grayscale", 1, "grayscale.otsu_mask", fixture(NAME, case)[1], "foreground",
+    return csv_canvas("operonsi-grayscale", 1, "grayscale.otsu_mask", fixture(NAME, case)[1], "foreground",
                       graph_and_inputs(case)[1]["plane"])
 
 
@@ -35,7 +35,7 @@ def test_grayscale_csv(grayscale_root, live_studio, case, tmp_path, record_prope
     pytest.importorskip("skimage.filters")
     seen = live_studio[0].get(timeout=65)
     assert "csv" in seen, seen
-    assert seen["catalog"] == [["operon-grayscale", "1.0.0", "grayscale.otsu_mask"]]
+    assert seen["catalog"] == [["operonsi-grayscale", "1.0.0", "grayscale.otsu_mask"]]
     for lang, text, options in [("zh", "选择前景", ["亮区", "暗区"]), ("en", "foreground", ["Bright", "Dark"])]:
         hint = seen["hints"][lang]
         assert text in hint["argument"]

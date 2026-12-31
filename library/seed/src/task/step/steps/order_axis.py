@@ -35,7 +35,7 @@ from src.task.step.base import Step
 
 class OrderAxisStep(Step):
     """Reorder an axis by a numeric info field, keeping all positions."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'order_axis.parameters.json'
     definition = {'protocol_version': 1, 'protocol_revision': '1.0', 'required_assets': [],
      'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
@@ -91,7 +91,7 @@ class OrderAxisStep(Step):
         if raw is None:
             raise StepError(f"order_axis: info['{by}'] is missing")
 
-        values = np.asarray(raw, dtype=np.float64)
+        values = np.asarray(raw, dtype=object)
         axis = form.dims.index(dim)
         size = form.data.shape[axis]
         if values.shape != (size,):
@@ -100,21 +100,20 @@ class OrderAxisStep(Step):
                 f"expected ({size},)"
             )
 
-        finite = np.isfinite(values)
-        if not finite.any():
-            raise StepError(
-                f"order_axis: info['{by}'] has no finite values"
-            )
-
-        missing_count = int((~finite).sum())
-
-        sorted_vals = np.where(finite, values, np.nan)
-        order = np.argsort(sorted_vals, kind="stable")
-        if descending:
-            order = order[::-1]
-        finite_order = order[finite[order]]
-        missing_order = order[~finite[order]]
-        order = np.concatenate([finite_order, missing_order])
+        # Sort Python integers directly to retain distinct positions above 2**53.
+        numbers = []
+        for x in values:
+            if isinstance(x, (int, np.integer)):
+                numbers.append(int(x))
+            else:
+                value = np.nan if x is None else float(x)
+                numbers.append(value if np.isfinite(value) else None)
+        finite = [i for i, v in enumerate(numbers) if v is not None]
+        if not finite:
+            raise StepError(f"order_axis: info['{by}'] has no finite values")
+        missing_count = size - len(finite)
+        order = sorted(finite, key=numbers.__getitem__, reverse=descending)
+        order.extend(i for i, v in enumerate(numbers) if v is None)
 
         new_form = form.subset_axis(dim, order)
         ctx[out_name] = new_form
@@ -130,11 +129,7 @@ class OrderAxisStep(Step):
                 {
                     "position": i,
                     "label": pos_to_label[int(pos)],
-                    "value": (
-                        float(values[int(pos)])
-                        if np.isfinite(values[int(pos)])
-                        else None
-                    ),
+                    "value": numbers[pos],
                 }
                 for i, pos in enumerate(order)
             ],

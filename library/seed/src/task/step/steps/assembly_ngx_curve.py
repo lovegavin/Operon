@@ -14,7 +14,7 @@ from ._assembly_utils import contig_records
 
 class AssemblyNgxCurveStep(Step):
     id = "assembly_ngx_curve"
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "assembly_ngx_curve.parameters.json"
     definition = {
         'protocol_revision': '1.0',
@@ -27,7 +27,7 @@ class AssemblyNgxCurveStep(Step):
         "kind": "operator",
         "title": "Assembly Nx curve",
         "description": "Compute the Nx curve (contig length threshold and cumulative coverage) for an assembly.",
-        "provider": "operon-core",
+        "provider": "operonsi-core",
         "category": "Genome",
         "icon": "TrendingUp",
         "resources": {

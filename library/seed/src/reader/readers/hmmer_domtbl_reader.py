@@ -24,7 +24,7 @@ _NUMERIC = {
 
 
 class HmmerDomtblReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """HMMER3 --domtblout reader, one row per domain."""
     parameters_file = 'hmmer_domtbl_reader.HmmerDomtblReader.parameters.json'
     definition = {

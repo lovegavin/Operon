@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Peptide MS/MS fragment ions and isotope envelopes",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/peptide_msms",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/peptide_msms",
     "nodes": [
       {
         "id": "proteins",
@@ -31,7 +31,7 @@
         "id": "protein_digest_1",
         "kind": "operator",
         "operator": "protein_digest",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Protein digest",
         "position": {
@@ -54,7 +54,7 @@
         "id": "peptide_fragment_ions_2",
         "kind": "operator",
         "operator": "peptide_fragment_ions",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Peptide fragment ions",
         "position": {
@@ -75,7 +75,7 @@
         "id": "export_results_3",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -100,7 +100,7 @@
         "id": "peptide_modified_mass_4",
         "kind": "operator",
         "operator": "peptide_modified_mass",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Modified peptide mass",
         "position": {
@@ -120,7 +120,7 @@
         "id": "export_results_5",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -145,7 +145,7 @@
         "id": "peptide_isotope_envelope_6",
         "kind": "operator",
         "operator": "peptide_isotope_envelope",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Peptide isotope envelope",
         "position": {
@@ -166,7 +166,7 @@
         "id": "export_results_7",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

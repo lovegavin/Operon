@@ -67,7 +67,7 @@ _STATS = (
 
 class RankAxisStep(Step):
     """Rank positions along one axis by a statistic."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'rank_axis.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -136,7 +136,7 @@ class RankAxisStep(Step):
                 )
 
         axis = form.dims.index(dim)
-        moved = np.moveaxis(form.data, axis, 0).astype(np.float64)
+        moved = np.moveaxis(form.data, axis, 0)
         n_positions = moved.shape[0]
         flat = moved.reshape(n_positions, -1)
 
@@ -146,47 +146,29 @@ class RankAxisStep(Step):
         else:
             valid = flat != missing_code
 
-        stats = _compute_stat(by, flat, valid)
-
-        finite_mask = np.isfinite(stats)
-        if not finite_mask.any():
-            raise StepError(
-                f"rank_axis: no finite values for statistic "
-                f"'{by}' along '{dim}'"
-            )
-
-        # Sort key: positions with non-finite stats go last.
-        with np.errstate(invalid="ignore"):
-            sort_keys = np.where(
-                finite_mask,
-                stats if descending else -stats,
-                -np.inf if descending else np.inf,
-            )
-        order = np.argsort(-sort_keys, kind="stable")
-
-        # Start with "everything passes" and intersect each criterion.
-        selected_mask = np.ones(n_positions, dtype=bool)
-
+        if np.issubdtype(flat.dtype, np.integer) and by in ("sum", "max"):
+            # Keep integer comparisons exact, including ties beyond binary64 precision.
+            aggregate = sum if by == "sum" else lambda row: max(row, default=None)
+            stats = [aggregate(row[mask].tolist()) for row, mask in zip(flat, valid, strict=True)]
+        else:
+            raw = _compute_stat(by, flat.astype(np.float64), valid)
+            stats = [float(x) if np.isfinite(x) else None for x in raw]
+        order = sorted((i for i, v in enumerate(stats) if v is not None),
+                       key=stats.__getitem__, reverse=descending)
+        if not order:
+            raise StepError(f"rank_axis: no finite values for statistic '{by}' along '{dim}'")
+        selected = order[:top_n]
+        if keep_ties and len(selected) < len(order):
+            cutoff = stats[selected[-1]]
+            selected.extend(i for i in order[len(selected):] if stats[i] == cutoff)
         if min_value is not None:
-            threshold = float(min_value)
+            threshold = min_value if type(min_value) is int else float(min_value)
             if descending:
-                selected_mask &= finite_mask & (stats >= threshold)
+                selected = [i for i in selected if stats[i] >= threshold]
             else:
-                selected_mask &= finite_mask & (stats <= threshold)
-
-        if top_n is not None:
-            n_to_pick = min(top_n, int(finite_mask.sum()))
-            ranked_mask = np.zeros(n_positions, dtype=bool)
-            if n_to_pick > 0:
-                ranked_positions = order[:n_to_pick]
-                ranked_mask[ranked_positions] = True
-                if keep_ties:
-                    cutoff_key = sort_keys[ranked_positions[-1]]
-                    tied = np.where(
-                        finite_mask & (sort_keys == cutoff_key)
-                    )[0]
-                    ranked_mask[tied] = True
-            selected_mask &= ranked_mask
+                selected = [i for i in selected if stats[i] <= threshold]
+        selected_mask = np.zeros(n_positions, dtype=bool)
+        selected_mask[selected] = True
 
         kept = np.where(selected_mask)[0]
         if kept.size == 0:
@@ -208,15 +190,8 @@ class RankAxisStep(Step):
             pos_to_label[i] for i in range(n_positions)
             if i not in kept_set
         ]
-        stats_by_label = {
-            pos_to_label[i]: (
-                float(stats[i]) if np.isfinite(stats[i]) else None
-            )
-            for i in range(n_positions)
-        }
-        top_labels = [pos_to_label[int(i)] for i in order[:min(
-            top_n if top_n is not None else n_positions, n_positions
-        )]]
+        stats_by_label = {pos_to_label[i]: value for i, value in enumerate(stats)}
+        top_labels = [pos_to_label[i] for i in order[:top_n]]
 
         self._export_data = {
             "dim": dim,

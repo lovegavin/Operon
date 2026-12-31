@@ -1,7 +1,7 @@
-"""Tests for the Operon root command line.
+"""Tests for the OperonSI root command line.
 
 Every test uses its own temporary root directory, so the suite never touches
-the real ``~/.operon`` state.
+the real ``~/.operonsi`` state.
 """
 
 import contextlib
@@ -13,7 +13,7 @@ import sys
 
 import pytest
 
-from operon import root_cli
+from operonsi import root_cli
 
 
 class Result:
@@ -176,11 +176,14 @@ def test_mailbox_put_requires_login_and_ls_after_login(tmp_path):
 
 def test_module_list_and_help(tmp_path):
     root = tmp_path / "root"
+    anonymous = invoke(root, ["--json", "module", "list"])
+    assert anonymous.code == 3 and "not_logged_in" in anonymous.err
+    assert login(root, bootstrap(root)).code == 0
     listing = invoke(root, ["--json", "module", "list"])
     assert listing.code == 0, listing.err
     payload = json.loads(listing.out)
     assert payload["modules"]
-    assert "operon module help <module>" in invoke(root, ["module", "help"]).out
+    assert "operonsi module help <module>" in invoke(root, ["module", "help"]).out
     first = payload["modules"][0]
     assert first["module"]
     assert first["version"]
@@ -206,38 +209,24 @@ def test_module_list_and_help(tmp_path):
     assert "module_unknown" in missing.err
 
 
-def test_root_mode_default_loopback_and_public_needs_confirmation(tmp_path):
+def test_root_mode_cannot_be_changed_by_an_application_role(tmp_path):
     root = tmp_path / "root"
     default = invoke(root, ["--json", "root", "mode"])
-    assert default.code == 0, default.err
-    assert json.loads(default.out)["mode"] == "loopback"
-    assert not (root / "data" / "root" / "mode.json").exists()
-
-    refused = invoke(root, ["root", "mode", "public"])
-    assert refused.code == 2
-    assert "confirm" in refused.err.lower()
-    assert "firewall" in refused.err.lower()
-    assert not (root / "data" / "root" / "mode.json").exists()
-
-    enabled = invoke(
-        root, ["--json", "root", "mode", "public", "--confirm-external"]
-    )
-    assert enabled.code == 0, enabled.err
-    mode_path = root / "data" / "root" / "mode.json"
-    document = json.loads(mode_path.read_text(encoding="utf-8"))
-    assert document["mode"] == "public"
-    if os.name == "posix":
-        assert stat.S_IMODE(os.stat(mode_path).st_mode) == 0o600
-
-    current = invoke(root, ["--json", "root", "mode"])
-    assert json.loads(current.out)["mode"] == "public"
-
-    back = invoke(root, ["root", "mode", "loopback"])
-    assert back.code == 0
+    assert default.code == 3 and "not_logged_in" in default.err
+    assert login(root, bootstrap(root)).code == 0
+    for options in ([], ["public"], ["public", "--confirm-external"], ["loopback"]):
+        result = invoke(root, ["root", "mode", *options])
+        assert result.code == 3 and "forbidden" in result.err
+        assert not (root / "data" / "root" / "mode.json").exists()
+    status = invoke(root, ["--json", "root", "status"])
+    assert json.loads(status.out)["mode"] == "loopback"
 
 
 def test_remote_add_list_show_remove_and_connect(tmp_path, monkeypatch):
     root = tmp_path / "root"
+    unauthenticated = invoke(root, ["remote", "list"])
+    assert unauthenticated.code == 3 and "not_logged_in" in unauthenticated.err
+    assert login(root, bootstrap(root)).code == 0
     added = invoke(
         root,
         [
@@ -256,7 +245,7 @@ def test_remote_add_list_show_remove_and_connect(tmp_path, monkeypatch):
     assert profile["channel"] == "https"
     assert profile["root_id"] == ""
     assert profile["service_address"] == "https://lab.example:8443/"
-    assert profile["next_action"] is None and "workspace_url" not in profile
+    assert profile["next_action"] == "remote.connect" and "workspace_url" not in profile
     assert profile["transport_supported"] and not profile["analysis_submission"]
     assert not profile["identity_verified"] and not profile["logged_in"]
     assert profile["account"] == ""
@@ -264,8 +253,9 @@ def test_remote_add_list_show_remove_and_connect(tmp_path, monkeypatch):
     assert "session_token" not in profile
     assert profile["state"] == "unverified" and not profile["selectable"]
 
-    profiles_path = root / "data" / "root" / "remotes" / "prod.json"
-    document = json.loads(profiles_path.read_text(encoding="utf-8"))
+    assert not (root / "data" / "root" / "remotes").exists()
+    profiles_path = root_cli.RemoteAdapter(root, root / "data", "admin").profile_path("prod")
+    document = json.loads(profiles_path.read_text(encoding="utf-8"))["connections"]["prod"]
     assert document["account"] == "" and document["target"] == profile["service_address"]
     if os.name == "posix":
         assert stat.S_IMODE(os.stat(profiles_path).st_mode) == 0o600
@@ -290,7 +280,6 @@ def test_remote_add_list_show_remove_and_connect(tmp_path, monkeypatch):
     assert connect.code == 5
     assert "remote_unreachable" in connect.err
 
-    assert login(root, bootstrap(root)).code == 0
     targets = invoke(root, ["root", "targets"]).out
     assert "lab.example:8443" in targets and "submission unavailable" in targets
     assert "browser" not in targets.lower() and "https://" not in targets
@@ -312,38 +301,17 @@ def test_remote_add_list_show_remove_and_connect(tmp_path, monkeypatch):
 def test_remote_add_validates_channel_fields(tmp_path):
     root = tmp_path / "root"
 
-    ssh_without_host = invoke(
-        root,
-        ["remote", "add", "--name", "a", "--channel", "ssh", "--account", "admin"],
-    )
-    assert ssh_without_host.code == 2
-    assert "invalid_host" in ssh_without_host.err
-
+    assert login(root, bootstrap(root)).code == 0
     help_text = invoke(root, ["remote", "add", "--help"]).out
-    assert "{https,ssh}" in help_text and "default: https" in help_text
-    assert not any(word in help_text.lower() for word in ("loopback", "vpn", "--exec"))
-    for options in (["--channel", "loopback"], ["--channel", "vpn"], ["--exec", "unused"]):
-        refused = invoke(root, ["remote", "add", "--name", "b", "--target", "https://127.0.0.1", *options])
+    assert "{https}" in help_text and "--target" in help_text
+    assert not any(word in help_text.lower() for word in ("loopback", "vpn", "--exec", "ssh"))
+    for options in (["--channel", "ssh"], ["--channel", "loopback"], ["--channel", "vpn"],
+                    ["--exec", "unused"], ["--ssh-host", "example.test"]):
+        refused = invoke(root, ["remote", "add", "--name", "b", "--target", "https://lab.example", *options])
         assert refused.code == 2 and refused.err
-    assert not (root / "data" / "root" / "remotes" / "b.json").exists()
-
-    bad_name = invoke(
-        root,
-        [
-            "remote",
-            "add",
-            "--name",
-            "bad name",
-            "--channel",
-            "ssh",
-            "--ssh-host",
-            "example.test",
-            "--account",
-            "admin",
-        ],
-    )
-    assert bad_name.code == 2
-    assert "invalid_name" in bad_name.err
+    bad_name = invoke(root, ["remote", "add", "--name", "bad name", "--target", "https://lab.example"])
+    assert bad_name.code == 2 and "invalid_name" in bad_name.err
+    assert json.loads(invoke(root, ["--json", "remote", "list"]).out)["profiles"] == []
 
 
 def test_json_output_never_contains_password_or_token(tmp_path):
@@ -402,50 +370,31 @@ def test_account_lifecycle(tmp_path):
     password = bootstrap(root)
     assert login(root, password).code == 0
 
-    created = invoke(
-        root,
-        [
-            "--ticket",
-            issue_ticket(root, password, "account.create"),
-            "--json",
-            "account",
-            "create",
-            "bob",
-            "--role",
-            "user",
-        ],
-    )
-    assert created.code == 0, created.err
-    assert json.loads(created.out)["account"]["username"] == "bob"
+    from operonsi.accounts import Accounts
 
+    accounts = Accounts(root / "data", root / "secrets")
+    accounts.create("bob", role="agent")
+    accounts.create("other_admin", role="admin")
+    for command in ("create", "disable", "enable"):
+        ticket = invoke(root, ["elevated", "issue", "--purpose", "account." + command, "--password-stdin"],
+                        stdin_text=password + "\n")
+        assert ticket.code == 3 and "forbidden" in ticket.err
+        target = "another" if command == "create" else "bob"
+        denied = invoke(root, ["account", command, target])
+        assert denied.code == 3 and "forbidden" in denied.err
     listed = invoke(root, ["--json", "account", "list"])
-    names = [item["username"] for item in json.loads(listed.out)["accounts"]]
-    assert names == ["admin", "bob"]
-
-    disabled = invoke(
-        root,
-        [
-            "--ticket",
-            issue_ticket(root, password, "account.disable"),
-            "account",
-            "disable",
-            "bob",
-        ],
-    )
-    assert disabled.code == 0, disabled.err
-    assert "bob" in invoke(root, ["account", "list"]).out
-
-    enabled = invoke(
-        root,
-        [
-            "--ticket",
-            issue_ticket(root, password, "account.enable"),
-            "account",
-            "enable",
-            "bob",
-        ],
-    )
-    assert enabled.code == 0, enabled.err
+    rows = json.loads(listed.out)["accounts"]
+    assert [item["username"] for item in rows] == ["admin", "bob"]
+    assert set(rows[1]) == {"username", "role", "status", "created_at"}
+    for command in ("reset", "delete"):
+        denied = invoke(root, ["--ticket", issue_ticket(root, password, "account." + command),
+                               "account", command, "other_admin"])
+        assert denied.code != 0
+        assert accounts.list(only="other_admin")[0]["role"] == "admin"
+    reset = invoke(root, ["--ticket", issue_ticket(root, password, "account.reset"),
+                          "--json", "account", "reset", "bob"])
+    assert reset.code == 0 and json.loads(reset.out)["password_created"]
+    assert json.loads(reset.out)["password_delivery"] == "stderr"
     deleted = invoke(
         root,
         [
@@ -502,11 +451,8 @@ def test_root_status_and_audit(tmp_path):
     assert payload["mailbox_backlog"] == 0
 
     audit = invoke(root, ["--json", "root", "audit"])
-    assert audit.code == 0, audit.err
-    entries = json.loads(audit.out)["entries"]
-    assert entries
-    assert len(entries) <= root_cli.AUDIT_LIMIT
-    assert "password" not in audit.out.lower()
+    assert audit.code == 3 and "forbidden" in audit.err
+    assert "entries" not in audit.out
 
 
 def test_host_status_reports_a_stopped_host(tmp_path):
@@ -522,7 +468,7 @@ def test_host_status_reports_a_stopped_host(tmp_path):
     assert payload["pending"] == []
 
 
-def test_host_run_once_drains_one_plan(tmp_path):
+def test_host_run_cannot_drain_a_plan_as_an_application_owner(tmp_path):
     root = tmp_path / "root"
     password = bootstrap(root)
     assert login(root, password).code == 0
@@ -539,25 +485,19 @@ def test_host_run_once_drains_one_plan(tmp_path):
     )
     assert put.code == 0, put.err
     result = invoke(root, ["host", "run", "--once"])
-    assert result.code == 0, result.err
-    assert "executed 1 plan(s)" in result.out
-
-    # A one-shot run leaves a closed host record behind for ``host status``.
+    assert result.code == 3 and "forbidden" in result.err
     status = invoke(root, ["host", "status", "--json"])
     assert status.code == 0, status.err
     state = json.loads(status.out)
-    assert state["running"] is False
-    assert state["state"] == "stopped"
-    assert state["pid"]
-    assert state["started_at"]
-    assert state["finished_at"]
-    assert state["executed"] == 1
+    assert state["running"] is False and state["state"] == "stopped"
+    pending = invoke(root, ["--json", "mailbox", "ls"])
+    assert pending.code == 0 and "env-status" in pending.out
 
 
-def test_host_service_install_uses_the_service_manager(tmp_path, monkeypatch):
+def test_host_service_install_cannot_reach_the_service_manager(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from operon import host_service
+    from operonsi import host_service
 
     monkeypatch.setattr(host_service, "current_platform", lambda: "windows")
     calls = []
@@ -571,19 +511,12 @@ def test_host_service_install_uses_the_service_manager(tmp_path, monkeypatch):
     root = tmp_path / "root"
     password = bootstrap(root)
     assert login(root, password).code == 0
-    result = invoke(
-        root,
-        [
-            "--ticket",
-            issue_ticket(root, password, "host.service"),
-            "host",
-            "service",
-            "install",
-        ],
-    )
-    assert result.code == 0, result.err
-    assert "host service installed" in result.out
-    assert calls and calls[0][0] == host_service._schtasks()
+    ticket = invoke(root, ["elevated", "issue", "--purpose", "host.service", "--password-stdin"],
+                    stdin_text=password + "\n")
+    assert ticket.code == 3 and "forbidden" in ticket.err
+    result = invoke(root, ["host", "service", "install"])
+    assert result.code == 3 and "forbidden" in result.err
+    assert not calls
 
 
 @pytest.mark.parametrize("flag", ["--help", "-h"])
@@ -612,7 +545,7 @@ def test_family_help_uses_builtin_commands_before_setup(tmp_path, family, verbs)
     for flag in ("--help", "-h", "help"):
         result = invoke(root, [family, flag])
         assert result.code == 0 and not result.err
-        assert all("usage: operon %s %s" % (family, verb) in result.out for verb in verbs)
+        assert all("usage: operonsi %s %s" % (family, verb) in result.out for verb in verbs)
         if family in ("graph", "capsule", "run"):
             assert "historical" in result.out
     detail = invoke(root, ["--json", family, "--help"])
@@ -621,7 +554,7 @@ def test_family_help_uses_builtin_commands_before_setup(tmp_path, family, verbs)
     for verb in verbs:
         result = invoke(root, [family, verb, "-h"])
         assert result.code == 0 and not result.err
-        assert result.out.count("usage:") == 1 and "usage: operon %s %s" % (family, verb) in result.out
+        assert result.out.count("usage:") == 1 and "usage: operonsi %s %s" % (family, verb) in result.out
         detail = invoke(root, [family, verb, "--help", "--json"])
         assert json.loads(detail.out) == {"module": family, "commands": [verb], "tree": result.out.rstrip()}
     assert not root.exists()
@@ -649,7 +582,7 @@ def test_command_usage_uses_the_installed_launcher_before_setup(tmp_path, args):
     root = tmp_path / "unconfigured"
     result = invoke(root, [*args, "--help"])
     assert result.code == 0 and not result.err
-    assert result.out.startswith("usage: operon " + " ".join(args) + " ")
+    assert result.out.startswith("usage: operonsi " + " ".join(args) + " ")
     assert not root.exists()
 
 
@@ -667,7 +600,7 @@ def test_help_and_usage_errors(tmp_path):
 
     no_args = invoke(root, [])
     assert no_args.code == 2
-    assert "Operon root commands" in no_args.out
+    assert "OperonSI root commands" in no_args.out
 
 
 def test_mailbox_put_rejects_non_object_and_bad_json(tmp_path):
@@ -738,7 +671,7 @@ def test_elevated_ticket_requires_the_password_and_can_be_revoked(tmp_path):
 
     wrong = invoke(
         root,
-        ["elevated", "issue", "--password-stdin"],
+        ["elevated", "issue", "--purpose", "account.delete", "--password-stdin"],
         stdin_text="not-the-password\n",
     )
     assert wrong.code == 3
@@ -746,27 +679,30 @@ def test_elevated_ticket_requires_the_password_and_can_be_revoked(tmp_path):
 
     issued = invoke(
         root,
-        ["elevated", "issue", "--purpose", "account.create", "--password-stdin", "--json"],
+        ["elevated", "issue", "--purpose", "account.delete", "--password-stdin", "--json"],
         stdin_text=password + "\n",
     )
     assert issued.code == 0, issued.err
     payload = json.loads(issued.out)
     assert payload["token"]
     assert payload["token_id"]
-    assert payload["purpose"] == "account.create"
+    assert payload["purpose"] == "account.delete"
 
-    listed = invoke(root, ["elevated", "list"])
-    assert listed.code == 0
-    assert payload["token_id"] in listed.out
+    from operonsi.accounts import Accounts, AccountsError
 
-    revoked = invoke(root, ["elevated", "revoke", payload["token_id"]])
-    assert revoked.code == 0, revoked.err
-    again = invoke(root, ["elevated", "revoke", payload["token_id"]])
-    assert again.code == 0  # idempotent revoke
-
-    unknown = invoke(root, ["elevated", "revoke", "no-such-ticket"])
-    assert unknown.code == 4
-    assert "token_unknown" in unknown.err
+    for args in (["list"], ["revoke", payload["token_id"]]):
+        denied = invoke(root, ["elevated", *args])
+        assert denied.code == 3 and "forbidden" in denied.err
+        assert payload["token_id"] not in denied.out
+    accounts = Accounts(root / "data", root / "secrets")
+    assert accounts.revoke_elevated(payload["token_id"])
+    assert accounts.revoke_elevated(payload["token_id"])
+    with pytest.raises(AccountsError) as revoked:
+        accounts.consume_elevated(payload["token"], "account.delete")
+    assert revoked.value.code == "invalid_elevated"
+    with pytest.raises(AccountsError) as unknown:
+        accounts.revoke_elevated("no-such-ticket")
+    assert unknown.value.code == "token_unknown"
 
 
 def test_mcp_token_issue_list_and_revoke(tmp_path):
@@ -805,22 +741,22 @@ if __name__ == "__main__":
 
 @pytest.mark.parametrize("command", ["--version", "-V", "version"])
 def test_version_flag_prints_identity(tmp_path, command):
-    from operon.version import build_int
+    from operonsi.version import build_int
 
     result = invoke(tmp_path, [command])
     assert result.code == 0, result.err
-    assert result.out.strip() == "Operon 1.0.2 (data schema data/1)"
+    assert result.out.strip() == "OperonSI 1.1.1 (data schema data/1)"
     if command.startswith("-"):
         assert not (tmp_path / "data").exists()
 
 
 def test_version_reports_product_identity(tmp_path):
-    from operon.version import build_int
+    from operonsi.version import build_int
 
     result = invoke(tmp_path, ["version", "--json"])
     assert result.code == 0, result.err
     payload = json.loads(result.out)
-    assert payload == {"product": "1.0.2", "build": build_int(), "data_schema": "data/1"}
+    assert payload == {"product": "1.1.1", "build": build_int(), "data_schema": "data/1"}
     assert type(payload["build"]) is int
     marker = json.loads((tmp_path / "data" / "root" / "root.json").read_text(encoding="utf-8"))
     assert marker["schema"] == payload["data_schema"]
@@ -857,7 +793,7 @@ def test_mailbox_put_infers_plan_kind_from_payload(tmp_path):
 def test_graph_show_refuses_ambiguous_or_noncanonical_references(tmp_path):
     from legacy_graph_fixture import seed_graph
     from test_graphs_v0 import graph_document
-    from operon.receipts import ReceiptStore
+    from operonsi.receipts import ReceiptStore
 
     root = tmp_path / "root"
     assert login(root, bootstrap(root)).code == 0

@@ -1,6 +1,8 @@
 """Probit regression for a binary response."""
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pandas as pd
 
@@ -14,7 +16,7 @@ _STATISTICS = ["coef", "se", "z", "P", "CI_low", "CI_high"]
 
 
 class ProbitRegressionStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Fit a binomial probit regression by maximum likelihood."""
     parameters_file = 'probit_regression.ProbitRegressionStep.parameters.json'
     definition = {
@@ -53,13 +55,16 @@ class ProbitRegressionStep(Step):
 
     def run(self, ctx: Context, inputs) -> None:
         from statsmodels.api import GLM, families
+        from statsmodels.tools.sm_exceptions import PerfectSeparationError, PerfectSeparationWarning
 
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         response_label = ctx.step_params["response_label"]
         predictors = list(ctx.step_params["predictors"])
         categorical = list(ctx.step_params.get("categorical", []))
-        maxiter = int(ctx.step_params.get("maxiter", 200))
+        maxiter = ctx.step_params.get("maxiter", 200)
+        if type(maxiter) is not int or maxiter < 20:
+            raise StepError(f"{self.name}: maxiter must be an integer of at least 20")
         out_name = ctx.step_params.get("output", self.name)
 
         if response_label in predictors:
@@ -112,17 +117,24 @@ class ProbitRegressionStep(Step):
             levels = [str(low), str(high)]
 
         x, names = design_matrix(frame, predictors, categorical, self.name)
-        if x.shape[1] == 0:
-            raise StepError(f"{self.name}: no predictor columns remain")
+        if len(names) != len(set(names)) or len(y) <= x.shape[1]:
+            raise StepError(f"{self.name}: need distinct terms and positive residual degrees of freedom")
         try:
-            result = GLM(
-                y,
-                x,
-                family=families.Binomial(link=families.links.Probit()),
-            ).fit(maxiter=maxiter, disp=False)
-        except (ValueError, np.linalg.LinAlgError) as exc:
+            with warnings.catch_warnings(), np.errstate(over="raise", invalid="raise"):
+                warnings.simplefilter("error", PerfectSeparationWarning)
+                result = GLM(
+                    y,
+                    x,
+                    family=families.Binomial(link=families.links.Probit()),
+                ).fit(maxiter=maxiter, disp=False, tol=1e-13)
+        except (ValueError, np.linalg.LinAlgError, FloatingPointError,
+                PerfectSeparationError, PerfectSeparationWarning) as exc:
             raise StepError(f"{self.name}: probit fit failed: {exc}") from exc
 
+        if not result.converged:
+            raise StepError(f"{self.name}: probit likelihood did not converge")
+        if np.all((2 * y - 1) * (result.fittedvalues - 0.5) > 0):
+            raise StepError(f"{self.name}: complete separation of response classes")
         params = np.asarray(result.params, dtype=np.float64)
         bse = np.asarray(result.bse, dtype=np.float64)
         pvalues = np.asarray(result.pvalues, dtype=np.float64)
@@ -148,7 +160,9 @@ class ProbitRegressionStep(Step):
         table = np.column_stack(
             [params, bse, zvalues, pvalues, conf[:, 0], conf[:, 1]]
         )
-        ctx[out_name] = Form(
+        if not np.isfinite(table).all() or not np.isfinite([llf, result.aic, pseudo_r2]).all():
+            raise StepError(f"{self.name}: nonfinite coefficient statistics")
+        output = Form(
             data=table,
             dims=["term", "statistic"],
             labels={
@@ -158,6 +172,7 @@ class ProbitRegressionStep(Step):
                 },
             },
             info={
+                "missing_code": np.nan,
                 "link": "probit",
                 "n": int(len(y)),
                 "n_events": int(y.sum()),
@@ -167,6 +182,8 @@ class ProbitRegressionStep(Step):
                 "pseudo_r2": pseudo_r2,
             },
         )
+        output.validate()
+        ctx[out_name] = output
         self._export = {
             "terms": list(names),
             "coef": [float(value) for value in params],

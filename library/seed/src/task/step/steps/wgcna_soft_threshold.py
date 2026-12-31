@@ -76,7 +76,7 @@ def suggest_power(rows: list[dict], r2_cut: float, slope_cut: float) -> int:
 class WgcnaSoftThresholdStep(Step):
     """Fit scale-free topology statistics for candidate adjacency powers."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "wgcna_soft_threshold.parameters.json"
 
     definition = {

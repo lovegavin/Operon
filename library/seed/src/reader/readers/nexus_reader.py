@@ -14,7 +14,7 @@ from src.reader.readers._alignment_common import alignment_form, read_nexus
 
 
 class NexusReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """Reader for .nex / .nexus alignments."""
     parameters_file = 'nexus_reader.NexusReader.parameters.json'
     definition = {

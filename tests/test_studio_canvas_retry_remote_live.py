@@ -6,11 +6,11 @@ import threading
 
 import pytest
 
-from operon import root_remote
-from operon.accounts import Accounts
-from operon.analysis import Workspace
-from operon.analysis_delegation import Outbox, compute_usage
-from operon.capsules import interpreter
+from operonsi import root_remote
+from operonsi.accounts import Accounts
+from operonsi.analysis import Workspace
+from operonsi.analysis_delegation import Outbox
+from operonsi.capsules import interpreter
 from test_analysis_delegation import build
 from test_studio_analysis_live import live_studio, studio_chrome
 from test_iris_table_capsule import TABLE_RELEASE
@@ -25,7 +25,8 @@ def _prepare_remote(request):
     root = request.getfixturevalue('tmp_path')
     peer = provision_receiver(request)
     adapter = root_remote.RemoteAdapter(root, root / 'data', actor='alice')
-    adapter.login('lab', 'Worker-Test-12345', username='worker')
+    adapter.login('lab', 'Worker-Test-12345', username='worker',
+                  expected_root_id=peer.root_id, expected_service_address=peer.address)
     access = adapter.check('lab', expected_root_id=peer.root_id, expected_account='worker')
     alice, = Accounts(root / 'data', root / 'secrets').list(only='alice')
     workspace = Workspace(root / 'data', alice)
@@ -264,20 +265,15 @@ def test_canvas_only_retries_missing_remote_run_after_confirmation(
     assert record.stem == other.stem == run and record.read_bytes() == other.read_bytes()
     result = json.loads(record.read_bytes())['record']
     assert result['status'] == 'succeeded' and json.loads(done['content']) == result['result']
-    usage = compute_usage(receiver.accounts, receiver.root_id, 'worker')['usage']
-    assert usage['accepted_runs'] == 1 and usage['recorded_steps'] == 3
+    assert len(result['steps']) == 3 and receiver.calls.count('submit') == 1
     record_property('canvas_https_retry', json.dumps(dict(
         run=run, capsule=capsule, submitted_ms=done['submitted'], trace=done['trace'], destination=receiver.root_id,
         methods=receiver.calls,
-        remote_errors=errors, usage=usage, last_known=progress, restored_heading=cached['head'],
+        remote_errors=errors, last_known=progress, restored_heading=cached['head'],
         plan_sha256=hashlib.sha256(planned).hexdigest(), record_sha256=hashlib.sha256(record.read_bytes()).hexdigest())))
 
 
 def _resume_pending(request):
-    peer = request.getfixturevalue('receiver')
-    peer.accounts.set_compute_limits('worker', peer.root_id, actor='supervisor',
-                                     binding=peer.accounts.compute_binding('worker', peer.root_id),
-                                     limits=dict(max_plan_bytes=131072, max_runs=3, max_running=1, step_budget=7))
     return _prepare_remote(request) + RESUME_PENDING
 
 
@@ -327,7 +323,8 @@ RESUME_PENDING = r"""
   await observe({lease:'start', capsule, run});
   press('confirm-submit');
   await wait('failed second step', () => selected(run) && visible(c('resume')));
-  check(!c('outputs') && c('progress').value === 1, 'no partial result');
+  check(!c('outputs') && c('progress').value === 1 && !c('request-assets'),
+    'no partial output or asset request for an operator failure');
   await observe({lease:'failed'});
   press('resume');
   await wait('choose an address', () => c('review-dialog').open && visible(c('target')));
@@ -439,12 +436,18 @@ def test_canvas_restarts_interrupted_resume_through_verified_alias(
     assert fail == {'lease': 'failed'}, fail
     runs = local / 'runs'
     failed = (runs / (parent + '.json')).read_bytes()
-    owner = root_remote.RemoteAdapter(tmp_path, tmp_path / 'data', actor='owner')
-    address = json.loads(owner.profile_path('lab').read_bytes())['target']
-    owner.add('alternate', 'https', target=address)
-    assert owner.connect('alternate')['root_id'] == receiver.root_id
     actor = root_remote.RemoteAdapter(tmp_path, tmp_path / 'data', actor='alice')
-    actor.login('alternate', 'Worker-Test-12345', username='worker')
+    registered = actor.add('alternate', 'https', target=receiver.address)
+    assert not registered['root_id'] and not registered['accounts']
+    verified = actor.connect('alternate')
+    assert verified['root_id'] == receiver.root_id and verified['verified_address'] == receiver.address
+    actor.login('alternate', 'Worker-Test-12345', username='worker',
+                expected_root_id=receiver.root_id, expected_service_address=receiver.address)
+    owner = root_remote.RemoteAdapter(tmp_path, tmp_path / 'data', actor='owner')
+    assert not owner.list()
+    with pytest.raises(root_remote.RemoteError) as denied:
+        owner.remove('alternate')
+    assert denied.value.code == 'remote_unknown' and actor.get('alternate')['account'] == 'worker'
     proceed.set()
     lost = observed.get(timeout=40)
     assert lost.get('lease') == 'lost' and receiver.calls.count('submit') == 1, lost
@@ -476,7 +479,8 @@ def test_canvas_restarts_interrupted_resume_through_verified_alias(
     assert delegates[1]['request_id'] and 'run' not in delegates[1]
     assert delegates[2]['run'] == resumed and 'request_id' not in delegates[2]
     assert all(c['expected_account'] == 'worker' and c['expected_root_id'] == receiver.root_id for c in done['calls'])
-    usage = compute_usage(receiver.accounts, receiver.root_id, 'worker')['usage']
-    assert usage['accepted_runs'] == receiver.calls.count('submit') == 3 and usage['recorded_steps'] == 7
-    record_property('canvas_remote_resume', json.dumps(dict(**done, parent=parent, usage=usage, transfers=transfers,
-                    executed=attempted, result=a['result_sha256'], plan_sha256=hashlib.sha256(plan).hexdigest())))
+    assert receiver.calls.count('submit') == 3 and len(attempted) == 7
+    record_property('canvas_remote_resume', json.dumps(dict(
+        **done, parent=parent, transfers=transfers, local_account='alice',
+        owner_remove=denied.value.code, executed=attempted, result=a['result_sha256'],
+        plan_sha256=hashlib.sha256(plan).hexdigest())))

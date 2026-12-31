@@ -39,7 +39,7 @@ _STAT_LABELS = ("gap_length", "left_start", "left_end",
 
 class AnnotationGapsStep(Step):
     """Inter-gene gap lengths for GFF3/GTF annotation QC."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'annotation_gaps.parameters.json'
     definition = {
         'protocol_revision': '1.0',

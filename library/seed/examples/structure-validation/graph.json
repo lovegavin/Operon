@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "Structure validation: missing residues, alternate conformers and cis peptides",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/structure_validation",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/structure_validation",
     "nodes": [
       {
         "id": "structure_1mel",
@@ -75,7 +75,7 @@
         "id": "structure_missing_residues_1",
         "kind": "operator",
         "operator": "structure_missing_residues",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Missing residues between chain segments",
         "position": {
@@ -96,7 +96,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -121,7 +121,7 @@
         "id": "structure_missing_residues_3",
         "kind": "operator",
         "operator": "structure_missing_residues",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Missing residues between chain segments",
         "position": {
@@ -142,7 +142,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -167,7 +167,7 @@
         "id": "structure_altloc_inventory_5",
         "kind": "operator",
         "operator": "structure_altloc_inventory",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Alternate conformer inventory",
         "position": {
@@ -187,7 +187,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -212,7 +212,7 @@
         "id": "structure_cis_peptides_7",
         "kind": "operator",
         "operator": "structure_cis_peptides",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Cis peptide bonds from omega dihedrals",
         "position": {
@@ -234,7 +234,7 @@
         "id": "export_results_8",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

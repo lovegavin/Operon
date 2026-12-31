@@ -5,10 +5,10 @@ import json
 
 import pytest
 
-from operon import module_cli, module_runtime, root_modules
-from operon.mailbox import ENVELOPE_VERSION, Mailbox, MailboxError
-from operon.module_pages import load_module_pages
-from operon.root_loop import RootLoop
+from operonsi import module_cli, module_runtime, root_modules
+from operonsi.mailbox import ENVELOPE_VERSION, Mailbox, MailboxError
+from operonsi.module_pages import load_module_pages
+from operonsi.root_loop import RootLoop
 
 
 REMOVED = [
@@ -110,7 +110,7 @@ def test_runtime_manifests_cannot_reintroduce_removed_commands(tmp_path, monkeyp
         path = tmp_path / "modules" / module / "2" / "module.json"
         path.parent.mkdir(parents=True)
         path.write_text(json.dumps({
-            "schema": "operon.module/1", "id": module, "version": "2", "protocol": 1,
+            "schema": "operonsi.module/1", "id": module, "version": "2", "protocol": 1,
             "summary": "Test", "commands": [{"name": "install", "kind": kind}],
         }), encoding="utf-8")
     found = module_cli.discover(tmp_path)

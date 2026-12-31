@@ -16,7 +16,7 @@ RELEASE_SCHEMA = "release/1"
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
-from operon.version import DATA_SCHEMA, PRODUCT
+from operonsi.version import DATA_SCHEMA, PRODUCT
 
 #: Internal evidence directories never enter a distributable (kept for the
 #: legacy packaging helpers that still import them).
@@ -37,16 +37,16 @@ def repo_root() -> Path:
 
 
 def resolve_build(explicit: int | None = None) -> int:
-    """Resolve the build integer: argument, ``OPERON_BUILD``, then zero."""
+    """Resolve the build integer: argument, ``OPERONSI_BUILD``, then zero."""
     if explicit is not None:
         return max(0, int(explicit))
-    raw = os.environ.get("OPERON_BUILD", "").strip()
+    raw = os.environ.get("OPERONSI_BUILD", "").strip()
     if raw:
         try:
             return max(0, int(raw))
         except ValueError:
             pass
-    from operon.version import build_int
+    from operonsi.version import build_int
 
     return max(0, int(build_int()))
 
@@ -100,33 +100,33 @@ def payload_entries(source: Path, build: int) -> list[tuple[str, bytes]]:
     """Return ``(archive name, content)`` pairs in a stable order."""
     entries: list[tuple[str, bytes]] = []
 
-    for path in _walk(source / "operon"):
+    for path in _walk(source / "operonsi"):
         if path.name in ("__build__.py",):
             continue
-        arcname = "operon/" + path.relative_to(source / "operon").as_posix()
+        arcname = "operonsi/" + path.relative_to(source / "operonsi").as_posix()
         entries.append((arcname, path.read_bytes()))
 
-    manifests = source / "operon" / "module_manifests"
+    manifests = source / "operonsi" / "module_manifests"
     for path in _walk(manifests, allow_any=True):
-        arcname = "operon/module_manifests/" + path.relative_to(manifests).as_posix()
+        arcname = "operonsi/module_manifests/" + path.relative_to(manifests).as_posix()
         if not any(entry[0] == arcname for entry in entries):
             entries.append((arcname, path.read_bytes()))
 
     # Operator libraries are installed separately per docs/protocol/operator-library.md.
-    for package in ("operon_sdk", "src"):
+    for package in ("operonsi_sdk", "src"):
         base = source / package
         for path in _walk(base, allow_any=True):
             entries.append((package + "/" + path.relative_to(base).as_posix(), path.read_bytes()))
 
     for script in ("host_entry.py", "host_http.py", "install_server.py", "package_release.py",
-                   "portable_tables.py", "tables_entry.py", "uninstall_auth.py"):
+                   "portable_tables.py", "tables_entry.py"):
         candidate = source / "scripts" / script
         if candidate.is_file():
             entries.append(("scripts/" + script, candidate.read_bytes()))
 
     synthetic = {
-        "operon/_version.txt": (PRODUCT + "\n").encode("utf-8"),
-        "operon/__build__.py": ("BUILD = %d\n" % int(build)).encode("utf-8"),
+        "operonsi/_version.txt": (PRODUCT + "\n").encode("utf-8"),
+        "operonsi/__build__.py": ("BUILD = %d\n" % int(build)).encode("utf-8"),
     }
     entries = [entry for entry in entries if entry[0] not in synthetic]
     entries.extend(sorted(synthetic.items()))
@@ -141,7 +141,7 @@ def payload_entries(source: Path, build: int) -> list[tuple[str, bytes]]:
 def manifest(source: Path, build: int, entries: list[tuple[str, bytes]]) -> dict:
     return {
         "schema": RELEASE_SCHEMA,
-        "product": "operon",
+        "product": "operonsi",
         "version": PRODUCT,
         "build": int(build),
         "data_schema": DATA_SCHEMA,
@@ -184,7 +184,7 @@ def attribution_files(source: Path) -> dict[str, bytes]:
 
 def build_release(source: Path | None = None, build: int | None = None,
                   out_dir: Path | None = None) -> dict:
-    """Build ``operon-1.0.0-<build>.zip`` and ``SHA256SUMS``; return a report."""
+    """Build ``operonsi-1.0.0-<build>.zip`` and ``SHA256SUMS``; return a report."""
     root = Path(source) if source else repo_root()
     number = resolve_build(build)
     entries = sorted(payload_entries(root, number) + list(attribution_files(root).items()))
@@ -194,7 +194,7 @@ def build_release(source: Path | None = None, build: int | None = None,
 
     target_dir = Path(out_dir) if out_dir else root / "dist"
     target_dir.mkdir(parents=True, exist_ok=True)
-    archive_path = target_dir / ("operon-%s-%d.zip" % (PRODUCT, number))
+    archive_path = target_dir / ("operonsi-%s-%d.zip" % (PRODUCT, number))
     archive_path.write_bytes(data)
     sums = target_dir / "SHA256SUMS"
     sums.write_text("%s  %s\n" % (digest, archive_path.name), encoding="utf-8")

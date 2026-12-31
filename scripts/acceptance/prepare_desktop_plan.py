@@ -25,7 +25,7 @@ p=argparse.ArgumentParser()
 p.add_argument('--in-data',required=True)
 p.add_argument('--out-result',required=True)
 a=p.parse_args()
-params=json.loads(Path(os.environ['OPERON_PARAMETERS_FILE']).read_text(encoding='utf-8'))
+params=json.loads(Path(os.environ['OPERONSI_PARAMETERS_FILE']).read_text(encoding='utf-8'))
 source=json.loads(Path(a.in_data).read_text(encoding='utf-8'))
 Path(a.out_result).write_text(json.dumps({'value':source['value']*params['factor']},sort_keys=True),encoding='utf-8')
 print('Desktop acceptance result written',flush=True)
@@ -33,10 +33,10 @@ print('Desktop acceptance result written',flush=True)
 
 
 def workflow():
-    from operon.script_operators import inspect_source
+    from operonsi.script_operators import inspect_source
     snapshot = inspect_source('multiply.py', SCRIPT)
     snapshot['parameters_schema']['properties']['factor'] = {'type': 'integer'}
-    return {'format': 'operon.workflow', 'schema_version': 2,
+    return {'format': 'operonsi.workflow', 'schema_version': 2,
         'processes': {'Multiply': {'runner': 'python_script', 'environment': 'python', 'script': snapshot,
             'input': {'data': {'type': 'path', 'format': 'json'}},
             'output': {'result': {'type': 'path', 'format': 'json'}}}},
@@ -52,8 +52,8 @@ def workflow():
 
 def archive_runtime(home, archive):
     """Freeze the supplied private runtime without following outside aliases."""
-    from operon.bytecode import io_path
-    from operon.environment_store.verification import inventory, verify_inventory
+    from operonsi.bytecode import io_path
+    from operonsi.environment_store.verification import inventory, verify_inventory
     home = Path(home).resolve(strict=True)
     if (home / 'pyvenv.cfg').exists():
         raise ValueError('A virtual environment is not a relocatable private runtime')
@@ -82,14 +82,14 @@ def archive_runtime(home, archive):
 
 def write_fixture(workspace, folder, application_root, requirement, generation, executable):
     """Compile through the shared authoring path and materialize its source refs."""
-    from operon.bytecode import io_path
-    from operon.contracts.plan_operations import PlanCompileRequest, PlanExecutionBinding
-    from operon.contracts.plan_export import PlanExportRequest
-    from operon.engine.fs import atomic_json
-    from operon.environment_store.verification import file_digest
-    from operon.export.collector import collect, kernel_files
-    from operon.planning.authoring_v2 import normalize
-    from operon.planning.validation import validate_run_plan
+    from operonsi.bytecode import io_path
+    from operonsi.contracts.plan_operations import PlanCompileRequest, PlanExecutionBinding
+    from operonsi.contracts.plan_export import PlanExportRequest
+    from operonsi.engine.fs import atomic_json
+    from operonsi.environment_store.verification import file_digest
+    from operonsi.export.collector import collect, kernel_files
+    from operonsi.planning.authoring_v2 import normalize
+    from operonsi.planning.validation import validate_run_plan
     root = workspace / folder
     package = root / 'code'
     collect(application_root, package, kernel_files(application_root))
@@ -131,14 +131,14 @@ def write_fixture(workspace, folder, application_root, requirement, generation, 
 
 def prepare(*, workspace, application_root, python_home, folder='desktop-plan-acceptance',
             python_executable=None, prepare_environment=False):
-    from operon.bytecode import io_path
-    from operon.contracts.base import sha256_hex
-    from operon.contracts.plan_operations import binding_path
-    from operon.contracts.run_plan import EnvironmentRequirement, TargetSpec
-    from operon.engine.fs import atomic_json
-    from operon.environment_store import EnvironmentStore
-    from operon.environment_store.builders import LockedArchive, LockedArchiveBuilder
-    from operon.environment_store.verification import confined, file_digest
+    from operonsi.bytecode import io_path
+    from operonsi.contracts.base import sha256_hex
+    from operonsi.contracts.plan_operations import binding_path
+    from operonsi.contracts.run_plan import EnvironmentRequirement, TargetSpec
+    from operonsi.engine.fs import atomic_json
+    from operonsi.environment_store import EnvironmentStore
+    from operonsi.environment_store.builders import LockedArchive, LockedArchiveBuilder
+    from operonsi.environment_store.verification import confined, file_digest
     if not prepare_environment:
         raise ValueError('Pass --prepare-environment to explicitly copy and execute runtime verification probes')
     workspace, application_root, home = (Path(item).resolve(strict=True) for item in

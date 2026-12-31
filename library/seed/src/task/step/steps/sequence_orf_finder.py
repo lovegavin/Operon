@@ -66,7 +66,7 @@ def find_orfs(sequence: str, min_length: int, require_start: bool) -> list[dict]
 
 
 class SequenceOrfFinderStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "sequence_orf_finder.SequenceOrfFinderStep.parameters.json"
 
     definition = {

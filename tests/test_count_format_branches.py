@@ -11,8 +11,8 @@ import tracemalloc
 
 import pytest
 
-from operon import analysis
-from operon.libraries import install_library, uninstall_library
+from operonsi import analysis
+from operonsi.libraries import install_library, uninstall_library
 from scripts import build_matrix_library as matrix
 from scripts.check_form_info import check_output
 from test_matrix_branches import TEXT, _build, _graph, _method, _replay_peer, paired
@@ -48,13 +48,13 @@ def test_previous_wheel_rebuild_and_explicit_upgrade_preserve_prior_runs(workspa
     assert _hash(old) == PREVIOUS
     graph = _graph()
     for node in graph["nodes"]:
-        if node["operator"]["library_id"] == "operon-matrix":
+        if node["operator"]["library_id"] == "operonsi-matrix":
             node["operator"]["library_version"] = "1.0.0"
     ws = workspace
     install_library(ws.data, old)
     cap = _build(ws, graph)
     historic = ws.run(cap, retain_forms=True)
-    files = ws.export_capsule(cap, historic["run_id"], format="operon")
+    files = ws.export_capsule(cap, historic["run_id"], format="operonsi")
     install_library(ws.data, matrix.build(tmp_path / "current"))
     assert _build(ws, graph) == cap
     current = _build(ws, _graph())
@@ -62,12 +62,12 @@ def test_previous_wheel_rebuild_and_explicit_upgrade_preserve_prior_runs(workspa
     upgraded = ws.run(current, retain_forms=True)
     assert upgraded["revision"] != historic["revision"] and upgraded["result"] == historic["result"]
     assert [s["outputs"] for s in upgraded["steps"]] == [s["outputs"] for s in historic["steps"]]
-    uninstall_library(ws.data, "operon-matrix", "1.0.0")
+    uninstall_library(ws.data, "operonsi-matrix", "1.0.0")
     with pytest.raises(analysis.AnalysisError):
         ws.build(historic["revision"], json.dumps({"source": TEXT}))
     again = ws.run(cap, retain_forms=True)
     assert again["steps"] == historic["steps"] and again["result"] == historic["result"]
-    assert ws.export_capsule(cap, historic["run_id"], format="operon") == files
+    assert ws.export_capsule(cap, historic["run_id"], format="operonsi") == files
     record_property("matrix_upgrade", json.dumps(dict(previous=cap, current=current, original=historic["run_id"],
         updated=upgraded["run_id"], replay=again["run_id"], previous_wheel=PREVIOUS, result=again["result_sha256"])))
 
@@ -102,7 +102,7 @@ def _independent_panel():
     import pandas as pd
     from scripts.prepare_spatial_observations import DIGESTS, MATRIX, POSITIONS
 
-    root = Path(os.environ["OPERON_SPATIAL_INPUTS"])
+    root = Path(os.environ["OPERONSI_SPATIAL_INPUTS"])
     matrix_bytes = (root.parent / "source" / MATRIX).read_bytes()
     positions = (root.parent / "source" / POSITIONS).read_bytes()
     assert sha256(matrix_bytes).hexdigest() == DIGESTS[MATRIX]
@@ -210,12 +210,12 @@ def _compare_record(record, table, selected, original, indices):
     return results
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_CPM_OUT"), reason="Needs original 151673 matrix and positions")
+@pytest.mark.skipif(not os.getenv("OPERONSI_CPM_OUT"), reason="Needs original 151673 matrix and positions")
 def test_panel_formats_and_commuting_branches(paired, record_property):
     import numpy as np
     import pandas as pd
 
-    folder = Path(os.environ["OPERON_CPM_OUT"])
+    folder = Path(os.environ["OPERONSI_CPM_OUT"])
     folder.mkdir()
     panel, totals, source = _independent_panel()
     names = source["features"]
@@ -281,7 +281,7 @@ def _write_bytes(file, data):
 
 
 def _peer(layout):
-    root = Path(os.environ["OPERON_CPM_PEER"])
+    root = Path(os.environ["OPERONSI_CPM_PEER"])
     report = json.loads((root / "proof.json").read_bytes())
     assert {sys.platform, report["platform"]} == {"win32", "linux"}
     assert _hash(root / "design.json") == report["design"]
@@ -294,11 +294,11 @@ def _peer(layout):
     return folder, case
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_CPM_PEER"), reason="Needs panel exchange from the other system")
+@pytest.mark.skipif(not os.getenv("OPERONSI_CPM_PEER"), reason="Needs panel exchange from the other system")
 @pytest.mark.parametrize("layout", LAYOUTS)
 def test_independent_count_replay_without_libraries(tmp_path, layout, record_property):
     folder, proof = _peer(layout)
-    output = Path(os.environ["OPERON_CPM_REPLAY"]) / layout
+    output = Path(os.environ["OPERONSI_CPM_REPLAY"]) / layout
     compared = _replay_peer(tmp_path, folder, folder, proof, output)
     assert [step["id"] for step in compared["steps"]] == [
         "read_table", "cpm", "select", "after", "before", "write_after", "write_before"]
@@ -306,7 +306,7 @@ def test_independent_count_replay_without_libraries(tmp_path, layout, record_pro
     record_property("cpm_replay", json.dumps(dict(platform=sys.platform, layout=layout, **compared)))
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_CPM_PEER"), reason="Needs peer graph and local unaltered panel")
+@pytest.mark.skipif(not os.getenv("OPERONSI_CPM_PEER"), reason="Needs peer graph and local unaltered panel")
 def test_rebind_panel_graph_and_isolate_subsequent_revisions(paired, record_property):
     from copy import deepcopy
     import pandas as pd
@@ -323,7 +323,7 @@ def test_rebind_panel_graph_and_isolate_subsequent_revisions(paired, record_prop
         ws.build(draft["revision"], "{}")
     assert exc.value.code == "build_failed" and not ws.list()["capsules"]
 
-    source = Path(os.environ["OPERON_SPATIAL_INPUTS"]) / "counts.csv"
+    source = Path(os.environ["OPERONSI_SPATIAL_INPUTS"]) / "counts.csv"
     original = source.read_bytes().decode()
     assert analysis._digest({"source": original}) == proof["inputs_sha256"]
     graph["inputs"]["source"]["file"] = "panel.txt"
@@ -349,7 +349,7 @@ def test_rebind_panel_graph_and_isolate_subsequent_revisions(paired, record_prop
     assert data.drop(columns=FIELDS).loc[spot].sum() <= total
     replaced = data.to_csv(index=False, lineterminator="\n")
     assert sum(a != b for a, b in zip(original.splitlines(), replaced.splitlines(), strict=True)) == 1
-    out = Path(os.environ["OPERON_CPM_REPLAY"]) / "graph"
+    out = Path(os.environ["OPERONSI_CPM_REPLAY"]) / "graph"
     out.mkdir(parents=True)
     _write(out / "design.json", dict(revision=proof["revision"], graph_sha256=proof["graph_sha256"],
         binding=binding, peer_run=proof["run"], parameter=change, synthetic_input=dict(
@@ -361,7 +361,7 @@ def test_rebind_panel_graph_and_isolate_subsequent_revisions(paired, record_prop
     assert _hash(peer_record) == proof["files"]["record.json"]
     peer = ws.compare(proof["capsule"], baseline["run"], peer_record.read_bytes().decode())
     assert peer["match"] and peer["reference_run_id"] == proof["run"]
-    old = ws.export_capsule(proof["capsule"], baseline["run"], format="operon")
+    old = ws.export_capsule(proof["capsule"], baseline["run"], format="operonsi")
 
     alternate, changed_input = _save(ws, out, "input", graph, {"source": replaced})
     assert alternate["revision"] == baseline["revision"]
@@ -397,12 +397,12 @@ def test_rebind_panel_graph_and_isolate_subsequent_revisions(paired, record_prop
     repeated = ws.run(baseline["capsule"], retain_forms=True)
     assert not repeated.get("reused_steps") and "resume_from" not in repeated
     assert repeated["steps"] == base["steps"] and repeated["result"] == base["result"]
-    assert ws.export_capsule(baseline["capsule"], baseline["run"], format="operon") == old
+    assert ws.export_capsule(baseline["capsule"], baseline["run"], format="operonsi") == old
     assert _hash(folder / "count_branches.opgraph") == proof["graph_sha256"]
     assert source.read_bytes() == original.encode() and _hash(peer_record) == proof["files"]["record.json"]
     assert len({r["capsule"] for r in (baseline, changed_input, changed_param)}) == 3
     assert len({r["run_id"] for r in (base, alternate, edited, repeated)} | {proof["run"]}) == 5
-    local = ws.export_capsule(baseline["capsule"], repeated["run_id"], format="operon")["files"]["record.json"]
+    local = ws.export_capsule(baseline["capsule"], repeated["run_id"], format="operonsi")["files"]["record.json"]
     _write_bytes(out / "repeated.json", local["content"].encode())
     assert _hash(out / "repeated.json") == local["sha256"]
     report = dict(platform=sys.platform, design=_hash(out / "design.json"), baseline=baseline, peer=peer,

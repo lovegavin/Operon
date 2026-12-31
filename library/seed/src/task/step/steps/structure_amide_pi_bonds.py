@@ -65,7 +65,7 @@ def amide_pi_bonds(
 
 
 class StructureAmidePiBondsStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = (
         "structure_amide_pi_bonds.StructureAmidePiBondsStep.parameters.json"
     )

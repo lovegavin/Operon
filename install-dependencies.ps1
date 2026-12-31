@@ -1,4 +1,4 @@
-# Operon Operator Library: install the dependencies declared by the library.
+# OperonSI Operator Library: install the dependencies declared by the library.
 #
 #   .\install-dependencies.ps1 -ProfileDir <profile-dir> -DryRun
 #   .\install-dependencies.ps1 -ProfileDir <profile-dir>

@@ -11,9 +11,9 @@ from pathlib import Path
 import pytest
 
 from legacy_graph_fixture import seed_graph
-from operon import history_files
-from operon.assets import requirements as asset_requirements
-from operon.graphs import store as graph_store
+from operonsi import history_files
+from operonsi.assets import requirements as asset_requirements
+from operonsi.graphs import store as graph_store
 
 
 def graph_document(**overrides: object) -> dict:

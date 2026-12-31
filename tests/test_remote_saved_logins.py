@@ -14,8 +14,8 @@ from threading import Barrier
 
 import pytest
 
-from operon.accounts import Accounts
-from operon.root_remote import RemoteAdapter, RemoteError, public_profile
+from operonsi.accounts import Accounts
+from operonsi.root_remote import RemoteAdapter, RemoteError, public_profile
 
 
 def _no_session(value, refs=()):
@@ -36,7 +36,7 @@ class Pair:
                 store.create(name, "owner" if name == "owner" else "agent", password=name + "-test-pass-1")
         self.directory = self.client / "secrets" / "remote-sessions"
         adapter = self.adapter("owner")
-        launch = shlex.join([sys.executable, "-B", "-m", "operon.root_cli",
+        launch = shlex.join([sys.executable, "-B", "-m", "operonsi.root_cli",
                              "--root", str(self.peer), "__remote-exec"])
         adapter.add("lab", "loopback", exec=launch, created_by="owner")
         self.profile = adapter.profile_path("lab")
@@ -110,7 +110,7 @@ class Pair:
 @pytest.fixture
 def pair(tmp_path, monkeypatch):
     for key in list(os.environ):
-        if key.startswith("OPERON_"):
+        if key.startswith("OPERONSI_"):
             monkeypatch.delenv(key)
     monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[1]))
     return Pair(tmp_path)
@@ -133,7 +133,7 @@ def _observe(monkeypatch):
 
 def test_expired_inactive_login_cannot_replace_the_selected_account(pair, monkeypatch):
     from datetime import datetime
-    from operon import root_remote
+    from operonsi import root_remote
 
     pair.login("alice", "red")
     session = pair.raw()["actor_sessions"]["alice"]["accounts"]["red"]
@@ -173,7 +173,7 @@ def test_switch_restart_and_remove_clear_every_actors_private_files(pair):
     script = """
 import json, sys
 from pathlib import Path
-from operon.root_remote import RemoteAdapter
+from operonsi.root_remote import RemoteAdapter
 root = Path(sys.argv[1])
 adapter = RemoteAdapter(root, root / "data", actor="alice")
 print(json.dumps(adapter.check("lab", expected_root_id=sys.argv[2], expected_account="red")))
@@ -391,7 +391,7 @@ def test_two_client_processes_can_sign_the_same_actor_into_different_accounts(pa
     script = """
 import sys
 from pathlib import Path
-from operon.root_remote import RemoteAdapter
+from operonsi.root_remote import RemoteAdapter
 root = Path(sys.argv[1])
 remote = sys.argv[2]
 adapter = RemoteAdapter(root, root / "data", actor="alice")
@@ -579,7 +579,7 @@ def test_late_logout_does_not_remove_a_new_login_for_the_same_name(pair, monkeyp
 
 
 def test_sign_out_can_retry_a_busy_private_file(pair, monkeypatch):
-    from operon import remote_credentials
+    from operonsi import remote_credentials
 
     ref = pair.login("alice", "red")
     args = _logout_args(pair, "alice", "red")

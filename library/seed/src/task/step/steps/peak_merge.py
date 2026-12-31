@@ -12,7 +12,7 @@ from src.task.step.base import Step
 
 class PeakMergeStep(Step):
     """Merge overlapping or nearby peaks per chromosome."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'peak_merge.parameters.json'
     definition = {
         'protocol_revision': '1.0',

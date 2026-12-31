@@ -16,7 +16,7 @@ STATS = ["mean", "detected_fraction", "n_cells"]
 class ScClusterProfileStep(Step):
     """Mean expression and detection fraction for every cluster and gene."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "sc_cluster_profile.parameters.json"
     definition = {
         'protocol_revision': '1.0',

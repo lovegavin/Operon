@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "survival_demo",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/survival",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/survival",
     "nodes": [
       {
         "id": "clinical",
@@ -39,7 +39,7 @@
         "id": "kaplan_meier_1",
         "kind": "operator",
         "operator": "kaplan_meier",
-        "library": "operon-plots",
+        "library": "operonsi-plots",
         "library_version": "1.0.0",
         "title": "KM",
         "position": {
@@ -82,7 +82,7 @@
         "id": "logrank_test_2",
         "kind": "operator",
         "operator": "logrank_test",
-        "library": "operon-expression",
+        "library": "operonsi-expression",
         "library_version": "1.0.0",
         "title": "Log-rank",
         "position": {
@@ -119,7 +119,7 @@
         "id": "cox_regression_3",
         "kind": "operator",
         "operator": "cox_regression",
-        "library": "operon-expression",
+        "library": "operonsi-expression",
         "library_version": "1.0.0",
         "title": "Cox",
         "position": {
@@ -147,7 +147,7 @@
         "id": "forest_plot_4",
         "kind": "operator",
         "operator": "forest_plot",
-        "library": "operon-plots",
+        "library": "operonsi-plots",
         "library_version": "1.0.0",
         "title": "Forest plot",
         "position": {
@@ -178,7 +178,7 @@
         "id": "describe_5",
         "kind": "operator",
         "operator": "describe",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "数据概览",
         "position": {

@@ -5,8 +5,8 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from operon.capsule.errors import CapsuleError
-from operon.capsule.inputs import collect_operator_slice, migrate_inputs
+from operonsi.capsule.errors import CapsuleError
+from operonsi.capsule.inputs import collect_operator_slice, migrate_inputs
 
 
 def test_inputs_are_copied_once(tmp_path):

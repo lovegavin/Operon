@@ -117,7 +117,7 @@ def fingerprint_rows(
 
 
 class StructureLigandInteractionFingerprintStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_ligand_interaction_fingerprint.StructureLigandInteractionFingerprintStep.parameters.json"
 
     definition = {

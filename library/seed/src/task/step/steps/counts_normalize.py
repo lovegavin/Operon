@@ -21,7 +21,7 @@ def column_index(form: Form, column: str, operator: str) -> int:
 
 class CountsNormalizeStep(Step):
     """Convert raw counts with gene lengths into TPM, FPKM and CPM."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'counts_normalize.parameters.json'
     definition = {
         'protocol_revision': '1.0',

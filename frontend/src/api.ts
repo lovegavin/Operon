@@ -150,7 +150,7 @@ export async function request<T>(path: string, body?: unknown,
     headers: {
       ...(token ? { "X-Studio-Token": token } : {}),
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-      ...(options.storageSession ? {'X-Operon-Storage-Session': options.storageSession} : {}),
+      ...(options.storageSession ? {'X-OperonSI-Storage-Session': options.storageSession} : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: options.signal ?? (options.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined),
@@ -169,7 +169,7 @@ export async function request<T>(path: string, body?: unknown,
   if (!response.ok) {
     if (response.status === 401 && path !== "/api/login") {
       clearSessionToken();
-      if (typeof window !== "undefined") window.dispatchEvent(new Event("operon:unauthorized"));
+      if (typeof window !== "undefined") window.dispatchEvent(new Event("operonsi:unauthorized"));
     }
     const details = Array.isArray(value.detail)
       ? value.detail.map((d: { msg: string }) => d.msg).join("；")
@@ -558,7 +558,7 @@ export async function studioFetch<T>(path: string, options: {method?: 'GET' | 'P
     // A revoked studio token must also drop the cached role (the identity probe
     // itself is excluded so an anonymous session cannot loop on its own 401).
     if (response.status === 401 && !path.endsWith('/identity') && typeof window !== 'undefined') {
-      window.dispatchEvent(new Event('operon:unauthorized'));
+      window.dispatchEvent(new Event('operonsi:unauthorized'));
     }
     const message = (value && typeof value === 'object' && ('message' in value || 'detail' in value))
       ? String((value as {message?: string; detail?: string}).message || (value as {detail?: string}).detail)

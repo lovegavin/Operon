@@ -40,7 +40,7 @@ def _reject_untrusted(config, directory, ca=None):
 @native_client
 @pytest.mark.parametrize("gateway", [("@analysis", True)], indirect=True)
 def test_codex_tls_trust_reconnect_export_and_revoke(gateway, tmp_path, tmp_path_factory, record_property):
-    from operon.root_maintenance import tls_rotate
+    from operonsi.root_maintenance import tls_rotate
 
     config, admin, cli, key_id = gateway
     assert config["url"].startswith("https://127.0.0.1:")
@@ -66,7 +66,7 @@ def test_codex_tls_trust_reconnect_export_and_revoke(gateway, tmp_path, tmp_path
     assert admin.get("/api/mcp-service").json()["capability"]["effective_key_id"] == key_id
 
     issued = cli("mcp-token", "issue", "--account", "alice", "--scope", "@results")
-    readonly = issued["mcp_config"]["mcpServers"]["operon"]
+    readonly = issued["mcp_config"]["mcpServers"]["operonsi"]
     assert readonly["url"] == config["url"]
     admin.post("/api/mcp-service", json={"key_id": issued["key_id"]}).raise_for_status()
     cli("mcp-token", "revoke", key_id)

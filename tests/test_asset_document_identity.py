@@ -6,9 +6,9 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from operon.assets import AssetError, inspection, manifest, plan, requirements
-from operon.assets.canonical import canonical_bytes
-from operon.assets.install import install_plan
+from operonsi.assets import AssetError, inspection, manifest, plan, requirements
+from operonsi.assets.canonical import canonical_bytes
+from operonsi.assets.install import install_plan
 from src.web.v0 import create_app
 from test_asset_resolver_plan_v0 import _accounts, _headers, _resource_plan
 
@@ -32,7 +32,7 @@ def test_operator_implementation_and_resource_versions_do_not_choose_the_contrac
         requirements.validate({"schema": "asset-requirements/1", "requirements": []})
 
 
-@pytest.mark.parametrize("marker", ["asset-plan/1", "asset-plan/2", "operon.asset-plan/1", None])
+@pytest.mark.parametrize("marker", ["asset-plan/1", "asset-plan/2", "operonsi.asset-plan/1", None])
 def test_payload_cannot_select_a_protocol(tmp_path, marker):
     source = tmp_path / "local.csv"
     source.write_bytes(b"1,2\n")
@@ -100,10 +100,10 @@ def test_old_saved_body_is_inspectable_but_never_used_for_new_work(tmp_path, edi
 
 
 def test_archived_library_plan_protects_registered_files_and_is_excluded_from_supply(tmp_path, record_property):
-    from operon.assets import blob_store
-    from operon.libraries import LibraryError, deploy_assets
-    from operon.libraries.installer import fetch_library_assets, fetch_status, verify_library_assets
-    from operon.root_cli import CLIError
+    from operonsi.assets import blob_store
+    from operonsi.libraries import LibraryError, deploy_assets
+    from operonsi.libraries.installer import fetch_library_assets, fetch_status, verify_library_assets
+    from operonsi.root_cli import CLIError
     from test_asset_resolver_plan_v0 import _root_app
     from test_library_supply_routes import _invoke
 
@@ -153,7 +153,7 @@ def test_workspace_upload_distinguishes_unrelated_materials_and_asset_payloads(t
     current = _resource_plan(source)
     with TestClient(create_app(tmp_path)) as client:
         owner = _headers(client, "owner", "owner-pass-1")
-        for schema in ("asset-plan/2", "operon.asset-plan/1"):
+        for schema in ("asset-plan/2", "operonsi.asset-plan/1"):
             doc = {**current, "schema": schema}
             result = client.post("/api/plans", headers=owner, json={"document": doc})
             assert result.status_code == 422 and result.json()["error"]["code"] == "asset_schema_invalid"
@@ -163,9 +163,9 @@ def test_workspace_upload_distinguishes_unrelated_materials_and_asset_payloads(t
             assert result.status_code == 201, result.text
 
 
-@pytest.mark.parametrize("schema", ["asset-plan/1", "asset-plan/2", "operon.asset-plan/1"])
+@pytest.mark.parametrize("schema", ["asset-plan/1", "asset-plan/2", "operonsi.asset-plan/1"])
 def test_no_download_or_replacement_from_noncurrent_asset_headers(tmp_path, schema):
-    from operon.assets import fetch
+    from operonsi.assets import fetch
     from test_assets_union import _library
 
     root = _library(tmp_path)

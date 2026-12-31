@@ -11,10 +11,10 @@ if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
 from scripts.build_operator_runtime import runtime_declaration
-from operon.libraries.package import build_library_wheel, canonical_json_bytes
+from operonsi.libraries.package import build_library_wheel, canonical_json_bytes
 from scripts.build_official_library import inspect_wheel, stage_files, stage_operator
 
-LIBRARY = {"name": "operon-statistics", "version": "1.5.1"}
+LIBRARY = {"name": "operonsi-statistics", "version": "1.5.1"}
 SOURCES = ROOT / "library/statistics"
 ADJUSTMENTS = {"bh_adjust": "Benjamini-Hochberg adjusted p-values",
                "bonferroni": "Bonferroni adjusted p-values",

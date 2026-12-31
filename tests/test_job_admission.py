@@ -8,11 +8,11 @@ from threading import Barrier, Event
 
 import pytest
 
-from operon import analysis
-from operon.analysis_queue import LocalQueue, work_once
-from operon.accounts import Accounts
-from operon.capsules import interpreter
-from operon.documents import CommandError
+from operonsi import analysis
+from operonsi.analysis_queue import LocalQueue, work_once
+from operonsi.accounts import Accounts
+from operonsi.capsules import interpreter
+from operonsi.documents import CommandError
 from src.web.admission import HostAdmission, MIB
 from src.web.models import Graph
 from src.web.operator_catalog import catalog_from_descriptors
@@ -234,7 +234,7 @@ def test_only_capsule_queue_can_resume_alongside_records_from_a_dead_service(ser
 
 def test_worker_handoff_retains_startup_snapshot_without_scanning(monkeypatch):
     from src.task.memory.config import MemoryConfig
-    monkeypatch.setenv('OPERON_AVAILABLE_AT_START_BYTES', str(4096 * MIB))
+    monkeypatch.setenv('OPERONSI_AVAILABLE_AT_START_BYTES', str(4096 * MIB))
     def forbidden():
         raise AssertionError('Workers must not scan available memory again')
     monkeypatch.setattr('src.task.memory.system.available_memory', forbidden)
@@ -248,7 +248,7 @@ def test_old_launch_is_refused_before_maintenance_or_reservation(service, monkey
     def unexpected(*args, **kwargs):
         pytest.fail('legacy launch reached maintenance or admission')
 
-    monkeypatch.setattr('operon.installation_maintenance.start_guard', unexpected)
+    monkeypatch.setattr('operonsi.installation_maintenance.start_guard', unexpected)
     monkeypatch.setattr(service.admission, 'reserve', unexpected)
     graph = Graph.model_validate(service.demo)
     graph.memory.update(memory)
@@ -260,9 +260,9 @@ def test_old_launch_is_refused_before_maintenance_or_reservation(service, monkey
 
 
 def test_native_tool_thread_count_honors_admission(tmp_path, monkeypatch):
-    from operon.tool_runner import ToolRunner
+    from operonsi.tool_runner import ToolRunner
     from src.task.context import Context
-    monkeypatch.setenv('OPERON_CPU_LIMIT', '2')
+    monkeypatch.setenv('OPERONSI_CPU_LIMIT', '2')
     ctx = Context(tmp_path, {})
     try:
         runner = ToolRunner(ctx, {'executor': 'native', 'threads': 16})

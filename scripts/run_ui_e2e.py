@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-WHEEL_NAME = "operon_library-operon-seed-1.0.0-py3-none-any.whl"
+WHEEL_NAME = "operonsi_library-operonsi-seed-1.0.0-py3-none-any.whl"
 sys.path.insert(0, str(ROOT / "scripts"))
 from ui_e2e_cdp import Browser  # reuse the CDP client
 
@@ -55,7 +55,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--downloads", default="http://127.0.0.1:8765")
     parser.add_argument("--studio", default="http://127.0.0.1:8766")
-    parser.add_argument("--root", default=None, help="Windows install root (default: C:\\OperonTrial\\root-<build>)")
+    parser.add_argument("--root", default=None, help="Windows install root (default: C:\\OperonSITrial\\root-<build>)")
     parser.add_argument("--evidence", default="docs/audit/1.0.0/e2e-evidence/ui-round1")
     parser.add_argument("--skip-demo", action="store_true")
     parser.add_argument("--build", required=True, type=int)
@@ -75,7 +75,7 @@ def main(argv=None) -> int:
         shutil.rmtree(evidence)
     (evidence / "captures").mkdir(parents=True)
     (evidence / "downloads").mkdir()
-    root = Path(args.root) if args.root else Path(rf"C:\OperonTrial\root-{args.build}")
+    root = Path(args.root) if args.root else Path(rf"C:\OperonSITrial\root-{args.build}")
     log: list[dict] = []
     started = datetime.now(timezone.utc)
 
@@ -104,14 +104,14 @@ def main(argv=None) -> int:
     note("installed-studio-ready", studio=args.studio)
 
     # 2. Copy the downloaded packages into the evidence folder.
-    source_dir = Path.home() / "AppData" / "Local" / "Temp" / f"operon-trial-{args.build}"
+    source_dir = Path.home() / "AppData" / "Local" / "Temp" / f"operonsi-trial-{args.build}"
     if source_dir.is_dir():
         for path in source_dir.iterdir():
             if path.is_file():
                 shutil.copy2(path, evidence / "downloads" / path.name)
                 note("evidence-download", name=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
 
-    steps_file = Path(r"C:\OperonTrial\demo-steps.txt")
+    steps_file = Path(r"C:\OperonSITrial\demo-steps.txt")
     if steps_file.is_file():
         note("demo-console-steps", steps=steps_file.read_text(encoding="utf-8").splitlines())
 
@@ -128,7 +128,7 @@ def main(argv=None) -> int:
         browser.goto(args.studio + "/")
         browser.wait_for("document.body.innerText.length > 0")
         browser.screenshot("02-studio-login")
-        password_file = Path(r"C:\OperonTrial\admin-password.txt")
+        password_file = Path(r"C:\OperonSITrial\admin-password.txt")
         token = password_file.read_text(encoding="utf-8").strip() if password_file.is_file() else bootstrap_token(root)
         browser.fill("#login-account", "admin")
         browser.fill("#login-password", token)
@@ -190,7 +190,7 @@ def main(argv=None) -> int:
         f"- downloads origin: {args.downloads}/downloads",
         f"- installed Studio: {args.studio}",
         f"- Windows install root: {root}",
-        f"- Linux install root (SSH): /home/gavin/operon-{args.build} (ssh -p 2222 gavin@localhost)",
+        f"- Linux install root (SSH): /home/gavin/operonsi-{args.build} (ssh -p 2222 gavin@localhost)",
         f"- recording: {manifest['frames']} frames, {manifest['duration_seconds']}s, "
         f"gif sha256 {manifest['gif_sha256']}",
         "",

@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.documents import CommandError
-from operon.remote.client import RemoteError
+from operonsi.documents import CommandError
+from operonsi.remote.client import RemoteError
 from src.web.admission import process_identity
 from src.web.execution import ExecutionService
 from src.web.execution_plan import ACTIVE

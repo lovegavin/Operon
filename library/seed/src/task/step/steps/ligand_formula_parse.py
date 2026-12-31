@@ -13,7 +13,7 @@ _STATISTICS = ("C", "H", "N", "O", "P", "S", "F", "Cl", "Br", "I", "other_atoms"
 
 
 class LigandFormulaParseStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     """Ligand formula parse"""
     parameters_file = "ligand_formula_parse.LigandFormulaParseStep.parameters.json"
     definition = {

@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from operon import analysis, root_modules
-from operon.accounts import Accounts
-from operon.assets import AssetError, blob_store, inspection, local_files, plan, saved
-from operon.capsules import frozen, interpreter
-from operon.libraries import LibraryError, deploy_assets, install_library, uninstall_library
+from operonsi import analysis, root_modules
+from operonsi.accounts import Accounts
+from operonsi.assets import AssetError, blob_store, inspection, local_files, plan, saved
+from operonsi.capsules import frozen, interpreter
+from operonsi.libraries import LibraryError, deploy_assets, install_library, uninstall_library
 from sales_library import FILES, NAME, RUNTIME, RUNTIME_REF, _environment, _requirement, _source, asset_bytes, measured_sales_wheel
 from scripts.build_operator_runtime import SIZE
 

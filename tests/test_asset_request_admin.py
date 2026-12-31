@@ -8,11 +8,11 @@ import re
 from fastapi.testclient import TestClient
 import pytest
 
-from operon import analysis, mcp_server, root_modules, root_state, tree_registry
-from operon.accounts import Accounts
-from operon.assets import AssetError, inspection, saved
-from operon.libraries import LibraryError, deploy_assets
-from operon.root_remote import RemoteAdapter
+from operonsi import analysis, mcp_server, root_modules, root_state, tree_registry
+from operonsi.accounts import Accounts
+from operonsi.assets import AssetError, inspection, saved
+from operonsi.libraries import LibraryError, deploy_assets
+from operonsi.root_remote import RemoteAdapter
 from src.web.v0 import create_app
 from runtime_assets import select_links, stage_runtime
 from test_analysis_surfaces import Analyst
@@ -105,7 +105,7 @@ def test_repeat_save_edit_revalidation_and_account_generation(delivered):
     for blocked in (dict(actor, locked=True), dict(actor, status="disabled")):
         access = saved.PlanAccess(peer.accounts, blocked, peer.target["root_id"])
         assert not access.allows(original)
-        assert access.allows({"created_by": {"username": "another"}})
+        assert not access.allows({"created_by": {"username": "another"}})
         with pytest.raises(AssetError):
             saved.validate_upload(original, staging=access)
         with pytest.raises(AssetError):
@@ -203,8 +203,8 @@ def test_detached_data_uses_the_active_installation_without_writing_an_identity(
     root = tmp_path / "install"
     data = tmp_path / "detached" / "store"
     secrets = tmp_path / "private"
-    monkeypatch.setenv("OPERON_DATA", str(data))
-    monkeypatch.setenv("OPERON_SECRETS", str(secrets))
+    monkeypatch.setenv("OPERONSI_DATA", str(data))
+    monkeypatch.setenv("OPERONSI_SECRETS", str(secrets))
     default = root / "data/root_id"
     default.parent.mkdir(parents=True)
     default.write_text("different")
@@ -236,7 +236,7 @@ def test_detached_data_uses_the_active_installation_without_writing_an_identity(
 
 
 def test_missing_and_invalid_incoming_directory(tmp_path):
-    from operon.analysis_asset_requests import _locations
+    from operonsi.analysis_asset_requests import _locations
 
     incoming = tmp_path / "incoming"
     issues = []
@@ -284,7 +284,7 @@ def test_unrelated_json_and_incomplete_request_directory(delivered):
 
 @pytest.mark.parametrize("event", ["logout", "revoke"])
 def test_lost_access_during_request_does_not_return_a_plan(delivered, monkeypatch, event):
-    from operon import analysis_asset_requests
+    from operonsi import analysis_asset_requests
 
     admin, peer, _, material = delivered
     row, = admin.cli("asset-requests")["requests"]
@@ -329,21 +329,18 @@ def test_anonymous_access_cannot_open_or_save_requests(delivered):
 
 
 def test_admin_can_read_and_deploy_a_request_with_separate_data(tmp_path, monkeypatch):
-    from operon.analysis_delegation import Inbox, Outbox
+    from operonsi.analysis_delegation import Inbox, Outbox
 
     sender = Outbox(analysis.Workspace(tmp_path / "sender", {"username": "writer", "created_at": "test"}))
     capsule = _build(sender.workspace)
     root, data, secrets = tmp_path / "app", tmp_path / "volume" / "store", tmp_path / "secrets"
-    monkeypatch.setenv("OPERON_DATA", str(data))
-    monkeypatch.setenv("OPERON_SECRETS", str(secrets))
+    monkeypatch.setenv("OPERONSI_DATA", str(data))
+    monkeypatch.setenv("OPERONSI_SECRETS", str(secrets))
     accounts = Accounts(data, secrets)
     accounts.create("owner", "owner")
     accounts.create("worker")
     pin = RemoteAdapter(root, data).local_root_id()
-    accounts.set_compute_grant("worker", pin, granted=True, actor="owner")
     peer = Inbox(accounts, pin, accounts.issue_remote_session("worker")["session_token"])
-    accounts.set_compute_limits("worker", pin, actor="owner", binding=peer.target["binding"],
-                                limits=dict(max_plan_bytes=4194304, max_runs=2, max_running=1, step_budget=16))
     run = sender.prepare(capsule, peer.target)
     request, material = sender.submission(run, peer.target)
     peer.submit(request, material)

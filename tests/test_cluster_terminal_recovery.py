@@ -1,8 +1,8 @@
 """Coordinator proof-routing fixtures; no real process-exit claim is made here."""
 import pytest
 
-from operon.engine.contracts import ProcessIdentity
-from operon.engine.executor import ExecutionResult
+from operonsi.engine.contracts import ProcessIdentity
+from operonsi.engine.executor import ExecutionResult
 from test_engine_pool import LongExecutor, make, submit
 
 

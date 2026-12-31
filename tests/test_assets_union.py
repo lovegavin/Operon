@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from operon.assets.errors import AssetError
-from operon.assets.plan import (
+from operonsi.assets.errors import AssetError
+from operonsi.assets.plan import (
     build_library_plan,
     finalize_plan,
     load_plan,
@@ -28,10 +28,10 @@ def _library(tmp_path: Path, operators=("acf", "ada_boost")):
         for name in operators
     ]
     (seed / "operator_index.json").write_text(json.dumps(index), encoding="utf-8")
-    (seed / "operon").mkdir()
-    (seed / "operon" / "environment_assignments.json").write_text(
+    (seed / "operonsi").mkdir()
+    (seed / "operonsi" / "environment_assignments.json").write_text(
         json.dumps({"operators": {operators[0]: "acf"}}), encoding="utf-8")
-    (seed / "operon" / "environments.json").write_text(
+    (seed / "operonsi" / "environments.json").write_text(
         json.dumps({"environments": {"acf": {"python": "3.11", "requirements": ["numpy"],
                                              "weights": [{"path": "w.bin", "url": "https://x/w.bin"}]}}}),
         encoding="utf-8")
@@ -55,7 +55,7 @@ def test_sync_creates_declaration_plans_and_verifies(tmp_path):
 
 def test_scaffold_preserves_digest_size_and_mirrors_of_required_file(tmp_path):
     root = _library(tmp_path)
-    catalog = root / "seed" / "operon" / "environments.json"
+    catalog = root / "seed" / "operonsi" / "environments.json"
     metadata = json.loads(catalog.read_text())
     metadata["environments"]["acf"]["weights"][0].update(
         sha256="f" * 64, bytes=17, url=["https://a/w.bin", "https://b/w.bin"])

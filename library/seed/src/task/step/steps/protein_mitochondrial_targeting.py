@@ -13,7 +13,7 @@ from ._protein_props import hydrophobic_moment
 
 
 class ProteinMitochondrialTargetingStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'protein_mitochondrial_targeting.ProteinMitochondrialTargetingStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

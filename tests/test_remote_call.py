@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon.remote.client import RemoteError
+from operonsi.remote.client import RemoteError
 from src.web.remote_service import RemoteManager
 
 
@@ -35,12 +35,12 @@ def manager(tmp_path):
 
 def profile(instance, auth='key'):
     return instance.save({'name': 'srv', 'host': '10.0.0.1', 'port': 22, 'username': 'u', 'auth': auth,
-                          'key_path': '/k', 'python': 'python3', 'app_dir': '/opt/operon',
+                          'key_path': '/k', 'python': 'python3', 'app_dir': '/opt/operonsi',
                           'workspace': '/work', 'mode': 'exec', 'menu_choice': ''})['id']
 
 
 def test_retired_submissions_do_not_reconnect_or_change_pending_requests(tmp_path):
-    from operon.documents import CommandError
+    from operonsi.documents import CommandError
 
     instance = manager(tmp_path)
     key = profile(instance)

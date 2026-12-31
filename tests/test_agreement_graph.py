@@ -46,7 +46,7 @@ def test_replay_after_uninstall_with_reordered_categories(workspace, tmp_path, r
     terms = ("row_key", "info.representation=counts", "info.missing_code", "行标识", "row ID")
     record_property("agreement_graph", frozen_replay(
         workspace, tmp_path, library, graph, raw, submitted, _check(graph, "reorder_rows"), terms,
-        "OPERON_AGREEMENT_EXPORT"))
+        "OPERONSI_AGREEMENT_EXPORT"))
 
 
 @pytest.mark.usefixtures("provisioned")
@@ -57,8 +57,8 @@ def test_same_agreement_through_three_interfaces(analysts, official, tmp_path, r
         analysts, official, tmp_path, library, graph, raw, _check(graph, "wide")))
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_AGREEMENT_PEER"), reason="Requires a pinned opposite-system export")
+@pytest.mark.skipif(not os.getenv("OPERONSI_AGREEMENT_PEER"), reason="Requires a pinned opposite-system export")
 def test_agreement_peer(tmp_path, record_property):
     graph, raw = graph_and_inputs("reorder_rows")
     record_property("agreement_peer", cross_system(
-        tmp_path, "OPERON_AGREEMENT_PEER", library, graph, raw, _check(graph, "reorder_rows")))
+        tmp_path, "OPERONSI_AGREEMENT_PEER", library, graph, raw, _check(graph, "reorder_rows")))

@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from operon.accounts import Accounts
-from operon.assets import blob_store, local_files
-from operon.libraries.installer import (
+from operonsi.accounts import Accounts
+from operonsi.assets import blob_store, local_files
+from operonsi.libraries.installer import (
     deploy_assets,
     fetch_library_assets,
     fetch_status,
@@ -27,13 +27,13 @@ from operon.libraries.installer import (
     show_operator,
     uninstall_library,
 )
-from operon.assets.plan import finalize_plan
-from operon.libraries.manifest import (
+from operonsi.assets.plan import finalize_plan
+from operonsi.libraries.manifest import (
     LibraryError,
     canonical_library,
     load_manifest,
 )
-from operon.libraries.package import (
+from operonsi.libraries.package import (
     build_library_wheel,
     canonical_json_bytes,
     read_library_wheel,
@@ -43,7 +43,7 @@ from library_fixtures import legacy_wheel
 from runtime_assets import stage_runtime
 from scripts.build_operator_runtime import FILENAME, SHA256, SIZE, runtime_declaration
 
-NAME = "operon-core"
+NAME = "operonsi-core"
 VERSION = "1.0.0"
 
 
@@ -103,10 +103,10 @@ def _library_ref(name: str, version: str) -> dict:
 def test_wheel_filename_and_paths() -> None:
     assert (
         wheel_filename(NAME, VERSION)
-        == "operon_library-operon-core-1.0.0-py3-none-any.whl"
+        == "operonsi_library-operonsi-core-1.0.0-py3-none-any.whl"
     )
     with pytest.raises(LibraryError) as caught:
-        wheel_filename("Operon_Core", VERSION)
+        wheel_filename("OperonSI_Core", VERSION)
     assert caught.value.code == "library_name_invalid"
     with pytest.raises(LibraryError) as caught:
         wheel_filename(NAME, "1.0")
@@ -131,7 +131,7 @@ def test_layouts_produce_identical_wheels(tmp_path: Path) -> None:
     source = _make_source(tmp_path / "flat")
     flat_bytes = Path(legacy_wheel(source)).read_bytes()
     packaged = tmp_path / "packaged"
-    payload = packaged / "operon_library" / NAME
+    payload = packaged / "operonsi_library" / NAME
     payload.mkdir(parents=True)
     (payload / "library.json").write_bytes((source / "library.json").read_bytes())
     shutil.copytree(source / "operators", payload / "operators")
@@ -144,14 +144,14 @@ def test_wheel_layout_is_reproducible(tmp_path: Path) -> None:
     with zipfile.ZipFile(wheel) as archive:
         names = archive.namelist()
         assert names == sorted(names)
-        assert all(name.startswith(f"operon_library/{NAME}/") for name in names)
+        assert all(name.startswith(f"operonsi_library/{NAME}/") for name in names)
         for info in archive.infolist():
             assert info.date_time == (1980, 1, 1, 0, 0, 0)
             assert (info.external_attr >> 16) == 0o644
             assert info.compress_type == zipfile.ZIP_DEFLATED
-        assert f"operon_library/{NAME}/library.json" in names
-        assert f"operon_library/{NAME}/operators/count.py" in names
-        raw = archive.read(f"operon_library/{NAME}/library.json")
+        assert f"operonsi_library/{NAME}/library.json" in names
+        assert f"operonsi_library/{NAME}/operators/count.py" in names
+        raw = archive.read(f"operonsi_library/{NAME}/library.json")
     document = canonical_library(
         package["manifest"], package_sha256=package["package_sha256"]
     )
@@ -169,7 +169,7 @@ _MANIFEST_CASES = [
     ("schema", lambda d: d.update(schema="operator-sdk/2"), "library_manifest_invalid", "schema"),
     (
         "library_name",
-        lambda d: d["library"].update(name="Operon Core"),
+        lambda d: d["library"].update(name="OperonSI Core"),
         "library_name_invalid",
         "library.name",
     ),
@@ -303,7 +303,7 @@ def test_install_uninstall_and_index(tmp_path: Path) -> None:
     assert result["replaced"] is False
     installed = Path(result["path"])
     assert installed == root / "libraries" / NAME / VERSION
-    manifest_path = installed / "operon_library" / NAME / "library.json"
+    manifest_path = installed / "operonsi_library" / NAME / "library.json"
     document = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert document["package_sha256"] == result["package_sha256"]
     assert (installed / "wheel.sha256").read_text(encoding="utf-8").strip() == digest
@@ -493,7 +493,7 @@ def test_operators_listing_and_show(tmp_path: Path) -> None:
 def test_install_rejects_tampered_payload(tmp_path: Path) -> None:
     wheel = _build(tmp_path)
     tampered = tmp_path / "tampered.whl"
-    member = f"operon_library/{NAME}/operators/count.py"
+    member = f"operonsi_library/{NAME}/operators/count.py"
     with zipfile.ZipFile(wheel) as archive:
         entries = [(info, archive.read(info)) for info in archive.infolist()]
     with zipfile.ZipFile(tampered, "w", compression=zipfile.ZIP_DEFLATED) as archive:
@@ -625,8 +625,8 @@ def test_packaged_location_cannot_add_an_undeclared_file(tmp_path: Path, referen
 
 
 def test_deploy_assets_budget_skips_entries(tmp_path: Path) -> None:
-    from operon.assets.install import install_plan
-    from operon.assets.plan import finalize_plan
+    from operonsi.assets.install import install_plan
+    from operonsi.assets.plan import finalize_plan
 
     plan = finalize_plan({
         "schema": "asset-plan",
@@ -653,8 +653,8 @@ def test_deploy_assets_budget_skips_entries(tmp_path: Path) -> None:
 
 def test_deploy_assets_allows_unverified_downloads_only_on_request(tmp_path: Path,
                                                                  monkeypatch) -> None:
-    from operon.assets import install as install_module
-    from operon.assets.plan import finalize_plan
+    from operonsi.assets import install as install_module
+    from operonsi.assets.plan import finalize_plan
 
     class FakeDownloader:
         last_digest = ""
@@ -862,8 +862,8 @@ def test_deploy_assets_uses_fetched_files(tmp_path: Path) -> None:
 
 
 def test_search_asset_returns_registry_matches(tmp_path: Path, monkeypatch) -> None:
-    from operon import libraries
-    from operon.assets import download as download_mod
+    from operonsi import libraries
+    from operonsi.assets import download as download_mod
 
     root = tmp_path / "data"
     root.mkdir()
@@ -899,7 +899,7 @@ def test_search_command_is_exposed_by_argv(tmp_path: Path) -> None:
     import sys
 
     proc = subprocess.run(
-        [sys.executable, "-m", "operon.root_cli", "--root", str(tmp_path), "library-installer", "search", "--help"],
+        [sys.executable, "-m", "operonsi.root_cli", "--root", str(tmp_path), "library-installer", "search", "--help"],
         capture_output=True,
         text=True,
         timeout=60,
@@ -909,7 +909,7 @@ def test_search_command_is_exposed_by_argv(tmp_path: Path) -> None:
 
 
 def test_fetch_assets_dedupes_identical_files(tmp_path: Path) -> None:
-    from operon.assets.fetch import fetch_assets
+    from operonsi.assets.fetch import fetch_assets
 
     def entry(entry_id: str, url: str, size: int) -> dict:
         return {"id": entry_id, "kind": "resource",
@@ -924,7 +924,7 @@ def test_fetch_assets_dedupes_identical_files(tmp_path: Path) -> None:
 
 
 def test_fetch_assets_keeps_mirrors_but_flags_declared_disagreement(tmp_path: Path) -> None:
-    from operon.assets.fetch import _entry_files, fetch_assets
+    from operonsi.assets.fetch import _entry_files, fetch_assets
 
     def entry(*sources: dict) -> dict:
         return {"id": "resource", "kind": "resource",

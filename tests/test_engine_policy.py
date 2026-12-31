@@ -3,8 +3,8 @@ import random
 
 import pytest
 
-from operon.engine.contracts import ResourceRequest
-from operon.engine.policy import FairnessPolicy, Demand, Usage, select_ready, water_fill
+from operonsi.engine.contracts import ResourceRequest
+from operonsi.engine.policy import FairnessPolicy, Demand, Usage, select_ready, water_fill
 
 
 def demand(key, principal='alice', project='p', ram=10, cpu=1, age=0.0, submitted=None):
@@ -18,12 +18,13 @@ def demand(key, principal='alice', project='p', ram=10, cpu=1, age=0.0, submitte
 def test_opening_ten_connections_does_not_create_ten_shares():
     demands = [demand(f'a{i}', principal='alice', ram=10) for i in range(10)]
     demands.append(demand('b', principal='bob', ram=10))
-    selection = select_ready(demands, capacity=100, free=Usage(ram=100, cpu=10),
-                             usage={'alice': Usage(ram=70, cpu=1), 'bob': Usage()},
-                             policy=FairnessPolicy(max_principal_share=0.75))
-    assert 'b' in selection.keys
-    assert sum(item.ram for item in selection.chosen if item.principal == 'alice') <= 10
-    assert any(item['reason'] == 'principal_quota' for item in selection.deferred)
+    selection = select_ready(demands, capacity=100, free=Usage(ram=30, cpu=10),
+                             usage={'alice': Usage(ram=70, cpu=1), 'bob': Usage()})
+    assert selection.keys == ('b', 'a0', 'a1')
+    assert {item['reason'] for item in selection.deferred} == {'waiting_for_resources'}
+    idle = select_ready(demands, capacity=100, free=Usage(ram=100, cpu=10), usage={})
+    assert idle.keys[:2] == ('a0', 'b')
+    assert sum(item.ram for item in idle.chosen) == 100
 
 
 def test_aged_feasible_large_job_protects_capacity_and_blocks_competitors():

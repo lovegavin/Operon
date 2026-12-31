@@ -31,7 +31,7 @@ def sliding_charge(charges: np.ndarray, window: int) -> np.ndarray:
 
 
 class SequenceNetChargeStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "sequence_net_charge.SequenceNetChargeStep.parameters.json"
 
     definition = {

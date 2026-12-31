@@ -94,9 +94,7 @@ def _fixture(name, case):
         label_ids = label_ids[7:] + label_ids[:7]
     x = _matrix(rows, ids, "feature", columns, False)
     targets = _matrix([[-7, y[k]] for k in label_ids], label_ids, "label", ["unused", "target"], False)
-    # The archived implementation iterates the feature Form's sample map.
-    # Make that order explicit and keep it independent of target row positions.
-    x.labels["sample"] = {k: i for i, k in enumerate(ids)}
+    # The sample map is deliberately in reverse insertion order. Positions determine row order.
     params = dict(target_label="target", sample_dim="sample", feature_dim="feature", label_dim="label",
                   cv_folds=3, test_size=.25, random_state=17, output="scores",
                   scale="_nb_" not in name and case != "realigned", **MODELS[name][1])
@@ -105,11 +103,48 @@ def _fixture(name, case):
     return [x, targets], params, ids, rows, y, columns
 
 
+def _penguins(name, reverse):
+    from field_observations import ID, MASS, PREDICTORS, observations
+
+    _, frame, _, _, design = observations("penguins")
+    # Keep real text annotations on the original sample axis. The returned scores refer to features.
+    classification = _classifier(name)
+    response = frame.Sex.map({"FEMALE": 2, "MALE": 10}) if classification else frame[MASS] / 1000.
+    complete = frame[PREDICTORS].notna().all(axis=1) & response.notna()
+    data = frame.loc[complete]
+    ids = data[ID].tolist()
+    rows = data[PREDICTORS].to_numpy().tolist()
+    y = dict(zip(ids, response[complete].tolist(), strict=True))
+    labels = ids[::-1] if reverse else ids
+    x = _matrix(rows, ids, "feature", PREDICTORS, False)
+    x.labels["sample"] = dict(zip(ids, range(len(ids)), strict=True))
+    for key in ("Island", "Species", "Individual ID"):
+        x.info[key] = data[key].tolist()
+        x.axis_info["sample"].append(key)
+    target = _matrix([[y[k]] for k in labels], labels, "label", ["target"], False)
+    params = dict(target_label="target", sample_dim="sample", feature_dim="feature", label_dim="label",
+                  cv_folds=3, test_size=.25, random_state=17, output="scores",
+                  scale="_nb_" not in name, **MODELS[name][1])
+    design.update(excluded=frame.loc[~complete, ID].tolist(), reversed_targets=reverse,
+                  target={"FEMALE": 2, "MALE": 10} if classification else "Body Mass (g) / 1000, kg",
+                  predictors=PREDICTORS, n=len(ids))
+    assert len(ids) == (333 if classification else 342)
+    return ([x, target], params, ids, rows, y, PREDICTORS), design
+
+
 def _reference_class(name, params):
     spec, options = MODELS[name]
     namespace, key = spec.split(".")
     estimator = getattr(import_module("sklearn." + namespace), key)
     kw = {**options, **EXTRA.get(name, {})}
+    if name == "logistic_regression":
+        penalty = params["penalty"]
+        kw["solver"] = "saga" if penalty == "l1" else "lbfgs"
+        if "penalty" not in signature(estimator).parameters:
+            kw.pop("penalty")
+            kw["l1_ratio"] = 1.0 if penalty == "l1" else 0.0
+        else:
+            kw["penalty"] = penalty
     if name in SEEDED or name.rsplit("_", 1)[0] in SEEDED:
         kw["random_state"] = params["random_state"]
     return estimator, kw
@@ -119,7 +154,7 @@ def _arrays(name, ids, rows, y):
     aligned = [(key, row) for key, row in zip(ids, rows, strict=True) if key in y]
     fill = [mean(v for v in column if isfinite(v)) for column in zip(*(r for _, r in aligned), strict=True)]
     valid = [k for k, _ in aligned if isfinite(y[k])]
-    x = [[v if isfinite(v) else fill[j] for j, v in enumerate(r)] for k, r in aligned if isfinite(y[k])]
+    x = [r for k, r in aligned if isfinite(y[k])]
     target = [y[k] for k in valid]
     if _classifier(name):
         assert set(target) == {2, 10}
@@ -144,8 +179,16 @@ def _direct(name, p, ids, rows, y, columns):
     train, test = _split(name, p, x, target)
     classification = _classifier(name)
 
+    imputation = []
+
     def evaluate(tr, te):
         a, b = x[tr], x[te]
+        # Independent column means, without using the wrapper's fitted pipeline.
+        means = np.array([mean(finite) if (finite := col[np.isfinite(col)].tolist()) else 0.
+                          for col in a.T])
+        imputation.append(means.tolist())
+        a = np.where(np.isnan(a), means, a)
+        b = np.where(np.isnan(b), means, b)
         if p["scale"]:
             scaler = StandardScaler().fit(a)
             a, b = scaler.transform(a), scaler.transform(b)
@@ -193,7 +236,8 @@ def _direct(name, p, ids, rows, y, columns):
         errors = [float(abs(a - b)) for a, b in zip(truth, pred, strict=True)]
         metrics.update(test_r2=score, test_mae=mean(errors), test_rmse=sqrt(mean(e * e for e in errors)))
     conditions = dict(train=[valid[i] for i in train], test=[valid[i] for i in test], fold_validation=folds,
-                      test_predictions=pred.tolist(), test_targets=truth.tolist(), aligned_column_means=fill)
+                      test_predictions=pred.tolist(), test_targets=truth.tolist(), aligned_column_means=fill,
+                      training_column_means=imputation[0], fold_column_means=imputation[1:])
     return [[float(a), float(b)] for a, b in zip(values, signed, strict=True)], metrics, conditions
 
 
@@ -224,24 +268,29 @@ def _record(record_property, proof, **data):
 @pytest.mark.parametrize("name", MODELS)
 @pytest.mark.parametrize("case", CASES)
 def test_original_estimator_and_form_against_direct_fits(name, case, record_property):
+    _compare_fit(name, case, _fixture(name, case), record_property)
+
+
+@pytest.mark.parametrize("name", MODELS)
+@pytest.mark.parametrize("reverse", [False, True], ids=["original", "reversed_targets"])
+def test_penguin_estimator_against_direct_fits(name, reverse, record_property):
+    fixture, design = _penguins(name, reverse)
+    _compare_fit(name, "penguins", fixture, record_property, design)
+
+
+def _compare_fit(name, case, fixture, record_property, design=None):
     step, proof = _source(name)
-    forms, p, ids, rows, y, columns = _fixture(name, case)
+    forms, p, ids, rows, y, columns = fixture
     before = [_snapshot(f) for f in forms]
     ctx = _Context(**deepcopy(p))
     cls, kw = _reference_class(name, p)
     config = dict(case=case, inputs=before, parameters=p, reference="sklearn." + MODELS[name][0],
                   reference_options=kw, target_kind="classification" if _classifier(name) else "regression",
-                  limitations="Synthetic data. Reproduces original imputation on all shared rows before filtering "
-                              "targets and splitting. This can leak held-out information. No generalization claim.")
-    if name == "logistic_regression" and "penalty" not in signature(cls).parameters:
-        with pytest.raises(TypeError, match="penalty") as direct:
-            cls(**kw)
-        with pytest.raises(TypeError, match="penalty") as observed:
-            step.run(ctx, forms)
-        assert not ctx and before == [_snapshot(f) for f in forms]
-        _record(record_property, proof, conclusion="incompatible", reference_error=str(direct.value),
-                observed_error=str(observed.value), **config)
-        return
+                  limitations="Synthetic split and training-fold imputation comparison only. No generalization claim.")
+    if design:
+        config.update(provenance=design, limitations="Complete-case wrapper comparison on Palmer penguins. "
+                      "Row splits may share individuals. No predictive validity or missing-data claim. "
+                      "Feature scores drop all sample annotations.")
     expected, expected_metrics, conditions = _direct(name, p, ids, rows, y, columns)
     step.run(ctx, forms)
     assert list(ctx) == ["scores"] and [_snapshot(f) for f in forms] == before
@@ -297,7 +346,7 @@ def test_invalid_estimator_inputs_rejected_before_fit(name, record_property):
 
 
 @pytest.mark.parametrize("name", ["linear_regression", "ridge_regression", "lda_classifier"])
-def test_held_out_value_influences_original_training_coefficients(name, record_property):
+def test_held_out_value_cannot_change_training_coefficients(name, record_property):
     """Changing one held-out value must leave training-only imputation and coefficients unchanged."""
     from sklearn.impute import SimpleImputer
     from sklearn.preprocessing import StandardScaler
@@ -334,16 +383,31 @@ def test_held_out_value_influences_original_training_coefficients(name, record_p
         assert gap <= FORM_ATOL
         pairs.append(dict(inputs=before, shift=shift, training_mean=float(imputer.statistics_[0]),
                           shared_mean=conditions["aligned_column_means"][0], training_only=expected,
-                          full_data_fill=matched, observed=observed, output=output, matched_deviation=gap))
+                          fold_local_fit=matched, observed=observed, output=output, matched_deviation=gap))
     baseline, changed = pairs
     assert baseline["training_mean"] == changed["training_mean"] and baseline["shared_mean"] != changed["shared_mean"]
     expected_change = _delta(baseline["training_only"], changed["training_only"])
     observed_change = _delta(baseline["observed"], changed["observed"])
-    assert expected_change == 0 and observed_change > FORM_ATOL
-    _record(record_property, proof, case="holdout", conclusion="differs", comparisons=pairs, parameters=p,
+    assert expected_change == 0 and observed_change == 0
+    _record(record_property, proof, case="holdout", conclusion="matched", comparisons=pairs, parameters=p,
             reference="sklearn.impute.SimpleImputer on training rows, StandardScaler and sklearn." + MODELS[name][0],
             reference_options=kw, train=conditions["train"], test=conditions["test"], missing_id=ids[missing_row],
             changed_id=ids[changed_row], changed_feature=columns[0], metric="max_abs_coefficient_change",
             expected=expected_change, deviation=observed_change, tolerance=FORM_ATOL,
             limitations="Paired synthetic example for a missing training cell and a held-out feature. "
-                        "The original uses the mean of all shared observations before splitting.")
+                        "Only one test-set perturbation is checked.")
+
+
+def test_logistic_l1_penguins(record_property):
+    fixture, design = _penguins("logistic_regression", True)
+    fixture[1]["penalty"] = "l1"
+    _compare_fit("logistic_regression", "penguins_l1", fixture, record_property, design)
+
+
+def test_unusable_cross_validation_cannot_be_reported_as_success():
+    step, _ = _source("linear_regression")
+    forms, params, *_ = _fixture("linear_regression", "ordered")
+    ctx = _Context(**dict(params, cv_folds=50))
+    with pytest.raises(StepError, match="cross-validation failed"):
+        step.run(ctx, forms)
+    assert not ctx

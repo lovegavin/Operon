@@ -72,7 +72,7 @@ def gnm_msf(matrix: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
 
 
 class StructureGnmFlexibilityStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_gnm_flexibility.StructureGnmFlexibilityStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

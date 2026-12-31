@@ -9,8 +9,8 @@ import time
 import psutil
 import pytest
 
-from operon.engine.supervisor import ProcessSupervisor, LaunchSpec, SupervisorError, identity_alive
-from operon.environment_store import EnvironmentStore
+from operonsi.engine.supervisor import ProcessSupervisor, LaunchSpec, SupervisorError, identity_alive
+from operonsi.environment_store import EnvironmentStore
 from test_environment_generations import FixtureBuilder, requirement
 
 

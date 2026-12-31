@@ -55,8 +55,8 @@ def _summaries(form, members):
 
 
 def test_tsv_reader_registration():
-    from operon.packages import bundled_entries
-    from operon.registry import scan_sources, stamp_environments
+    from operonsi.packages import bundled_entries
+    from operonsi.registry import scan_sources, stamp_environments
 
     entries, errors = scan_sources(sources={"src/reader/readers/tsv_reader.py"})
     assert not errors

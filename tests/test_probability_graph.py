@@ -8,9 +8,9 @@ import os
 import pytest
 
 from csv_workflow import cross_system, csv_text, frozen_replay, three_interfaces
-from operon import analysis
-from operon.capsules import validation
-from operon.libraries import install_library
+from operonsi import analysis
+from operonsi.capsules import validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_partial_library as partial
 from scripts import build_probability_library as library
@@ -100,9 +100,9 @@ def _build(ws, graph, raw):
 
 def test_probability_frozen_after_uninstall(workspace, tmp_path, record_property):
     graph, raw = graph_and_inputs()
-    terms = ("operon-probability", "info.missing_code", "样本", "sample_key", "info.encoders")
+    terms = ("operonsi-probability", "info.missing_code", "样本", "sample_key", "info.encoders")
     record_property("probability_graph", frozen_replay(
-        workspace, tmp_path, library, graph, raw, graph, _check(graph), terms, "OPERON_PROBABILITY_EXPORT"))
+        workspace, tmp_path, library, graph, raw, graph, _check(graph), terms, "OPERONSI_PROBABILITY_EXPORT"))
 
 
 @pytest.mark.usefixtures("provisioned")
@@ -243,8 +243,8 @@ def test_probability_after_partial(workspace, tmp_path, record_property):
         acceptance=False, record=record, deviations=[base["deviation"], check["deviation"]])).decode())
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_PROBABILITY_PEER"), reason="Requires a pinned opposite-system export")
+@pytest.mark.skipif(not os.getenv("OPERONSI_PROBABILITY_PEER"), reason="Requires a pinned opposite-system export")
 def test_probability_peer(tmp_path, record_property):
     graph, raw = graph_and_inputs()
     record_property("probability_peer", cross_system(
-        tmp_path, "OPERON_PROBABILITY_PEER", library, graph, raw, _check(graph)))
+        tmp_path, "OPERONSI_PROBABILITY_PEER", library, graph, raw, _check(graph)))

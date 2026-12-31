@@ -13,7 +13,7 @@ from ._protein_props import gravy, gravy_windows
 
 
 class ProteinGravyWindowStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'protein_gravy_window.ProteinGravyWindowStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

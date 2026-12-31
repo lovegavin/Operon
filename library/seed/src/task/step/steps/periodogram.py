@@ -11,7 +11,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class PeriodogramStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'periodogram.PeriodogramStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -50,8 +50,10 @@ class PeriodogramStep(Step):
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         value_label = ctx.step_params["value_label"]
-        detrend = bool(ctx.step_params.get("detrend", False))
-        demean = bool(ctx.step_params.get("demean", True))
+        detrend = ctx.step_params.get("detrend", False)
+        demean = ctx.step_params.get("demean", True)
+        if not isinstance(detrend, bool) or not isinstance(demean, bool):
+            raise StepError("periodogram: detrend and demean must be boolean")
         out_name = ctx.step_params.get("output", self.name)
         frame = table_frame(form, sample_dim, feature_dim, "periodogram")
         values = numeric_column(frame, value_label, "periodogram")

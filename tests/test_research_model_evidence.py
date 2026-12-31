@@ -12,7 +12,7 @@ from uuid import UUID
 
 import pytest
 
-from operon import analysis
+from operonsi import analysis
 from test_public_case_matrix import _hash, _raw, _write
 from test_research_graph_exchange import _failed_source, _source
 from test_research_prompt_controls import _cases, _inputs_for, _series
@@ -266,7 +266,7 @@ def _collect(root, requests, items, methods, calls, runs, clocks, *, parents=Non
         assert set(diagnostics) == set(parents)
     assert all(plan[k] == baseline[k] for k in ("seed", "max_new_tokens", "revision", "model"))
     config_pin = _hash(root / schedule)
-    resume_pin = os.getenv("OPERON_RESEARCH_RESUME_SHA256")
+    resume_pin = os.getenv("OPERONSI_RESEARCH_RESUME_SHA256")
     recovery = _resume(root, plan, resume_pin) if revised and resume_pin else {}
     records = {}
     for i, row in enumerate(plan["trials"]):
@@ -379,10 +379,10 @@ def _check_catalog_context(root, plan, methods):
         assert content.count(analysis._encode(catalog).decode()) == content.count(schema) == 1
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_RESEARCH_MODEL"), reason="Requires recorded model calls")
+@pytest.mark.skipif(not os.getenv("OPERONSI_RESEARCH_MODEL"), reason="Requires recorded model calls")
 def test_paired_calls_and_observations(record_property):
-    root = Path(os.environ["OPERON_RESEARCH_MODEL"])
-    assert _hash(root / "schedule.json") == os.environ["OPERON_RESEARCH_SCHEDULE_SHA256"]
+    root = Path(os.environ["OPERONSI_RESEARCH_MODEL"])
+    assert _hash(root / "schedule.json") == os.environ["OPERONSI_RESEARCH_SCHEDULE_SHA256"]
     discovery = _read(root / "discovery.json")
     assert discovery["method"] == "analysis__discover" and discovery["scripted_computations_included"] == 0
     for name in ("methods", "requests", "scoring"):
@@ -413,7 +413,7 @@ def test_paired_calls_and_observations(record_property):
         shared = prompt.rsplit("\n", 1)[0]
         assert analysis._digest(shared) == a["common_sha256"]
         assert b["messages"][1]["content"].rsplit("\n", 1)[0] == shared
-    paired = os.getenv("OPERON_RESEARCH_FOLLOWUP_SHA256")
+    paired = os.getenv("OPERONSI_RESEARCH_FOLLOWUP_SHA256")
     summary = dict(first=_stats(first), research_tasks=20, primary_calls=len(first), acceptance=False,
                    first_seconds=sum(r["answer"]["seconds"] for r in first.values()),
                    local_api_charge_cny=0, electricity=None, hardware=None, researcher_review=None,
@@ -426,7 +426,7 @@ def test_paired_calls_and_observations(record_property):
         summary.update(feedback={c: _stats({k: v for k, v in revisions.items() if v["row"]["condition"] == c})
                                  for c in CONDITIONS}, revision_calls=len(revisions), batches=len(clocks),
                        feedback_types=Counter(r["stage"] for r in _read(root / "diagnostics.json").values()),
-                       recovery_sha256=os.getenv("OPERON_RESEARCH_RESUME_SHA256"),
+                       recovery_sha256=os.getenv("OPERONSI_RESEARCH_RESUME_SHA256"),
                        batch_sizes=Counter(len(v) for v in clocks.values()),
                        interrupted_batch_seconds=None,
                        batch_seconds=sum(_check_clock(v) for v in clocks.values()))
@@ -438,7 +438,7 @@ def test_paired_calls_and_observations(record_property):
                                   failed_run=r["obs"].get("error", {}).get("details", {}).get("run_id")
                                   if r["obs"].get("error", {}).get("code") == "step_failed" else None,
                                   observation_sha256=r["observation_sha256"]) for key, r in rows.items()}
-    if output := os.getenv("OPERON_RESEARCH_REPORT"):
+    if output := os.getenv("OPERONSI_RESEARCH_REPORT"):
         _write(Path(output), summary)
     record_property("paired", json.dumps(summary))
 
@@ -582,7 +582,7 @@ def test_resumption_is_only_for_complete_pairs_after_the_last_saved_batch(tmp_pa
 
 
 def test_saved_submission_reorders_nodes_but_preserves_every_binding(monkeypatch):
-    from operon.capsules import frozen
+    from operonsi.capsules import frozen
     from test_research_graph_exchange import _check_submission
 
     example = analysis.discover()["example"]

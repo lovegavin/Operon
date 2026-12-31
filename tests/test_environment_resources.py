@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from operon.remote import server as remote_server
+from operonsi.remote import server as remote_server
 
 
 @pytest.fixture(autouse=True)
@@ -62,8 +62,8 @@ def test_snapshot_downgrades_ready_environment_with_missing_resources(monkeypatc
         '/root', '/source',
         {'alphafold2': {'status': 'ready', 'error': '', 'location': '/tmp/af2'}},
     ))
-    from operon import environment_install as environment_install_module
-    from operon import environments as environments_module
+    from operonsi import environment_install as environment_install_module
+    from operonsi import environments as environments_module
 
     monkeypatch.setattr(environment_install_module, 'dependency_status',
                         lambda entry, location: (1, 1, [{'kind': 'requirements', 'name': 'numpy', 'installed': True}]))
@@ -126,7 +126,7 @@ def test_a_shared_resource_gap_also_downgrades(monkeypatch):
         '/root', '/source',
         {'boltz': {'status': 'ready', 'error': '', 'location': '/tmp/boltz'}},
     ))
-    from operon import environment_install as environment_install_module
+    from operonsi import environment_install as environment_install_module
 
     monkeypatch.setattr(environment_install_module, 'dependency_status',
                         lambda entry, location: (1, 1, [{'kind': 'requirements', 'name': 'numpy', 'installed': True}]))
@@ -164,8 +164,8 @@ def test_snapshot_clears_a_stale_resource_reason(monkeypatch):
                         'error': '资源未齐备（8/9）：pdb_mmcif',
                         'location': '/tmp/af2'}},
     ))
-    from operon import environment_install as environment_install_module
-    from operon import environments as environments_module
+    from operonsi import environment_install as environment_install_module
+    from operonsi import environments as environments_module
 
     monkeypatch.setattr(environment_install_module, 'dependency_status',
                         lambda entry, location: (1, 1, [{'kind': 'requirements', 'name': 'numpy', 'installed': True}]))

@@ -7,6 +7,8 @@ result so the run keeps the artifact.
 """
 from __future__ import annotations
 
+import csv
+from io import StringIO
 import json
 from pathlib import Path
 
@@ -16,15 +18,21 @@ from src.core import FileArtifact, Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
 from src.task.step.steps._native_results import output_directory, remember_native, result_file
-from operon.bytecode import io_path
+from operonsi.bytecode import io_path
 
 _EXTENSIONS = {'csv': 'csv', 'json': 'json', 'markdown': 'md', 'md': 'md'}
+
+
+def _csv_text(rows):
+    stream = StringIO(newline="")
+    csv.writer(stream).writerows(rows)
+    return stream.getvalue()
 
 
 class ResultReportStep(Step):
     """Write a report from a Form or from an upstream file artifact."""
 
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'result_report.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -89,18 +97,18 @@ class ResultReportStep(Step):
                        ['format', str(getattr(data, 'format', ''))],
                        ['files', ', '.join(str(name) for name in names[:8])]]
             if extension == 'csv':
-                text = '\n'.join(','.join(row) for row in summary) + '\n'
+                text = _csv_text(summary)
             elif extension == 'json':
                 text = json.dumps({'title': title, 'artifact': {'format': str(getattr(data, 'format', '')),
                                                                 'files': [str(n) for n in names]}}, indent=2)
             else:
                 text = f'# {title}\n\n- format: `{getattr(data, "format", "")}`\n- files: {len(names)}\n'
-            destination.write_text(text, encoding='utf-8')
+            destination.write_text(text, encoding='utf-8', newline='')
             report = {'source': 'file', 'format': extension, 'rows': len(summary)}
         elif isinstance(data, Form):
             rows = self._summary(data)
             if extension == 'csv':
-                text = '\n'.join(','.join(str(cell) for cell in row) for row in rows) + '\n'
+                text = _csv_text(rows)
             elif extension == 'json':
                 text = json.dumps({'title': title,
                                    'shape': [int(size) for size in np.asarray(data.data).shape],
@@ -109,7 +117,7 @@ class ResultReportStep(Step):
             else:
                 body = '\n'.join(f'| {row[0]} | {row[1]} |' for row in rows[1:])
                 text = f'# {title}\n\n| item | value |\n| --- | --- |\n{body}\n'
-            destination.write_text(text, encoding='utf-8')
+            destination.write_text(text, encoding='utf-8', newline='')
             report = {'source': 'form', 'format': extension, 'rows': len(rows)}
         else:
             raise StepError('result_report: input must be a Form or a file artifact')

@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 STEPS = ROOT / "library" / "seed" / "src" / "task" / "step" / "steps"
 PARAMETERS = STEPS / "esm_embedding_umap_projection.EsmEmbeddingUmapProjectionStep.parameters.json"
 EMBEDDINGS = Path(
-    r"D:/Operon Studio/Operon/workspace/T68-esm-protein-language-model/data/emb11.npy"
+    r"D:/OperonSI Studio/OperonSI/workspace/T68-esm-protein-language-model/data/emb11.npy"
 )
 
 

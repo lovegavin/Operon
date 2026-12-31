@@ -111,7 +111,7 @@ def communication_scores(expression, genes, clusters, pairs, min_mean=0.1):
 class CellCommunicationStep(Step):
     """Ligand-receptor communication scores between clusters."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "cell_communication.parameters.json"
     definition = {
         'protocol_revision': '1.0',

@@ -7,12 +7,12 @@ import zipfile
 
 import pytest
 
-from operon import command_tasks
-from operon.assets import plan, saved
-from operon.assets.install import install_plan
-from operon.assets.materialize import tree_sha256
-from operon.assets.store import AssetStore
-from operon.libraries import deploy_assets
+from operonsi import command_tasks
+from operonsi.assets import plan, saved
+from operonsi.assets.install import install_plan
+from operonsi.assets.materialize import tree_sha256
+from operonsi.assets.store import AssetStore
+from operonsi.libraries import deploy_assets
 from test_asset_publication import _entry, _plan
 from test_stage_table_file import RAW
 from test_studio_analysis_live import live_studio, studio_chrome
@@ -136,7 +136,7 @@ def test_verify_workspace_link_damage_repair_and_revision(published, live_studio
     source.parent.mkdir(parents=True, exist_ok=True)
     assert not source.exists()
     from runtime_assets import runtime_path
-    from operon.assets.inspection import reference
+    from operonsi.assets.inspection import reference
     source.write_bytes(RAW)
     (source.parent / "independent.zip").write_bytes(runtime_path().read_bytes())
     deploy_assets(data, plan=str(path), account=owner, expected_plan=reference(plan.load_plan(path)))

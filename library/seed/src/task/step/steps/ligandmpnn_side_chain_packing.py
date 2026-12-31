@@ -85,7 +85,7 @@ def _native_residue_tokens(path: Path, chains: str) -> str:
 class LigandmpnnSideChainPackingStep(Step):
     """Pack side chains of a fixed backbone with the LigandMPNN packer."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = (
         "ligandmpnn_side_chain_packing.LigandmpnnSideChainPackingStep.parameters.json"
     )
@@ -197,7 +197,7 @@ class LigandmpnnSideChainPackingStep(Step):
             )
         python_executable = str(params.get("python_executable", "")).strip() or environment_python("ligandmpnn") or sys.executable
 
-        with tempfile.TemporaryDirectory(prefix="operon_pack_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="operonsi_pack_") as tmp:
             out_dir = Path(tmp) / "packed_run"
             out_dir.mkdir()
             command = [

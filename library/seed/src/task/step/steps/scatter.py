@@ -34,7 +34,7 @@ class ScatterStep(Step):
         point_size  : marker size (default 8)
         alpha       : marker transparency (default 0.7)
     """
-    provider = 'operon-plots'
+    provider = 'operonsi-plots'
     parameters_file = 'scatter.parameters.json'
     definition = {
         'protocol_revision': '1.0',

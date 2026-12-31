@@ -13,7 +13,7 @@ from src.task.step.steps._annot_common import (matrix_form, numeric, row_names,
 
 
 class PfamArchitectureStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "pfam_architecture.PfamArchitectureStep.parameters.json"
 
     definition = {

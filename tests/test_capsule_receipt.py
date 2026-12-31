@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from operon.capsule import receipt
-from operon.capsule.receipt import ReceiptError
+from operonsi.capsule import receipt
+from operonsi.capsule.receipt import ReceiptError
 
 
 def _event(seq: int, origin: str, prev: str = receipt.ZERO) -> dict:

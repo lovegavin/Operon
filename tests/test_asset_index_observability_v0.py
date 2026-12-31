@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from operon import root_modules
-from operon.assets.index import AssetIndex
+from operonsi import root_modules
+from operonsi.assets.index import AssetIndex
 
 
 def _ctx(tmp_path):

@@ -9,8 +9,8 @@ from pathlib import Path, PurePosixPath
 import httpx
 import pytest
 
-from operon import analysis
-from operon.capsules import frozen
+from operonsi import analysis
+from operonsi.capsules import frozen
 from test_codex_asset_plan_live import _detail
 from test_codex_library_graph_live import (
     LIBRARY, RELEASE, _assert_discovery, _ref, _references, _region_catalog, _region_graph, _rejected, _wheels,
@@ -87,17 +87,17 @@ def _observe():
     def digest(p):
         return hashlib.sha256(p.read_bytes()).hexdigest()
 
-    data = Path("Operon/workspace/data")
+    data = Path("OperonSI/workspace/data")
     plan, = (data / "analysis").glob("*/capsules/*/plan.json")
     assert not list((plan.parents[2] / "cache").glob("*"))
-    assert not list((data / "libraries").glob("*/*/operon_library/*/library.json"))
+    assert not list((data / "libraries").glob("*/*/operonsi_library/*/library.json"))
     records = {p.stem: digest(p) for p in (plan.parent / "runs").glob("*.json")}
     print(json.dumps({"capsule": plan.parent.name, "plan_sha256": digest(plan), "records": records}))
 
 
 def _snapshot(peer, expected, *runs):
     script = inspect.getsource(_observe) + "\n_observe()\n"
-    observed = peer.shell("Operon/python/bin/python3 -I -B -X utf8 -", stdin=script, label="frozen records")
+    observed = peer.shell("OperonSI/python/bin/python3 -I -B -X utf8 -", stdin=script, label="frozen records")
     result = json.loads(observed.stdout)
     records = {r["run_id"]: analysis._digest({"record": r, "sha256": analysis._digest(r)}) for r in runs}
     assert result == {"capsule": expected["capsule_id"], "plan_sha256": analysis._digest(expected),
@@ -126,13 +126,13 @@ def _exports(directory, exported, result):
 def test_codex_peer_freezes_wheels_and_runs_without_catalog(tmp_path, record_property, request):
     peer = Peer()
     peer.prefix += f'test "$(pwd -P)" = "$HOME/{BUNDLE}/{peer.folder}"; '
-    peer.shell("test ! -e Operon && test ! -L Operon", label="empty trial")
+    peer.shell("test ! -e OperonSI && test ! -L OperonSI", label="empty trial")
     record_property("trial", peer.folder)
     record_property("bundle_sha256", SHA)
     record_property("install_seconds", peer.install())
-    peer.prefix += "test ! -L Operon; test ! -L Operon/workspace; "
+    peer.prefix += "test ! -L OperonSI; test ! -L OperonSI/workspace; "
     request.addfinalizer(lambda: peer.shell(
-        "if test -f Operon/workspace/data/root/session.json; then Operon/operon --json logout; fi",
+        "if test -f OperonSI/workspace/data/root/session.json; then OperonSI/operonsi --json logout; fi",
         label="logout"))
     cli = peer.cli
     cli("account", "bootstrap-token")
@@ -198,8 +198,8 @@ def test_codex_peer_freezes_wheels_and_runs_without_catalog(tmp_path, record_pro
             installed, = task["result"]["installed"]
             assert installed["mode"] == "hardlink" and installed["sha256"] == entry["sha256"]
             assert task["result"]["network_downloads"] == 0 and task["receipt_id"]
-            source = "Operon/workspace/data/workspaces/supplier/m49-regions.csv"
-            target = "Operon/workspace/data/assets/blobs/" + entry["sha256"]
+            source = "OperonSI/workspace/data/workspaces/supplier/m49-regions.csv"
+            target = "OperonSI/workspace/data/assets/blobs/" + entry["sha256"]
             observed = peer.shell(f"test {source} -ef {target}; sha256sum {target}", label="approved links")
             assert observed.stdout.split()[0] == entry["sha256"]
             assert _execute(user, "analysis.verify-assets", **ref)["verified_count"] == 1

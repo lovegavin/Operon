@@ -121,7 +121,7 @@ def tm_score(mobile: np.ndarray, reference: np.ndarray, *, cutoff: float = 4.5, 
 
 
 class StructureTmScoreStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_tm_score.StructureTmScoreStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

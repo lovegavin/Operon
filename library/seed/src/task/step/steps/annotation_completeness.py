@@ -13,7 +13,7 @@ from src.task.step.steps._annot_common import (matrix_form, numeric, row_names,
 
 
 class AnnotationCompletenessStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "annotation_completeness.AnnotationCompletenessStep.parameters.json"
 
     definition = {

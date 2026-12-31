@@ -1,4 +1,4 @@
-"""Operon operator tree_mrca."""
+"""OperonSI operator tree_mrca."""
 from src.core import Form
 from src.task.step.base import Step
 from ._tree_common import parse_newick, tips_path, path_lengths, descendants, numeric_column, result_form

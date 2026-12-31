@@ -50,7 +50,7 @@ def _drop_first_reply(config, root, phase, verb="group", *, family="analysis"):
             if drop:
                 # Observe the actual durable records while the response is still withheld.
                 if family == "workspace":
-                    from operon.receipts import ReceiptStore
+                    from operonsi.receipts import ReceiptStore
 
                     committed.extend(row for row in ReceiptStore(root / "data").list("workspace")
                                      if row["command"] == "workspace." + verb and row["state"] == "succeeded")
@@ -112,7 +112,7 @@ def test_codex_recovers_persisted_run_after_lost_reply(gateway, phase, tmp_path,
     def select(scope):
         issued = cli("mcp-token", "issue", "--account", "alice", "--scope", scope)
         admin.post("/api/mcp-service", json={"key_id": issued["key_id"]}).raise_for_status()
-        return issued["mcp_config"]["mcpServers"]["operon"], issued["key_id"]
+        return issued["mcp_config"]["mcpServers"]["operonsi"], issued["key_id"]
 
     list_only, list_key = select("analysis.list")
     cli("mcp-token", "revoke", key_id)

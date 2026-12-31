@@ -22,15 +22,15 @@ export function LoginView({ bootstrapRequired, busy, error, onSubmit }: LoginVie
           onSubmit(account.trim(), password);
         }}
       >
-        <h1>Operon</h1>
+        <h1>OperonSI</h1>
         <p className="v0-muted">0.0.0 · 本地产品壳</p>
 
         {bootstrapRequired ? (
           <div className="v0-notice" role="status">
             <strong>还没有管理员账号。</strong>
             <p>
-              先在终端运行 `operon account bootstrap-token` 生成一次性引导 token，再运行
-              `operon account bootstrap` 创建第一个管理员账号，然后回到此处登录。
+              先在终端运行 `operonsi account bootstrap-token` 生成一次性引导 token，再运行
+              `operonsi account bootstrap` 创建第一个管理员账号，然后回到此处登录。
             </p>
           </div>
         ) : null}

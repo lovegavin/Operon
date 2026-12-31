@@ -36,7 +36,7 @@ def _descriptor_functions():
 class RdkitDescriptorsStep(Step):
     """Compute twelve RDKit molecular descriptors for a SMILES list."""
 
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'rdkit_descriptors.RdkitDescriptorsStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

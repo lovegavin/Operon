@@ -47,28 +47,35 @@ def _series(values):
     return _form(data, ["sample", "feature"], {"sample": {f"s{i}": i for i in range(len(values))}, "feature": {"value": 0}})
 
 
-def test_mood_matches_r_values():
+def test_mood_tied_scores_against_scipy():
     x = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     y = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
     features = _features(x, y)
     meta = _groups_meta([0] * len(x) + [1] * len(y))
     out, export = _run(MoodMedianStep(), {"group_label": "group"}, [features, meta])
     assert list(out.labels["statistic"]) == ["Z", "p_value", "n_x", "n_y"]
-    assert out.data[0, 0] == pytest.approx(-1.0544701613375884, abs=1e-5)
-    assert out.data[0, 1] == pytest.approx(0.29166771478283576, abs=1e-6)
+    from scipy.stats import mood
+
+    np.testing.assert_allclose(out.data[0, :2], mood(x, y), rtol=8e-8)
     assert out.data[0, 2] == pytest.approx(10.0)
     assert out.data[0, 3] == pytest.approx(10.0)
     assert export["groups"] in ([0, 1], ["0", "1"])
 
 
-def test_mood_ties_match_r_values():
+def test_mood_ties_against_enumerated_variance():
     x = [1, 2, 3, 4, 5, 6]
     y = [1, 2, 3, 4, 5, 100]
     features = _features(x, y)
     meta = _groups_meta([0] * 6 + [1] * 6)
     out, _ = _run(MoodMedianStep(), {"group_label": "group"}, [features, meta])
-    assert out.data[0, 0] == pytest.approx(-0.29070839447937247, abs=1e-5)
-    assert out.data[0, 1] == pytest.approx(0.77127435089028651, abs=1e-6)
+    from itertools import combinations
+    from scipy.stats import norm
+
+    scores = [25.25, 9.25, 1.25, 1.25, 9.25, 20.25] + [25.25, 9.25, 1.25, 1.25, 9.25, 30.25]
+    totals = np.array([sum(c) for c in combinations(scores, 6)])
+    assert len(totals) == 924
+    z = (sum(scores[:6]) - totals.mean()) / totals.std()
+    np.testing.assert_allclose(out.data[0, :2], [z, 2*norm.cdf(z)], rtol=8e-8)
 
 
 def test_mood_alternative_directions():
@@ -79,7 +86,9 @@ def test_mood_alternative_directions():
     less, _ = _run(MoodMedianStep(), {"group_label": "group", "alternative": "less"}, [features, meta])
     greater, _ = _run(MoodMedianStep(), {"group_label": "group", "alternative": "greater"}, [features, meta])
     assert less.data[0, 1] + greater.data[0, 1] == pytest.approx(1.0, abs=1e-6)
-    assert less.data[0, 1] == pytest.approx(0.14583385739141788, abs=1e-6)
+    from scipy.stats import mood
+
+    assert less.data[0, 1] == pytest.approx(mood(x, y, alternative="less").pvalue, rel=8e-8)
 
 
 def test_mood_rejects_bad_shapes():

@@ -21,7 +21,7 @@ from test_studio_analysis_live import studio_chrome
 
 
 def _tables(app, action):
-    archive = Path(os.environ['OPERON_TEST_INITIATOR_ARCHIVE'])
+    archive = Path(os.environ['OPERONSI_TEST_INITIATOR_ARCHIVE'])
     checksum = _release_sums(archive.parent)[TABLE_WHEEL]
     source = archive.parent / TABLE_WHEEL
     assert hashlib.sha256(source.read_bytes()).hexdigest() == checksum
@@ -158,7 +158,7 @@ def test_codex_lost_gateway_reconciles_named_and_unnamed_runs(tmp_path, record_p
             servers = []
             with app.serve(on_start=servers.append) as web:
                 server, = servers
-                wait_for_endpoint(server, app.root, str(web.base_url.join('/mcp')), started + 20,
+                wait_for_endpoint(server, app.root, str(web.base_url).rstrip('/'), started + 20,
                                   pids[-1] if pids else None)
                 pids.append(server.pid)
                 assert len(set(pids)) == len(pids)
@@ -218,7 +218,7 @@ import hashlib, json, os, signal, subprocess, sys, time
 from pathlib import Path
 
 phase = sys.argv[1]
-root = Path('Operon/workspace/data/analysis')
+root = Path('OperonSI/workspace/data/analysis')
 plan, = root.glob('*/capsules/*/plan.json')
 account = plan.parents[2]
 cache = account / 'cache'
@@ -229,7 +229,7 @@ if phase == 'interrupt':
     children, runs = [], []
     try:
         for flags in (['--request-id', 'settlement'], []):
-            child = subprocess.Popen(['Operon/operon', '--json', 'analysis', 'run', '--capsule', capsule, *flags],
+            child = subprocess.Popen(['OperonSI/operonsi', '--json', 'analysis', 'run', '--capsule', capsule, *flags],
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             children.append(child)
             deadline = time.monotonic() + 20
@@ -263,14 +263,14 @@ else:
     assert len(failed) == 2
     assert all(r['error']['code'] == 'worker_interrupted' and r['steps'] == [] and 'result' not in r for r in failed)
     assert len(reports) == (2 if phase == 'reconciled' else 3)
-    assert not Path('Operon/workspace/data/root/session.json').exists()
+    assert not Path('OperonSI/workspace/data/root/session.json').exists()
     reported.update(interrupted=sorted(r['run_id'] for r in failed), clean=True)
 print(json.dumps(reported))
 """
 
 
 @native_client
-@pytest.mark.skipif(not (HOST and BUNDLE and SHA and os.getenv('OPERON_TEST_SSH_BROWSER')),
+@pytest.mark.skipif(not (HOST and BUNDLE and SHA and os.getenv('OPERONSI_TEST_SSH_BROWSER')),
                     reason='Dedicated Linux trial, portable build and browser required')
 def test_remote_simultaneous_cli_loss_and_codex_recovery(tmp_path, record_property, request):
     peer = Peer()
@@ -281,7 +281,7 @@ def test_remote_simultaneous_cli_loss_and_codex_recovery(tmp_path, record_proper
     cli('account', 'bootstrap-token')
     owner = cli('account', 'bootstrap', '--user', 'owner', '--token-file')
     request.addfinalizer(lambda: peer.shell(
-        'if test -f Operon/workspace/data/root/session.json; then Operon/operon --json logout; fi',
+        'if test -f OperonSI/workspace/data/root/session.json; then OperonSI/operonsi --json logout; fi',
         label='logout',
     ))
 
@@ -290,18 +290,18 @@ def test_remote_simultaneous_cli_loss_and_codex_recovery(tmp_path, record_proper
 
     def inspect(phase):
         assert phase in ('interrupt', 'reconciled', 'complete')
-        return json.loads(peer.shell('Operon/python/bin/python3 -I -B - ' + phase, stdin=_REMOTE, label=phase).stdout)
+        return json.loads(peer.shell('OperonSI/python/bin/python3 -I -B - ' + phase, stdin=_REMOTE, label=phase).stdout)
 
     login('owner', owner)
     grant = cli('elevated', 'issue', '--purpose', 'account.create', '--password-stdin', stdin=owner + '\n')
     password = cli('account', 'create', 'alice', '--role', 'agent', ticket=grant['token'])
     cli('logout')
-    live = os.environ['OPERON_TEST_SSH_BROWSER']
+    live = os.environ['OPERONSI_TEST_SSH_BROWSER']
     login('alice', password)
     assert cli('analysis', 'discover')['operators'] == []
-    peer.shell('Operon/tables install ../' + TABLE_WHEEL, label='install')
+    peer.shell('OperonSI/tables install ../' + TABLE_WHEEL, label='install')
     saved, capsule = _freeze(cli)
-    peer.shell('Operon/tables remove', label='remove')
+    peer.shell('OperonSI/tables remove', label='remove')
     assert cli('analysis', 'discover')['operators'] == []
     original = inspect('interrupt')
     runs = original['interrupted']

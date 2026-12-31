@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from operon.environments import resolve
+from operonsi.environments import resolve
 
 from src.core import Form
 from src.task import Context, run

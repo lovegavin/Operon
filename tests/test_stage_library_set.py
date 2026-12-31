@@ -8,22 +8,29 @@ import shutil
 
 import pytest
 
-from operon.capsules import interpreter, validation
-from operon.libraries.manifest import operator_entries
-from operon.libraries.package import file_sha256, read_library_wheel
+from operonsi.capsules import interpreter, validation
+from operonsi.libraries import official
+from operonsi.libraries.manifest import operator_entries
+from operonsi.libraries.package import file_sha256, read_library_wheel
 from scripts import library_channel as channel
 from scripts import library_delivery as delivery
 from scripts import stage_library_set as release
-from scripts.build_windows_setup import build_table_wheel
+from scripts.build_windows_setup import TABLE_WHEEL
 
 
 @pytest.fixture(scope="module")
 def baseline(tmp_path_factory):
-    if supplied := os.getenv("OPERON_RELEASED_WHEELS"):
-        return Path(supplied), os.environ["OPERON_RELEASED_MANIFEST_SHA256"]
-    root = tmp_path_factory.mktemp("baseline")
-    folder = build_table_wheel(root).parent
-    grouped = {"operon-" + k for members in release.GROUPS.values() for k in members}
+    if supplied := os.getenv("OPERONSI_RELEASED_WHEELS"):
+        folder, pin = Path(supplied), os.environ["OPERONSI_RELEASED_MANIFEST_SHA256"]
+        if pin not in {release.ANCHOR_PIN, release.ARCHIVE_PIN}:
+            return folder, pin
+        expected = release.SOURCE_UPGRADES if pin == release.ANCHOR_PIN else release.SOURCE_UPGRADES.values()
+        assert release._prior(folder, pin).keys() == set(expected)
+        if pin == release.ANCHOR_PIN:
+            with pytest.raises(ValueError, match="read-only"):
+                release.stage(folder, pin, tmp_path_factory.mktemp("archive") / "rebuild")
+    folder = tmp_path_factory.mktemp("baseline")
+    grouped = {"operonsi-" + k for members in release.GROUPS.values() for k in members}
     for builder in release.BUILDERS:
         if builder.LIBRARY["name"] not in grouped:
             builder.build(folder)
@@ -38,22 +45,13 @@ def test_cumulative_preview(baseline, tmp_path, record_property):
     report = release.stage(released, pin, out)
     assert not report["make_latest"] and not report["published"] and not report["release_ready"]
     assert not report["acceptance"] and json.loads((out / "inventory.json").read_bytes()) == report
-    upgraded = report["superseded"]
-    if pin == delivery.ANCHOR_PIN:
-        assert not report["retained"] and upgraded.keys() == release.SOURCE_UPGRADES.keys()
-        assert not upgraded.keys() & report["wheels"].keys()
-        for old, record in upgraded.items():
-            new = release.SOURCE_UPGRADES[old]
-            assert record["previous_sha256"] == file_sha256(released / old)
-            assert record["replacement"] == new and record["sha256"] == file_sha256(out / new)
-            assert record["comparisons"] and all(not item["fresh_execution"] for item in record["comparisons"])
-        assert sum(len(item["comparisons"]) for item in upgraded.values()) == 85
-    else:
-        assert not upgraded and len(report["retained"]) == 10
-    assert len(report["wheels"]) == 12 and not report["deferred"] and report["operator_plans"] == 117
+    assert not report["superseded"] and len(report["retained"]) == 9
+    assert TABLE_WHEEL not in report["wheels"]
+    assert all(name.startswith("operonsi_library-operonsi-") for name in report["wheels"])
+    assert len(report["wheels"]) == 11 and not report["deferred"] and report["operator_plans"] == 119
     assert set(report["wheels"]) == {p.name for p in out.glob("*.whl")}
     assert set(p.name for p in out.iterdir()) == set(report["wheels"]) | {"inventory.json", "SHA256SUMS.txt", "form-info.json"}
-    from operon import _form_info
+    from operonsi import _form_info
 
     snapshot = out / "form-info.json"
     info = json.loads(snapshot.read_bytes())
@@ -76,7 +74,7 @@ def test_cumulative_preview(baseline, tmp_path, record_property):
                 key = meta["library_id"], meta["library_version"], meta["operator_id"]
                 originals[key] = (meta, package["files"][entry], validation.companions(package["files"], entry),
                                   package["digest"])
-    assert len(components) == 22 and len(originals) == 32
+    assert len(components) == 23 and len(originals) == 38
     counts = {}
     for filename, mapping in report["regrouped"].items():
         package = read_library_wheel(out / filename)
@@ -97,7 +95,7 @@ def test_cumulative_preview(baseline, tmp_path, record_property):
             assert json.loads(parts["validation.json"])["cases"] == json.loads(previous["validation.json"])["cases"]
             validation.check_files(key, (meta, body.decode()), parts)
     assert not originals
-    assert counts == {"operon-analysis": 16, "operon-modeling": 16}
+    assert counts == {"operonsi-analysis": 22, "operonsi-modeling": 16}
     with pytest.raises(FileExistsError):
         release.stage(released, pin, out)
     record_property("inventory", json.dumps(report, sort_keys=True))
@@ -105,13 +103,32 @@ def test_cumulative_preview(baseline, tmp_path, record_property):
 
 def test_previous_wheels_cannot_be_lost_or_rebound(baseline):
     previous = release._prior(*baseline)
-    if baseline[1] == delivery.ANCHOR_PIN:
-        assert previous.keys() == release.SOURCE_UPGRADES.keys()
-        previous = set(release.SOURCE_UPGRADES.values())
     with pytest.raises(ValueError, match="complete build"):
-        release._plan(set(previous) - {release.TABLE_WHEEL})
+        release._plan(set(previous) - {next(iter(previous))})
     with pytest.raises(ValueError, match="already published"):
         release._plan(set(previous) | {release._wheel(release.BUILDERS[-1])})
+
+
+@pytest.mark.parametrize("foreign", [
+    TABLE_WHEEL, release.wheel_filename("tables", "1.4.2"),
+    release.wheel_filename("operonsi-tables", "1.4.2"),
+    release.wheel_filename("sample", "1.0.0"),
+    release.wheel_filename("operonsi-other", release.CANDIDATE),
+])
+def test_unofficial_wheel_cannot_join_a_pinned_batch(baseline, tmp_path, foreign):
+    folder, _ = baseline
+    source, out = tmp_path / "previous", tmp_path / "out"
+    shutil.copytree(folder, source)
+    extra = source / foreign
+    extra.write_bytes(b"not an official package")
+    sums = source / delivery.SUMS
+    sums.write_bytes(sums.read_bytes() + f"{file_sha256(extra)}  {foreign}\n".encode())
+    pin = file_sha256(sums)
+    with pytest.raises(ValueError, match="official package"):
+        release.stage(source, pin, out)
+    with pytest.raises(ValueError, match="official package"):
+        release.require_current(pin, {foreign})
+    assert not out.exists()
 
 
 def test_pinned_release_is_verified_before_staging(baseline, tmp_path):
@@ -123,8 +140,8 @@ def test_pinned_release_is_verified_before_staging(baseline, tmp_path):
     output = tmp_path / "partial"
     with pytest.raises(ValueError, match="supplied digest"):
         release.stage(source, "0" * 64, output)
-    table, = source.glob("operon_table_library-*.whl")
-    table.write_bytes(b"bad")
+    wheel = next(source.glob("*.whl"))
+    wheel.write_bytes(b"bad")
     with pytest.raises(ValueError, match="changed previous wheel"):
         release.stage(source, pin, output)
     assert not output.exists()
@@ -135,20 +152,22 @@ def test_add_one_library_at_a_time(baseline, tmp_path, first, record_property):
     second, = release.GROUPS.keys() - {first}
     start, finish = tmp_path / "start", tmp_path / "finish"
     one = release.stage(*baseline, start, add=first)
-    assert len(one["retained"]) + len(one["superseded"]) == 10 and len(one["wheels"]) == 11
-    assert one["operator_plans"] == 101
+    assert len(one["retained"]) + len(one["superseded"]) == 9 and len(one["wheels"]) == 10
+    assert one["operator_plans"] == (103 if first == "operonsi-analysis" else 97)
     assert one["deferred"] == [second]
     assert set(one["regrouped"]) == {release.wheel_filename(first, release.CANDIDATE)}
     pin = file_sha256(start / "SHA256SUMS.txt")
+    with pytest.raises(ValueError, match="candidate cannot be published"):
+        release.require_current(pin, one["wheels"])
     with pytest.raises(ValueError, match="new, known"):
         release.stage(start, pin, finish, add=first)
     with pytest.raises(ValueError, match="new, known"):
-        release.stage(start, pin, finish, add="operon-alignment")
+        release.stage(start, pin, finish, add="operonsi-alignment")
     assert not finish.exists()
     two = release.stage(start, pin, finish, add=second)
     assert two["retained"] == one["wheels"] and not two["deferred"] and not two["superseded"]
     assert set(two["regrouped"]) == {release.wheel_filename(second, release.CANDIDATE)}
-    assert len(two["wheels"]) == 12
+    assert len(two["wheels"]) == 11 and two["operator_plans"] == 119
     assert one["form_info"] == two["form_info"]
     assert (start / release.KEYWORDS).read_bytes() == (finish / release.KEYWORDS).read_bytes()
     for name in one["wheels"]:
@@ -163,13 +182,13 @@ def test_add_one_library_at_a_time(baseline, tmp_path, first, record_property):
 
 def test_previous_group_bytes_cannot_be_replaced(baseline, tmp_path, monkeypatch):
     start, finish = tmp_path / "start", tmp_path / "finish"
-    before = release.stage(*baseline, start, add="operon-modeling")
+    before = release.stage(*baseline, start, add="operonsi-modeling")
     pin = file_sha256(start / "SHA256SUMS.txt")
     combine = release._combine
 
     def changed(root, output, name, modules):
         wheel, mapping = combine(root, output, name, modules)
-        if name == "operon-modeling":
+        if name == "operonsi-modeling":
             with wheel.open("ab") as stream:
                 stream.write(b"changed")
         return wheel, mapping
@@ -180,9 +199,22 @@ def test_previous_group_bytes_cannot_be_replaced(baseline, tmp_path, monkeypatch
     assert not finish.exists() and release._prior(start, pin) == before["wheels"]
 
 
+def test_preview_rejects_unlisted_test_data(baseline, tmp_path, monkeypatch):
+    combine = release._combine
+
+    def contaminated(root, output, name, modules):
+        (output / "m49-regions.csv").write_bytes(b"unlisted data")
+        return combine(root, output, name, modules)
+
+    monkeypatch.setattr(release, "_combine", contaminated)
+    with pytest.raises(ValueError, match="extra asset"):
+        release.stage(*baseline, tmp_path / "out", add="operonsi-modeling")
+    assert not (tmp_path / "out").exists()
+
+
 def test_changed_or_untracked_keyword_table_is_rejected(baseline, tmp_path, monkeypatch):
     one = tmp_path / "one"
-    release.stage(*baseline, one, add="operon-analysis")
+    release.stage(*baseline, one, add="operonsi-analysis")
     manifest = one / "SHA256SUMS.txt"
     (one / release.KEYWORDS).write_bytes(b"{}")
     with pytest.raises(ValueError, match="Changed previous Form info"):
@@ -204,10 +236,15 @@ def _release(tag, number, assets=None, **attrs):
 
 
 @pytest.fixture
-def chain():
-    original = {"first.whl": "1" * 64, delivery.SUMS: delivery.ANCHOR_PIN}
+def chain(monkeypatch):
+    original = {name: "1" * 64 for name in release.SOURCE_UPGRADES}
+    original["LICENSE"] = "c" * 64
+    checks = "".join(f"{value}  {name}\n" for name, value in sorted(original.items()))
+    monkeypatch.setattr(delivery, "ANCHOR_PIN", sha256(checks.encode()).hexdigest())
+    original[delivery.SUMS] = delivery.ANCHOR_PIN
     anchor = _release(delivery.ANCHOR, 10, original)
-    assets = {**original, "second.whl": "2" * 64, delivery.SUMS: "a" * 64,
+    updated = {name: "4" * 64 for name in release.SOURCE_UPGRADES.values()}
+    assets = {**updated, "second.whl": "2" * 64, delivery.SUMS: "a" * 64,
               release.KEYWORDS: "b" * 64, "inventory.json": "c" * 64}
     first = _release("library-v2.0.0", 11, assets)
     last = _release("library-v2.0.1", 12, assets | {"third.whl": "3" * 64, delivery.SUMS: "d" * 64})
@@ -239,16 +276,20 @@ def test_select_previous_public_set_and_protect_latest(chain):
 
 
 @pytest.mark.parametrize("fault", [
-    "anchor_pin", "lost_wheel", "replaced_wheel", "renamed_wheel", "missing_keywords", "missing_inventory",
+    "anchor_pin", "anchor_wheel", "anchor_license", "lost_wheel", "replaced_wheel", "renamed_wheel",
+    "missing_keywords", "missing_inventory",
     "extra", "duplicate", "bad_digest", "unfinished_upload", "renamed_tag", "unsafe_name",
 ])
 def test_never_fall_back_when_an_intermediate_release_is_invalid(chain, fault):
     anchor, first, _ = chain
     assets = first["assets"]
     files = {a["name"]: a for a in assets}
-    original = files["first.whl"]
+    original = files[release.SOURCE_UPGRADES[release.ANCHOR_TABLE]]
     if fault == "anchor_pin":
         anchor["assets"][-1]["digest"] = "sha256:" + "e" * 64
+    elif fault in ("anchor_wheel", "anchor_license"):
+        name = release.ANCHOR_TABLE if fault == "anchor_wheel" else "LICENSE"
+        next(a for a in anchor["assets"] if a["name"] == name)["digest"] = "sha256:" + "0" * 64
     elif fault == "lost_wheel":
         assets.remove(original)
     elif fault == "replaced_wheel":
@@ -269,10 +310,12 @@ def test_never_fall_back_when_an_intermediate_release_is_invalid(chain, fault):
         delivery.predecessor(chain, delivery.ANCHOR)
 
 
-def test_download_visits_pages_after_anchor_and_never_keeps_a_partial_set(baseline, tmp_path, monkeypatch):
-    folder, pin = baseline
-    files = [folder / delivery.SUMS, *folder.glob("*.whl")]
-    assets = {f.name: file_sha256(f) for f in files}
+def test_download_visits_pages_after_anchor_and_never_keeps_a_partial_set(tmp_path, monkeypatch):
+    payloads = {name: name.encode() for name in release.SOURCE_UPGRADES}
+    payloads[delivery.SUMS] = "".join(
+        f"{sha256(data).hexdigest()}  {name}\n" for name, data in payloads.items()).encode()
+    assets = {name: sha256(data).hexdigest() for name, data in payloads.items()}
+    pin = assets[delivery.SUMS]
     monkeypatch.setattr(delivery, "ANCHOR_PIN", pin)
     anchor = _release(delivery.ANCHOR, 10, assets)
     older = _release("library-v8.0.0", 1)
@@ -288,7 +331,7 @@ def test_download_visits_pages_after_anchor_and_never_keeps_a_partial_set(baseli
             return json.dumps([older]).encode()
         name = url.rsplit("/", 1)[-1]
         assert name in assets and url.endswith("/" + delivery.ANCHOR + "/" + name)
-        return b"bad" if corrupt and name.startswith("operon_table_library-") else (folder / name).read_bytes()
+        return b"bad" if corrupt and name == release.ANCHOR_TABLE else payloads[name]
 
     monkeypatch.setattr(delivery, "_get", get)
     target = tmp_path / "previous"
@@ -311,11 +354,11 @@ def test_download_visits_pages_after_anchor_and_never_keeps_a_partial_set(baseli
 
 def test_previous_inventory_must_match_the_set(baseline, tmp_path):
     out = tmp_path / "previous"
-    report = release.stage(*baseline, out, add="operon-modeling")
+    report = release.stage(*baseline, out, add="operonsi-modeling")
     manifest, inventory = out / delivery.SUMS, out / "inventory.json"
     first = manifest.read_bytes()
     old_pin = file_sha256(inventory)
-    report["wheels"].pop(release.TABLE_WHEEL)
+    report["wheels"].pop(next(iter(report["retained"])))
     inventory.write_bytes(validation.canonical(report))
     with pytest.raises(ValueError, match="Changed previous inventory"):
         release._prior(out, file_sha256(manifest))
@@ -329,7 +372,7 @@ def test_previous_inventory_must_match_the_set(baseline, tmp_path):
 
 def test_cross_platform_rebuild_catches_changed_artifacts_and_blocks_candidates(baseline, tmp_path):
     a, b = tmp_path / "a", tmp_path / "b"
-    group = "operon-analysis"
+    group = "operonsi-analysis"
     report = release.stage(*baseline, a, add=group)
     shutil.copytree(a, b)
     assert delivery.verify(*baseline, [a, b], add=group) == {p.name: file_sha256(p) for p in a.iterdir()}
@@ -343,28 +386,171 @@ def test_cross_platform_rebuild_catches_changed_artifacts_and_blocks_candidates(
             shutil.copyfile(a / name, b / name)
         else:
             (b / name).unlink()
-    (b / release.TABLE_WHEEL).unlink()
+    (b / next(iter(report["retained"]))).unlink()
     with pytest.raises(ValueError, match="Missing"):
         delivery.verify(*baseline, [a, b], add=group)
     with pytest.raises(ValueError, match="Missing library artifacts"):
         delivery.verify(*baseline, [], add=group)
 
 
-def test_only_original_anchor_can_transition_to_official_downloads():
+def test_only_original_anchor_can_transition_to_official_downloads(chain):
+    anchor = chain[0]
     old = {name: "a" * 64 for name in release.SOURCE_UPGRADES}
-    anchor = _release(delivery.ANCHOR, 10, {**old, delivery.SUMS: delivery.ANCHOR_PIN})
     updated = {name: "b" * 64 for name in release.SOURCE_UPGRADES.values()}
     assets = {**updated, "added.whl": "c" * 64, release.KEYWORDS: "d" * 64,
               "inventory.json": "e" * 64, delivery.SUMS: "f" * 64}
     first = _release("library-v2.0.0", 11, assets)
     assert delivery.predecessor([anchor, first], delivery.ANCHOR) == (first, "f" * 64)
-    for bad in (assets | old, {k: v for k, v in assets.items() if k != release.TABLE_WHEEL},
+    table = release.SOURCE_UPGRADES[release.ANCHOR_TABLE]
+    for bad in (assets | old, {k: v for k, v in assets.items() if k != table},
                 assets | {"extra.whl": "9" * 64}, {k: v for k, v in assets.items() if k != "added.whl"}):
         with pytest.raises(ValueError, match="Missing upgraded library"):
             delivery.predecessor([anchor, _release("library-v2.0.0", 11, bad)], delivery.ANCHOR)
-    second = _release("library-v2.0.1", 12, assets | {release.TABLE_WHEEL: "9" * 64, "extra.whl": "8" * 64})
+    second = _release("library-v2.0.1", 12, assets | {table: "9" * 64, "extra.whl": "8" * 64})
     with pytest.raises(ValueError, match="Previous wheel"):
         delivery.predecessor([anchor, first, second], delivery.ANCHOR)
+
+
+def _archive_fixture(folder, monkeypatch):
+    # The preview builder must not execute or rewrite these archive-only bytes.
+    folder.mkdir()
+    old, replacements = {}, {}
+    for index, (before, after) in enumerate(release.SOURCE_UPGRADES.items()):
+        path = folder / after
+        path.write_bytes(after.encode())
+        old[after] = file_sha256(path)
+        replacements[before] = dict(replacement=after, sha256=old[after],
+                                    comparisons=[dict(fresh_execution=True)] * (8 + (index < 5)))
+    keywords = release.keyword_snapshot()
+    source = folder / release.KEYWORDS
+    source.write_bytes(validation.canonical(keywords))
+    info = dict(file=release.KEYWORDS, sha256=file_sha256(source), source_sha256=keywords["sha256"],
+                active=len(keywords["active"]), retired=len(keywords["retired"]))
+    previous = dict(previous_manifest_sha256=release.ANCHOR_PIN, regrouped={}, retained={}, superseded=replacements,
+                    published=False, make_latest=False, release_ready=True, acceptance=False,
+                    wheels=old, operator_plans=85, form_info=info,
+                    maintenance=dict(tested_studio="1.0.2", systems=dict(linux={}, win32={})))
+    manifest = folder / "inventory.json"
+    manifest.write_bytes(validation.canonical(previous))
+    sums = folder / delivery.SUMS
+    entries = {**dict(sorted(old.items())), source.name: info["sha256"], manifest.name: file_sha256(manifest)}
+    sums.write_bytes("".join(f"{value}  {name}\n" for name, value in entries.items()).encode())
+    monkeypatch.setattr(release, "ARCHIVE_PIN", file_sha256(sums))
+    monkeypatch.setattr(official, "ARCHIVE_PIN", release.ARCHIVE_PIN)
+    return folder
+
+
+def test_archive_rebuild_is_an_independent_nonpublishable_preview(baseline, tmp_path, monkeypatch, record_property):
+    if os.getenv("OPERONSI_RELEASED_MANIFEST_SHA256") == release.ARCHIVE_PIN:
+        archive = Path(os.environ["OPERONSI_RELEASED_WHEELS"])
+    else:
+        archive = _archive_fixture(tmp_path / "archive", monkeypatch)
+    pin = release.ARCHIVE_PIN
+    original = release._prior(archive, pin)
+    start, finish = tmp_path / "start", tmp_path / "finish"
+    with pytest.raises(ValueError, match="read-only"):
+        release.stage(archive, pin, start, maintenance_proofs=tmp_path)
+    assert not start.exists()
+    first = release.stage(archive, pin, start, add="operonsi-analysis")
+    assert not first["retained"] and first["rebuilt"] == release._prior(*baseline)
+    assert first["historical"]["wheels"] == original and first["historical"]["manifest_sha256"] == pin
+    assert first["rebuilt"].keys() | first["regrouped"].keys() == first["wheels"].keys()
+    assert len(first["rebuilt"]) == 9 and TABLE_WHEEL not in first["rebuilt"]
+    assert len(original) == 10 and release.SOURCE_UPGRADES[release.ANCHOR_TABLE] in original
+    second = release.stage(start, file_sha256(start / delivery.SUMS), finish)
+    assert second["retained"] == first["wheels"] and not second["rebuilt"]
+    assert second["operator_plans"] == 119 and second["historical"] == first["historical"]
+    for report, folder in ((first, start), (second, finish)):
+        assert all(name.startswith("operonsi_library-operonsi-") for name in report["wheels"])
+        assert not (set(original) & {p.name for p in folder.iterdir()})
+        assert not report["superseded"] and "maintenance" not in report
+        assert not any(report[key] for key in ("published", "release_ready", "make_latest", "acceptance", "fresh_execution"))
+        with pytest.raises(ValueError, match="no publishable"):
+            delivery.check_ready(report, folder)
+        with pytest.raises(ValueError, match="read-only|cannot be published"):
+            delivery.check_ready(dict(report, release_ready=True), folder)
+    assert release._prior(archive, pin) == original
+    changed = dict(first["historical"], wheels=dict(original, **{next(iter(original)): "0" * 64}))
+    with pytest.raises(ValueError, match="historical reference"):
+        release._check_preview(dict(first, historical=changed))
+    with pytest.raises(ValueError, match="rebuilt"):
+        release._check_preview(dict(first, retained=first["rebuilt"]))
+    record_property("preview", json.dumps(dict(historical=first["historical"], rebuilt=first["rebuilt"],
+                                                wheels=second["wheels"], published=False, fresh_execution=False)))
+
+
+def test_historical_channel_is_read_only_and_not_a_current_release(chain, monkeypatch):
+    pin = release.ARCHIVE_PIN
+    assert pin == official.ARCHIVE_PIN
+    names = set(release.SOURCE_UPGRADES.values())
+    assert release.ANCHOR_TABLE == "operon_table_library-1.4.0-py3-none-any.whl"
+    assert release.SOURCE_UPGRADES[release.ANCHOR_TABLE] == "operon_table_library-1.4.1-py3-none-any.whl"
+    assert "operon_library-operon-seed-2.7.1-py3-none-any.whl" in names
+    assert len(names) == len(release.SOURCE_UPGRADES) == 10
+    assert all(name.startswith("operon_") for name in names | release.SOURCE_UPGRADES.keys())
+    names.update(channel.names(pin).values())
+    names.add(channel.official.tree_name(pin))
+    assets = {name: sha256(name.encode()).hexdigest() for name in names}
+    body = f"{channel.HISTORY}\n<!-- operon-set:{pin} -->"
+    previous = _release(channel.TAG, 11, assets, body=body, name="Operon 算子库 · Operator Libraries",
+                        html_url=channel.official.PAGE)
+    for item in previous["assets"]:
+        item["browser_download_url"] = channel.official.DOWNLOAD + item["name"]
+    lines = "".join(f"{digest}  {name}\n" for name, digest in sorted(assets.items()))
+    monkeypatch.setattr(official, "_ARCHIVE_BODY", sha256(body.encode()).hexdigest())
+    monkeypatch.setattr(official, "_ARCHIVE_ASSETS", sha256(lines.encode()).hexdigest())
+    anchor = chain[0]
+    assert delivery.predecessor([anchor, previous], delivery.ANCHOR) == (previous, pin)
+    digest, files = channel.read_snapshot(previous)
+    assert digest == pin and files.keys() == set(release.SOURCE_UPGRADES.values()) | set(channel.SNAPSHOTS)
+    with pytest.raises(ValueError, match="read-only"):
+        channel.current(previous)
+    with pytest.raises(ValueError, match="historical"):
+        channel.read_snapshot(dict(previous, body=body + f"\n<!-- operonsi-set:{pin} -->"))
+    with pytest.raises(ValueError, match="official package"):
+        channel.current(dict(previous, body=body.replace("operon-set", "operonsi-set")))
+    target = previous["assets"][0]
+    for key, changed in (("digest", "sha256:" + "f" * 64), ("name", TABLE_WHEEL),
+                         ("browser_download_url", "https://example.invalid/wheel")):
+        changed_asset = dict(target, **{key: changed})
+        with pytest.raises(ValueError, match="historical"):
+            channel.read_snapshot(dict(previous, assets=[changed_asset, *previous["assets"][1:]]))
+
+
+def test_cannot_reuse_historical_evidence_for_a_new_release(baseline, tmp_path):
+    folder, pin = baseline
+    previous = release._prior(folder, pin)
+    with pytest.raises(ValueError, match="read-only"):
+        release.stage(folder, pin, tmp_path / "new", maintenance_proofs=tmp_path)
+    report = dict(previous_manifest_sha256=pin, wheels=previous, make_latest=False,
+                  published=False, release_ready=True, acceptance=False, maintenance={})
+    with pytest.raises(ValueError, match="Historical maintenance"):
+        delivery.check_ready(report, folder)
+    for historical in (release.ANCHOR_PIN, release.ARCHIVE_PIN):
+        with pytest.raises(ValueError, match="read-only"):
+            delivery.check_ready(dict(report, previous_manifest_sha256=historical), folder)
+    old = release.SOURCE_UPGRADES[release.ANCHOR_TABLE]
+    with pytest.raises(ValueError, match="read-only"):
+        delivery.check_ready(dict(report, wheels={old: "a" * 64}), folder)
+    assert not (tmp_path / "new").exists()
+
+
+def test_old_and_current_packages_cannot_be_combined(baseline, tmp_path):
+    folder, pin = baseline
+    original = release._prior(folder, pin)
+    previous, out = tmp_path / "previous", tmp_path / "new"
+    previous.mkdir()
+    for name in [*original, delivery.SUMS]:
+        shutil.copyfile(folder / name, previous / name)
+    old = previous / release.SOURCE_UPGRADES[release.ANCHOR_TABLE]
+    old.write_bytes(b"unrelated bytes")
+    with pytest.raises(ValueError, match="outside the previous checksum"):
+        release.stage(previous, pin, out)
+    sums = previous / delivery.SUMS
+    sums.write_bytes(sums.read_bytes() + f"{file_sha256(old)}  {old.name}\n".encode())
+    with pytest.raises(ValueError, match="Mixed historical"):
+        release.stage(previous, file_sha256(sums), out)
+    assert not out.exists() and release._prior(folder, pin) == original
 
 
 def test_publication_only_appends_one_explicit_library_and_keeps_studio_latest():

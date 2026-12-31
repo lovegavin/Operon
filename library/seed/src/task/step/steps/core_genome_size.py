@@ -1,4 +1,4 @@
-"""Operon operator core_genome_size."""
+"""OperonSI operator core_genome_size."""
 import numpy as np
 from src.core import Form
 from src.task.step.base import Step

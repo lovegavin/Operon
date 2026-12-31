@@ -76,7 +76,7 @@ def _approx_prefix_present(
 
 class FastqAdapterScanStep(Step):
     """Count reads containing Illumina, Nextera or custom adapter prefixes."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'fastq_adapter_scan.parameters.json'
     definition = {
         'protocol_revision': '1.0',

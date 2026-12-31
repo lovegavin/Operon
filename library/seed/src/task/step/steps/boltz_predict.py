@@ -149,7 +149,7 @@ def parse_affinity(path: Path | None) -> dict:
 
 
 class BoltzPredictStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "boltz_predict.BoltzPredictStep.parameters.json"
 
     definition = {

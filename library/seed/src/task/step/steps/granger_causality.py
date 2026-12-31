@@ -19,7 +19,7 @@ _STATS = ["F", "p", "df_denom", "df_num"]
 
 
 class GrangerCausalityStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'granger_causality.GrangerCausalityStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -61,8 +61,8 @@ class GrangerCausalityStep(Step):
         feature_dim = ctx.step_params.get("feature_dim", "feature")
         cause_label = ctx.step_params["cause_label"]
         effect_label = ctx.step_params["effect_label"]
-        max_lag = int(ctx.step_params.get("max_lag", 2))
-        if max_lag < 1:
+        max_lag = ctx.step_params.get("max_lag", 2)
+        if type(max_lag) is not int or max_lag < 1:
             raise StepError("granger_causality: max_lag must be at least 1")
 
         frame = table_frame(form, time_dim, feature_dim, "granger_causality")
@@ -74,17 +74,26 @@ class GrangerCausalityStep(Step):
         valid = np.isfinite(cause) & np.isfinite(effect)
         cause = cause[valid]
         effect = effect[valid]
-        if cause.size < max_lag + 3:
+        if cause.size <= 3 * max_lag + 1:
             raise StepError("granger_causality: not enough complete observations for max_lag")
         if np.var(cause) == 0 or np.var(effect) == 0:
             raise StepError("granger_causality: both series must vary")
 
         data = np.column_stack([effect, cause])
-        with redirect_stdout(io.StringIO()):
-            results = grangercausalitytests(data, maxlag=max_lag)
+        if np.linalg.matrix_rank(data - data.mean(axis=0)) < 2:
+            raise StepError("granger_causality: collinear variables")
+        from statsmodels.tools.sm_exceptions import InfeasibleTestError
+
+        try:
+            with redirect_stdout(io.StringIO()):
+                results = grangercausalitytests(data, maxlag=max_lag)
+        except (ValueError, InfeasibleTestError, np.linalg.LinAlgError) as exc:
+            raise StepError(f"granger_causality: {exc}") from exc
         rows = []
         for lag in range(1, max_lag + 1):
             f_stat, p_value, df_denom, df_num = results[lag][0]["ssr_ftest"]
+            if not np.isfinite([f_stat, p_value, df_denom, df_num]).all():
+                raise StepError("granger_causality: statistic is undefined")
             rows.append([float(f_stat), float(p_value), float(df_denom), float(df_num)])
         labels = {
             "lag": {str(lag): lag - 1 for lag in range(1, max_lag + 1)},
@@ -95,7 +104,7 @@ class GrangerCausalityStep(Step):
             ["lag", "statistic"],
             labels,
             {"method": "Granger causality (SSR F-test)", "cause": cause_label,
-             "effect": effect_label, "max_lag": max_lag, "n": int(cause.size)},
+             "effect": effect_label, "max_lag": max_lag, "n": int(cause.size)}, dtype=np.float64,
         )
         ctx[ctx.step_params.get("output", self.name)] = out
         self._export = {

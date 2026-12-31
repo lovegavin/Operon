@@ -166,7 +166,7 @@ def run_replicate(
             "proteinmpnn_noise_robustness: device must be 'cpu' or 'cuda'"
         )
     python = str(params.get("python_executable") or "") or environment_python("proteinmpnn") or sys.executable
-    out_dir = Path(tempfile.mkdtemp(prefix="operon-mpnn-noise-"))
+    out_dir = Path(tempfile.mkdtemp(prefix="operonsi-mpnn-noise-"))
     command = [
         python,
         str(runner),
@@ -231,7 +231,7 @@ def run_replicate(
 class ProteinmpnnNoiseRobustnessStep(Step):
     """ProteinMPNN sequence recovery under increasing backbone noise."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
 
     parameters_file = (
         "proteinmpnn_noise_robustness."
@@ -292,7 +292,7 @@ class ProteinmpnnNoiseRobustnessStep(Step):
         ).expanduser()
         repo = Path(
             str(params.get("proteinmpnn_path", "")).strip()
-            or os.environ.get("OPERON_PROTEINMPNN_PATH", "")
+            or os.environ.get("OPERONSI_PROTEINMPNN_PATH", "")
         ).expanduser()
         weights_text = str(params.get("weights_path", "")).strip()
         chain = str(params.get("chains", "")).strip()
@@ -314,7 +314,7 @@ class ProteinmpnnNoiseRobustnessStep(Step):
         if not repo.is_dir():
             raise StepError(
                 f"proteinmpnn_noise_robustness: proteinmpnn_path '{repo}' is not "
-                "a directory (set OPERON_PROTEINMPNN_PATH or the "
+                "a directory (set OPERONSI_PROTEINMPNN_PATH or the "
                 "proteinmpnn_path parameter)"
             )
         runner = repo / "protein_mpnn_run.py"
@@ -353,7 +353,7 @@ class ProteinmpnnNoiseRobustnessStep(Step):
         seed = int(params.get("seed") or 0)
         rng = np.random.default_rng(seed)
         rows: list[tuple[float, ...]] = []
-        with tempfile.TemporaryDirectory(prefix="operon-noise-") as folder:
+        with tempfile.TemporaryDirectory(prefix="operonsi-noise-") as folder:
             root = Path(folder)
             for sigma in levels:
                 for replicate in range(replicates):

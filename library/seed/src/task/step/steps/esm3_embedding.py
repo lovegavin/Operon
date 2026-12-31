@@ -73,7 +73,7 @@ def encode_batch(model, sequences: list[str], device: str) -> list[np.ndarray]:
 
 
 class Esm3EmbeddingStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "esm3_embedding.Esm3EmbeddingStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

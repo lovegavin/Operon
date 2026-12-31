@@ -8,11 +8,10 @@ import time
 
 import pytest
 
-from operon.accounts import Accounts
-from operon.analysis import _encode
-from operon.analysis_delegation import compute_usage
-from operon.root_state import root_fingerprint
-from operon.serve import create_gateway
+from operonsi.accounts import Accounts
+from operonsi.analysis import _encode
+from operonsi.root_state import root_fingerprint
+from operonsi.serve import create_gateway
 from test_analysis_http_mcp import gateway
 from test_codex_https_access_live import peer
 from test_codex_mcp_live import CSV, _codex, _payload, _read_groups, native_client
@@ -42,7 +41,7 @@ def test_codex_delegates_one_plan_and_collects_after_reconnecting(
     accounts = Accounts(peer / "data", peer / "secrets")
     accounts.create("chief", "owner")
     accounts.create("worker", password="Worker-Test-12345")
-    app = create_gateway(peer, accept_capsules=True)
+    app = create_gateway(peer)
     methods, plans = [], []
 
     @app.middleware("http")
@@ -69,7 +68,6 @@ def test_codex_delegates_one_plan_and_collects_after_reconnecting(
 
     tls = peer / "data/tls"
     clients = tmp_path_factory.mktemp("clients")
-    limits = dict(max_runs=1, max_running=1, step_budget=3, max_plan_bytes=4194304)
     with socket.socket() as sock, ExitStack() as live:
         sock.bind(("127.0.0.1", 0))
         origin = f"https://127.0.0.1:{sock.getsockname()[1]}"
@@ -78,14 +76,12 @@ def test_codex_delegates_one_plan_and_collects_after_reconnecting(
         cli("remote", "add", "--name", "lab", "--target", origin)
         pin = cli("remote", "connect", "lab")["root_id"]
         assert pin == root_fingerprint(peer) != root_fingerprint(tmp_path)
-        accounts.set_compute_grant("worker", pin, granted=True, actor="chief")
         binding = accounts.compute_binding("worker", pin)
-        accounts.set_compute_limits("worker", pin, actor="chief", binding=binding, limits=limits)
         cli("logout")
         cli("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")
         signed = cli("remote", "login", "lab", "--username", "worker", "--expected-root-id", pin,
                      "--expected-service-address", origin + "/", "--password-stdin", stdin="Worker-Test-12345\n")
-        assert signed["analysis_submission"] and signed["cost"] == 0 and signed["quota"]["limits"] == limits
+        assert signed["analysis_submission"] and "quota" not in signed
         target = dict(target="lab", expected_root_id=pin, expected_account="worker")
         identity = dict(name="lab", root_id=pin, account="worker")
         monkeypatch.delenv("SSL_CERT_FILE")
@@ -103,7 +99,7 @@ def test_codex_delegates_one_plan_and_collects_after_reconnecting(
             assert preview["revision"] == rev and not preview["sent"] and preview["target"] is None
             review = _ask(call, "review", capsule=cap, **target)
             assert review["target"] == identity and review["analysis_submission"] and not review["sent"]
-            assert review["steps"] == 3 and review["cost"] == 0 and review["quota"]["limits"] == limits
+            assert review["steps"] == 3 and "quota" not in review
             assert review["plan_bytes"] == preview["plan_bytes"] == plan.stat().st_size
             approved = dict(target, capsule=cap, request_id="transfer-1", confirmation=review["confirmation"])
             _ask(call, "delegate", **dict(approved, confirmation="0" * 64), error="confirmation_required")
@@ -136,15 +132,9 @@ def test_codex_delegates_one_plan_and_collects_after_reconnecting(
             retry = _ask(call, "delegate", **approved)
             assert retry == dict(selected, state="succeeded")
             assert _ask(call, "collect", run=run, **target) == received
-            _ask(call, "delegate", **dict(approved, request_id="transfer-2"), error="quota_exceeded")
-            usage = compute_usage(accounts, pin, "worker")["usage"]
-            assert usage["accepted_runs"] == 1 and usage["recorded_steps"] == 3
+            assert len(result["steps"]) == 3
             assert plans == [digest] and methods.count("fetch") == 2 and methods.count("submit") == 1
-            before = list(methods)
-            accounts.set_compute_grant("worker", pin, granted=False, actor="chief")
-            _ask(call, "delegate", **approved, error="permission_denied")
-            _ask(call, "collect", run=run, **target, error="permission_denied")
-            assert methods == before and _ask(call, "result", capsule=cap, run=run) == result
+            assert _ask(call, "result", capsule=cap, run=run) == result
         ended = cli("remote", "logout", "lab", "--expected-root-id", pin, "--expected-account", "worker",
                     "--expected-expires-at", signed["expires_at"])
         assert ended["remote_revoked"] and ended["local_removed"]
@@ -165,5 +155,5 @@ def test_codex_delegates_one_plan_and_collects_after_reconnecting(
         scope=SCOPE, root=root_fingerprint(tmp_path), peer=pin, capsule=cap, revision=rev, run=run,
         plan_sha256=digest, record_sha256=hashlib.sha256(local_record.read_bytes()).hexdigest(),
         result_sha256=result["result_sha256"], reviewed_steps=review["steps"], sent_during_review=review["sent"],
-        submitted=receipt["state"], collected=states, retry=retry["state"], methods=methods, usage=usage,
-        cost=review["cost"], recovered=resumed["pending_runs"], steps=steps, revoked=ended["remote_revoked"])))
+        submitted=receipt["state"], collected=states, retry=retry["state"], methods=methods,
+        recovered=resumed["pending_runs"], steps=steps, revoked=ended["remote_revoked"])))

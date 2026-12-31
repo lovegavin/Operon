@@ -30,7 +30,7 @@ _LABELS = (
 class FastqAdapterTrimStep(Step):
     """Trim a 3' adapter with an exact (no-indel) leftmost match."""
 
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'fastq_adapter_trim.parameters.json'
     definition = {
         'protocol_revision': '1.0',

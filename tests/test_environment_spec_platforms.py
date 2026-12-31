@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-SPEC = Path(__file__).resolve().parents[1] / "library" / "seed" / "operon" / "environments.json"
+SPEC = Path(__file__).resolve().parents[1] / "library" / "seed" / "operonsi" / "environments.json"
 
 LINUX_ONLY = {
     "cuda-cudart",

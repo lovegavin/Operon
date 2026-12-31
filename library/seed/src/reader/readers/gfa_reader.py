@@ -11,7 +11,7 @@ from src.reader.readers._table_common import table_form
 
 
 class GfaReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """GFA segment reader; links and paths are ignored."""
     parameters_file = 'gfa_reader.GfaReader.parameters.json'
     definition = {

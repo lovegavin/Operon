@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "PWM scan of a CTCF motif on human chr22",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/pwm_scan_chr22",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/pwm_scan_chr22",
     "nodes": [
       {
         "id": "counts",
@@ -58,7 +58,7 @@
         "id": "pwm_from_counts_1",
         "kind": "operator",
         "operator": "pwm_from_counts",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "pwm_from_counts",
         "position": {
@@ -79,7 +79,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -104,7 +104,7 @@
         "id": "pwm_information_3",
         "kind": "operator",
         "operator": "pwm_information",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "pwm_information",
         "position": {
@@ -124,7 +124,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -149,7 +149,7 @@
         "id": "pwm_scan_5",
         "kind": "operator",
         "operator": "pwm_scan",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "pwm_scan",
         "position": {
@@ -173,7 +173,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

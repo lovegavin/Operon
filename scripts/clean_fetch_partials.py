@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-DEST = Path("D:/OperonAssets")
+DEST = Path("D:/OperonSIAssets")
 STATE = DEST / ".fetch-state.json"
 BIG = {
     "uniref30_2302.tar.gz",

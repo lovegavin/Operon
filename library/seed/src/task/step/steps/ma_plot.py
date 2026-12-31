@@ -38,7 +38,7 @@ from src.task.step.steps._plot_helpers import save_figure, setup_style, figure_r
 
 class MaPlotStep(Step):
     """Draw an MA plot."""
-    provider = 'operon-plots'
+    provider = 'operonsi-plots'
     parameters_file = 'ma_plot.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -114,7 +114,8 @@ class MaPlotStep(Step):
                     f"Available: {form.dims}"
                 )
 
-        feat_axis = form.dims.index(dim)
+        if dim == stat_dim:
+            raise StepError("ma_plot: expected distinct axes")
         stat_axis = form.dims.index(stat_dim)
         stat_labels = form.labels.get(stat_dim, {})
         for lbl, name in (
@@ -151,6 +152,8 @@ class MaPlotStep(Step):
         with np.errstate(invalid="ignore", divide="ignore"):
             a = np.log2((mean_a + mean_b) / 2.0 + 1.0)
 
+        if ((p < 0) | (p > 1)).any():
+            raise StepError("ma_plot: invalid probability")
         valid = (
             np.isfinite(a)
             & np.isfinite(lfc)
@@ -195,7 +198,7 @@ class MaPlotStep(Step):
 
         annotated_labels: list[str] = []
         if label_top > 0:
-            order = np.argsort(p_v)
+            order = np.argsort(p_v, kind="stable")
             top_idx = order[:label_top]
             for i in top_idx:
                 ax.annotate(

@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from operon.contracts.base import ContractError, sha256_hex
-from operon.contracts.run_plan import EnvironmentRequirement, TargetSpec
-from operon.environment_store import EnvironmentStore
-from operon.environment_store.locks import resolve_groups
+from operonsi.contracts.base import ContractError, sha256_hex
+from operonsi.contracts.run_plan import EnvironmentRequirement, TargetSpec
+from operonsi.environment_store import EnvironmentStore
+from operonsi.environment_store.locks import resolve_groups
 
 
 def requirement(version='1'):
@@ -82,14 +82,14 @@ def test_explicit_deep_audit_detects_cache_mutation_and_missing_manifest_never_r
 
 
 def test_archive_recipe_lock_is_not_assumed(tmp_path):
-    from operon.environment_store.builders import LockedArchiveBuilder
+    from operonsi.environment_store.builders import LockedArchiveBuilder
     with pytest.raises(ContractError):
         LockedArchiveBuilder([], []).resolve(requirement())
 
 
 def test_inventory_preserves_bytes_modes_and_detects_changes(tmp_path):
     import hashlib
-    from operon.environment_store.verification import inventory, verify_inventory
+    from operonsi.environment_store.verification import inventory, verify_inventory
     folder = tmp_path / 'nested'; folder.mkdir()
     file = folder / 'content.bin'; file.write_bytes(b'\x00synthetic\xff')
     expected = {'nested/content.bin': {'kind': 'file', 'size': 11,
@@ -102,7 +102,7 @@ def test_inventory_preserves_bytes_modes_and_detects_changes(tmp_path):
 
 
 def test_inventory_still_rejects_external_symlink(tmp_path):
-    from operon.environment_store.verification import inventory
+    from operonsi.environment_store.verification import inventory
     root = tmp_path / 'root'; root.mkdir()
     outside = tmp_path / 'outside'; outside.write_text('outside')
     try:
@@ -115,8 +115,8 @@ def test_inventory_still_rejects_external_symlink(tmp_path):
 
 @pytest.mark.skipif(__import__('os').name != 'nt', reason='Windows handle boundary')
 def test_windows_inventory_checks_opened_handle_before_reading(tmp_path):
-    from operon.bytecode import io_path
-    from operon.environment_store.verification import _windows_inventory_digest
+    from operonsi.bytecode import io_path
+    from operonsi.environment_store.verification import _windows_inventory_digest
     root = tmp_path / 'root'; root.mkdir()
     outside = tmp_path / 'outside.bin'; outside.write_bytes(b'outside')
     with pytest.raises(ContractError, match='escapes'):
@@ -126,8 +126,8 @@ def test_windows_inventory_checks_opened_handle_before_reading(tmp_path):
 @pytest.mark.skipif(__import__('os').name != 'nt', reason='Windows long handle paths')
 def test_windows_inventory_long_unicode_paths_keep_exact_manifest(tmp_path):
     import hashlib
-    from operon.bytecode import io_path
-    from operon.environment_store.verification import inventory
+    from operonsi.bytecode import io_path
+    from operonsi.environment_store.verification import inventory
     nested = tmp_path
     while len(str(nested)) < 600:
         nested /= 'unicode-\u6570\u636e-' + 'x' * 30
@@ -141,7 +141,7 @@ def test_windows_inventory_long_unicode_paths_keep_exact_manifest(tmp_path):
 
 def test_probe_timeout_keeps_phase_and_command_diagnostics():
     import sys
-    from operon.environment_store.builders import probe
+    from operonsi.environment_store.builders import probe
     runtime = Path(sys.executable)
     with pytest.raises(TimeoutError) as error:
         probe(runtime.parent, (runtime.name, '-I', '-c',

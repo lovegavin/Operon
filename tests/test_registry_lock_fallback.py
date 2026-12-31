@@ -4,13 +4,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from operon import registry
+from operonsi import registry
 
 
 def test_build_still_writes_when_file_locking_is_unavailable(tmp_path, monkeypatch):
     root = tmp_path / 'seed'
     (root / 'src' / 'reader' / 'readers').mkdir(parents=True)
-    (root / 'operon').mkdir(parents=True)
+    (root / 'operonsi').mkdir(parents=True)
     (root / 'src' / 'web').mkdir(parents=True)
 
     monkeypatch.setattr(registry, 'source_root', lambda explicit=None: root)
@@ -25,7 +25,7 @@ def test_build_still_writes_when_file_locking_is_unavailable(tmp_path, monkeypat
     monkeypatch.setattr(registry, 'package_manifest', lambda descriptors, previous, root: {
         'protocol_version': 1, 'packages': [{'name': 'tiny', 'version': '0.0.1'}],
     })
-    monkeypatch.setattr('operon_sdk.protocol.catalog_entry',
+    monkeypatch.setattr('operonsi_sdk.protocol.catalog_entry',
                         lambda descriptor: {'id': descriptor['id']})
     monkeypatch.setattr(registry, 'build_routes', lambda root, catalog, previous, routes: (
         {'schema_version': 1, 'routes': []}, []))

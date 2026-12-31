@@ -9,12 +9,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon import analysis, nodes
-from operon.accounts import Accounts
-from operon.analysis import AnalysisError
-from operon.analysis_delegation import Inbox, Outbox
-from operon.analysis_queue import LocalQueue, work_once
-from operon.capsules import interpreter, python_runtime
+from operonsi import analysis, nodes
+from operonsi.accounts import Accounts
+from operonsi.analysis import AnalysisError
+from operonsi.analysis_delegation import Inbox, Outbox
+from operonsi.analysis_queue import LocalQueue, work_once
+from operonsi.capsules import interpreter, python_runtime
 from runtime_assets import install, prepare
 
 
@@ -249,9 +249,6 @@ def test_delegated_progress_and_verified_result_match(local, monkeypatch, tmp_pa
     install(accounts.data_root)
     token = accounts.issue_remote_session('worker')['session_token']
     accounts.create('owner', 'owner')
-    accounts.set_compute_grant('worker', 'root-b', granted=True, actor='owner')
-    accounts.set_compute_limits('worker', 'root-b', actor='owner', binding=accounts.compute_binding('worker', 'root-b'),
-                                limits=dict(max_plan_bytes=4194304, max_runs=4, max_running=1, step_budget=12))
     peer, out = Inbox(accounts, 'root-b', token), Outbox(ws)
     scheduler = Scheduler(monkeypatch)
     run = out.prepare(capsule, peer.target)

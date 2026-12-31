@@ -39,7 +39,7 @@ class _PlsRegressor(BaseEstimator, RegressorMixin):
 
 
 class PlsRegressionStep(_RegressionBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'pls_regression.PlsRegressionStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

@@ -4,7 +4,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 $output = if ($OutputDirectory) {
     if ([System.IO.Path]::IsPathRooted($OutputDirectory)) { [System.IO.Path]::GetFullPath($OutputDirectory) }
     else { [System.IO.Path]::GetFullPath((Join-Path $repo $OutputDirectory)) }
-} else { Join-Path $repo 'dist\Operon Studio' }
+} else { Join-Path $repo 'dist\OperonSI Studio' }
 if (-not $env:DOTNET_CLI_HOME) { $env:DOTNET_CLI_HOME = Join-Path $repo '.local\dotnet' }
 if (-not $env:NUGET_PACKAGES) { $env:NUGET_PACKAGES = Join-Path $repo '.local\nuget' }
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
@@ -18,14 +18,14 @@ if (-not $SkipFrontend) {
     } finally { Pop-Location }
 }
 [string[]]$restoreOptions = if ($NoRestore) { @('--no-restore') } else { @() }
-& dotnet publish (Join-Path $repo 'desktop\OperonStudio.csproj') -c Release -o $output @restoreOptions
+& dotnet publish (Join-Path $repo 'desktop\OperonSIStudio.csproj') -c Release -o $output @restoreOptions
 if ($LASTEXITCODE -ne 0) { throw 'Desktop build failed' }
 $frontendOutput = Join-Path $output 'frontend'
 New-Item -ItemType Directory -Path $frontendOutput -Force | Out-Null
 Get-ChildItem -LiteralPath (Join-Path $repo 'frontend\dist') | Copy-Item -Destination $frontendOutput -Recurse -Force
 # Preserve a locally configured Python/backend path on subsequent rebuilds.
-$config = Join-Path $output 'operon-desktop.json'
+$config = Join-Path $output 'operonsi-desktop.json'
 if (-not (Test-Path -LiteralPath $config)) {
-    Copy-Item -LiteralPath (Join-Path $repo 'desktop\operon-desktop.json') -Destination $config
+    Copy-Item -LiteralPath (Join-Path $repo 'desktop\operonsi-desktop.json') -Destination $config
 }
-Write-Output (Join-Path $output 'Operon Studio.exe')
+Write-Output (Join-Path $output 'OperonSI Studio.exe')

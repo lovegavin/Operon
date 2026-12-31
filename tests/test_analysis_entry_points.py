@@ -6,8 +6,8 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from operon import analysis, mcp_server, root_inventory
-from operon.accounts import Accounts
+from operonsi import analysis, mcp_server, root_inventory
+from operonsi.accounts import Accounts
 from runtime_assets import install, supply_portable
 from test_analysis_http_mcp import gateway
 from test_analysis_queue import snapshot
@@ -177,7 +177,7 @@ def test_codex_uses_the_hinted_tool_without_opening_a_run(gateway, tmp_path, rec
     limited = cli('mcp-token', 'issue', '--account', 'alice', '--scope', 'root.targets')
     admin.post('/api/mcp-service', json={'key_id': limited['key_id']}).raise_for_status()
     cli('mcp-token', 'revoke', key_id)
-    with _codex(limited['mcp_config']['mcpServers']['operon'], tmp_path / '仅位置', family='root') as (tools, call):
+    with _codex(limited['mcp_config']['mcpServers']['operonsi'], tmp_path / '仅位置', family='root') as (tools, call):
         assert set(tools) == {'root__targets'}
         restricted = _local(_payload(call('targets')))
         assert 'analysis_history' not in restricted and restricted['next_action'] is None

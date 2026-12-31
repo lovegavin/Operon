@@ -129,7 +129,7 @@ def run_openmm(
 
 
 class StructureOpenmmEnergyStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_openmm_energy.StructureOpenmmEnergyStep.parameters.json"
 
     definition = {

@@ -17,6 +17,7 @@ pytestmark = pytest.mark.skipif(shutil.which("Rscript") is None, reason="Rscript
 
 MOOD_X = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 MOOD_Y = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
+MOOD_PLAIN = [v + 0.5 for v in MOOD_Y]
 VAR_X = [1, 2, 3, 4, 5, 6]
 VAR_Y = [2, 4, 6, 8, 10, 12]
 MOMENT_X = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30]
@@ -66,12 +67,15 @@ def _join(values):
 
 
 R_CODE = f"""
-suppressMessages(library(moments))
 m <- stats::mood.test({_join(MOOD_X)}, {_join(MOOD_Y)})
 cat(sprintf("MOOD %.17g %.17g\\n", m$statistic, m$p.value))
+plain <- stats::mood.test({_join(MOOD_X)}, {_join(MOOD_PLAIN)})
+cat(sprintf("MOOD_PLAIN %.17g %.17g\\n", plain$statistic, plain$p.value))
 v <- stats::var.test({_join(VAR_X)}, {_join(VAR_Y)})
 cat(sprintf("VAR %.17g %.17g %.17g %.17g %.17g %.17g\\n", v$statistic, v$parameter[1], v$parameter[2],
             v$p.value, v$conf.int[1], v$conf.int[2]))
+"""
+MOMENT_CODE = f"""
 a <- moments::agostino.test({_join(MOMENT_X)})
 cat(sprintf("AGOSTINO %.17g %.17g %.17g\\n", a$statistic["skew"], a$statistic["z"], a$p.value))
 b <- moments::anscombe.test({_join(MOMENT_X)})
@@ -79,8 +83,8 @@ cat(sprintf("ANSCOMBE %.17g %.17g %.17g\\n", b$statistic["kurt"], b$statistic["z
 """
 
 
-def _oracle():
-    result = subprocess.run(["Rscript", "-e", R_CODE], capture_output=True, text=True,
+def _oracle(code=R_CODE):
+    result = subprocess.run(["Rscript", "--vanilla", "-e", code], capture_output=True, text=True,
                             check=True, timeout=180)
     values = {}
     for line in result.stdout.splitlines():
@@ -90,12 +94,23 @@ def _oracle():
     return values
 
 
-def test_scale_variance_and_moment_tests_match_r():
+def test_scale_variance_match_r(record_property):
     oracle = _oracle()
 
     mood = _run(MoodMedianStep(), _pair_forms(MOOD_X, MOOD_Y), {"group_label": "group", "output": "out"})
-    assert mood.data[0, 0] == pytest.approx(oracle["MOOD"][0], abs=1e-5)
-    assert mood.data[0, 1] == pytest.approx(oracle["MOOD"][1], abs=1e-6)
+    from scipy.stats import mood as reference
+    import json
+
+    expected = reference(MOOD_X, MOOD_Y)
+    np.testing.assert_allclose(mood.data[0, :2], expected, rtol=8e-8)
+    # The R comparison remains visible when the tie variance differs. See
+    # test_source_classical_tables.py for enumeration on the public observations.
+    observed = mood.data[0, :2].astype(float)
+    tied = np.abs(observed - oracle["MOOD"])
+    record_property("mood_tied_r", json.dumps(dict(expected=oracle["MOOD"], observed=observed.tolist(),
+                    error=tied.tolist(), discrepancy=bool(np.any(tied > [1e-5, 1e-6])))))
+    plain = _run(MoodMedianStep(), _pair_forms(MOOD_X, MOOD_PLAIN), {"group_label": "group", "output": "out"})
+    np.testing.assert_allclose(plain.data[0, :2], oracle["MOOD_PLAIN"], rtol=8e-8)
 
     var = _run(VarTestStep(), _pair_forms(VAR_X, VAR_Y), {"group_label": "group", "output": "out"})
     assert var.data[0, 0] == pytest.approx(oracle["VAR"][0], rel=1e-5)
@@ -105,6 +120,13 @@ def test_scale_variance_and_moment_tests_match_r():
     assert var.data[0, 4] == pytest.approx(oracle["VAR"][4], rel=1e-4)
     assert var.data[0, 5] == pytest.approx(oracle["VAR"][5], rel=1e-4)
 
+
+def test_moment_tests_match_r():
+    if subprocess.run(["Rscript", "--vanilla", "-e",
+                       'quit(status=if (requireNamespace("moments", quietly=TRUE)) 0 else 1)'],
+                      timeout=30).returncode:
+        pytest.skip("R package moments is required")
+    oracle = _oracle(MOMENT_CODE)
     agostino = _run(AgostinoTestStep(), [_series(MOMENT_X)])
     assert agostino.data[0, 0] == pytest.approx(oracle["AGOSTINO"][0], rel=1e-6)
     assert agostino.data[0, 1] == pytest.approx(oracle["AGOSTINO"][1], rel=1e-6)

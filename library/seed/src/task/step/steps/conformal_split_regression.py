@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-import math
-
 import numpy as np
 
-from src.core.errors import StepError
-from src.core.forms.form import Form
 from src.task.step.base import Step
 
-from ._b82_common import column, row_names, table
+from ._b82_common import split_scores, table
 
 
 class ConformalSplitRegressionStep(Step):
@@ -24,32 +20,14 @@ class ConformalSplitRegressionStep(Step):
 
     def run(self, ctx, inputs):
         params = ctx.step_params
-        alpha = float(params.get("alpha", 0.1))
-        if not 0.0 < alpha < 1.0:
-            raise StepError("alpha must be in (0, 1)")
-        form = inputs[0]
-        y = column(form, 0)
-        pred = column(form, 1)
-        phase = column(form, 2)
-        cal = phase == 0
-        test = ~cal
-        if int(cal.sum()) < 2 or int(test.sum()) < 1:
-            raise StepError("need at least two calibration and one test row")
-        residuals = np.abs(y[cal] - pred[cal])
-        n = int(cal.sum())
-        level = math.ceil((n + 1) * (1.0 - alpha)) / n
-        level = min(1.0, max(0.0, level))
-        q = float(np.quantile(residuals, level, method="higher"))
-        names = row_names(form)
+        names, y, pred, test, q = split_scores(inputs[0], params, binary=False)
         rows = []
         entry = []
-        covered = 0
         for idx in np.flatnonzero(test):
             low = float(pred[idx] - q)
             high = float(pred[idx] + q)
-            hit = 1.0 if low <= y[idx] <= high else 0.0
-            covered += int(hit)
-            entry.append(names[idx] if idx < len(names) else str(idx))
+            hit = float(abs(y[idx] - pred[idx]) <= q)
+            entry.append(names[idx])
             rows.append([float(y[idx]), float(pred[idx]), low, high, high - low, hit])
         ctx[str(params.get("output", "output"))] = table(
             entry, rows, ["y_true", "y_pred", "lower", "upper", "width", "covered"]

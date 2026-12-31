@@ -20,8 +20,8 @@ import json
 import re
 from pathlib import Path
 
-DEFAULT_WORKSPACE = Path("D:/Operon Studio/Operon/workspace")
-DEFAULT_REGISTRY = Path("D:/Operon Studio/Operon/current/library/registry.json")
+DEFAULT_WORKSPACE = Path("D:/OperonSI Studio/OperonSI/workspace")
+DEFAULT_REGISTRY = Path("D:/OperonSI Studio/OperonSI/current/library/registry.json")
 TASK_RE = re.compile(r"^T\d{2}")
 
 

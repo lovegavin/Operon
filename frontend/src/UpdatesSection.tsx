@@ -10,7 +10,7 @@ const LABELS: Record<string, string> = {
   up_to_date: '已是最新版本。',
   update_available: '发现新版本。',
   ready: '更新已下载，可以安装。',
-  disabled: '更新检查已关闭（OPERON_UPDATES=off）。',
+  disabled: '更新检查已关闭（OPERONSI_UPDATES=off）。',
   offline: '无法连接 GitHub。',
   no_release: '仓库还没有发布版本。',
   unsupported_platform: '该版本没有当前平台的安装包。',
@@ -99,7 +99,7 @@ export function UpdatesSection() {
     {notice ? <p className="operator-install-note" role="status">{notice}</p> : null}
     {error ? <p className="operator-install-error" role="alert">{error}</p> : null}
     <p className="operator-install-note">
-      {t('更新只从 github.com/lovegavin/Operon 的正式发布下载，并校验 SHA-256 后再安装；安装器会保留当前工作区。')}
+      {t('更新只从 github.com/lovegavin/OperonSI 的正式发布下载，并校验 SHA-256 后再安装；安装器会保留当前工作区。')}
     </p>
   </div>;
 }

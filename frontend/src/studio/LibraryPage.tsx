@@ -190,7 +190,7 @@ export function LibraryPage() {
           <div className="sc-inline"><input value={source} onChange={event => setSource(event.target.value)} placeholder="例如 /home/me/operators" />
             <button className="sc-btn" onClick={() => loadBrowse(source || '~')}>浏览</button></div>
         </label>
-        <label className="sc-field"><span>包名</span><input value={name} onChange={event => setName(event.target.value)} placeholder="operon-example" /></label>
+        <label className="sc-field"><span>包名</span><input value={name} onChange={event => setName(event.target.value)} placeholder="operonsi-example" /></label>
         <label className="sc-field"><span>版本</span><input value={version} onChange={event => setVersion(event.target.value)} placeholder="1.0.0" /></label>
         <label className="sc-field"><span>单算子（可选）</span><input value={operator} onChange={event => setOperator(event.target.value)} placeholder="只打包一个算子时填算子名" /></label>
         <label className="sc-field"><span>输出目录（可选）</span><input value={output} onChange={event => setOutput(event.target.value)} placeholder="默认库缓存" /></label>

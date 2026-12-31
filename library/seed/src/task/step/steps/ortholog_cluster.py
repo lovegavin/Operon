@@ -1,4 +1,4 @@
-"""Operon operator ortholog_cluster."""
+"""OperonSI operator ortholog_cluster."""
 import numpy as np
 from src.core import Form
 from src.task.step.base import Step

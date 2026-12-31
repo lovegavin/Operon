@@ -6,9 +6,9 @@ import os
 import pytest
 
 from csv_workflow import check_run, cross_system, csv_text, frozen_replay, three_interfaces
-from operon import analysis
-from operon.capsules import validation
-from operon.libraries import install_library
+from operonsi import analysis
+from operonsi.capsules import validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_similarity_library as library
 from test_analysis_surfaces import analysts, provisioned
@@ -37,7 +37,7 @@ def test_similarity_frozen_after_uninstall(workspace, tmp_path, record_property)
     terms = ("similarity", "Pearson", "info.missing_code", "相似", "sample_matrix")
     record_property("similarity_graph", frozen_replay(
         workspace, tmp_path, library, graph, raw, graph, _check(graph, "pearson_tiny"),
-        terms, "OPERON_SIMILARITY_EXPORT"))
+        terms, "OPERONSI_SIMILARITY_EXPORT"))
 
 
 def test_missing_values_are_preserved(workspace, tmp_path, record_property):
@@ -89,8 +89,8 @@ def test_similarity_interfaces(analysts, official, tmp_path, record_property):
         analysts, official, tmp_path, library, graph, raw, _check(graph, "spearman_labels")))
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_SIMILARITY_PEER"), reason="Requires a pinned opposite-system export")
+@pytest.mark.skipif(not os.getenv("OPERONSI_SIMILARITY_PEER"), reason="Requires a pinned opposite-system export")
 def test_similarity_peer(tmp_path, record_property):
     graph, raw = graph_and_inputs("pearson_tiny")
     record_property("similarity_peer", cross_system(
-        tmp_path, "OPERON_SIMILARITY_PEER", library, graph, raw, _check(graph, "pearson_tiny")))
+        tmp_path, "OPERONSI_SIMILARITY_PEER", library, graph, raw, _check(graph, "pearson_tiny")))

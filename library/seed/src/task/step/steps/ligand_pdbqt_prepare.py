@@ -262,7 +262,7 @@ def _export_summary(form) -> dict:
     }
 
 class LigandPdbqtPrepareStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "ligand_pdbqt_prepare.LigandPdbqtPrepareStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

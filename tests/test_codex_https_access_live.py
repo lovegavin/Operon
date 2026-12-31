@@ -7,9 +7,9 @@ import socket
 
 import pytest
 
-from operon.accounts import Accounts
-from operon.root_maintenance import tls_rotate
-from operon.root_state import root_fingerprint
+from operonsi.accounts import Accounts
+from operonsi.root_maintenance import tls_rotate
+from operonsi.root_state import root_fingerprint
 from src.web.v0 import create_app
 from test_analysis_http_mcp import gateway
 from test_codex_mcp_live import _codex, _payload, native_client

@@ -11,7 +11,7 @@ from ._stats21_common import design_matrix, table_frame
 
 
 class OrdinalLogisticStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Proportional-odds ordinal regression via statsmodels OrderedModel."""
     parameters_file = 'ordinal_logistic.OrdinalLogisticStep.parameters.json'
     definition = {
@@ -58,6 +58,8 @@ class OrdinalLogisticStep(Step):
         response_label = ctx.step_params["response_label"]
         predictors = list(ctx.step_params["predictors"])
         categorical = list(ctx.step_params.get("categorical", []))
+        if response_label in predictors:
+            raise StepError(f"{self.name}: response cannot also be a predictor")
         missing = [name for name in categorical if name not in predictors]
         if missing:
             raise StepError(
@@ -85,11 +87,13 @@ class OrdinalLogisticStep(Step):
         if len(frame) < 5:
             raise StepError("ordinal_logistic: fewer than five complete rows")
 
-        raw = [str(value) for value in frame[response_label].tolist()]
-        levels = sorted(set(raw))
+        # Numeric ordering determines the cumulative likelihood and the cut points.
+        raw = frame[response_label].tolist()
+        ordered = sorted(set(raw))
+        levels = [str(value) for value in ordered]
         if len(levels) < 2:
             raise StepError("ordinal_logistic: response needs at least two levels")
-        mapping = {value: i for i, value in enumerate(levels)}
+        mapping = {value: i for i, value in enumerate(ordered)}
         y = np.asarray([mapping[value] for value in raw], dtype=np.int64)
         x_full, names_full = design_matrix(
             frame, predictors, categorical, "ordinal_logistic"
@@ -106,21 +110,30 @@ class OrdinalLogisticStep(Step):
             raise StepError("ordinal_logistic: no predictor columns remain")
 
         distr_name = ctx.step_params.get("distr", "logit")
-        maxiter = int(ctx.step_params.get("maxiter", 200))
+        if distr_name not in ("logit", "probit"):
+            raise StepError(f"{self.name}: distr must be logit or probit")
+        terms = names + [f"threshold_{i}" for i in range(1, len(levels))]
+        if len(terms) != len(set(terms)) or len(terms) >= len(y):
+            raise StepError(f"{self.name}: need distinct terms and positive residual degrees of freedom")
+        maxiter = ctx.step_params.get("maxiter", 200)
+        if type(maxiter) is not int or maxiter < 20:
+            raise StepError(f"{self.name}: maxiter must be an integer of at least 20")
         try:
             result = OrderedModel(y, x, distr=distr_name).fit(
-                method="bfgs", maxiter=maxiter, disp=False
+                method="bfgs", maxiter=maxiter, disp=False, gtol=1e-7
             )
         except Exception as exc:  # statsmodels raises several optimizer errors
             raise StepError(f"ordinal_logistic: fit failed: {exc}") from exc
 
+        if not result.mle_retvals["converged"]:
+            raise StepError(f"{self.name}: ordinal likelihood did not converge")
         params = np.asarray(result.params, dtype=np.float64)
         bse = np.asarray(result.bse, dtype=np.float64)
         pvalues = np.asarray(result.pvalues, dtype=np.float64)
         conf = np.asarray(result.conf_int(), dtype=np.float64)
         n_terms = x.shape[1]
         n_thresholds = len(params) - n_terms
-        if n_thresholds < 1:
+        if n_thresholds != len(levels) - 1:
             raise StepError("ordinal_logistic: unexpected parameter vector length")
 
         # OrderedModel stores the first cut point directly and later cut
@@ -128,6 +141,12 @@ class OrdinalLogisticStep(Step):
         thresholds = np.asarray(
             result.model.transform_threshold_params(params)[1:-1], dtype=np.float64
         )
+        boundaries = np.r_[-np.inf, thresholds, np.inf]
+        score = x @ params[:n_terms]
+        if np.all((score > boundaries[y]) & (score < boundaries[y + 1])):
+            raise StepError(f"{self.name}: complete separation of response classes")
+        if not np.isfinite(bse).all() or np.any(bse <= 0):
+            raise StepError(f"{self.name}: cannot estimate parameter standard errors")
         raw_thresholds = params[-n_thresholds:]
         cov = np.asarray(result.cov_params(), dtype=np.float64)
         gamma_cov = cov[-n_thresholds:, -n_thresholds:]
@@ -137,7 +156,6 @@ class OrdinalLogisticStep(Step):
             jac[j, 1 : j + 1] = np.exp(raw_thresholds[1 : j + 1])
         threshold_se = np.sqrt(np.maximum(np.diag(jac @ gamma_cov @ jac.T), 0.0))
 
-        terms = names + [f"threshold_{i + 1}" for i in range(n_thresholds)]
         rows = []
         for i in range(n_terms):
             se = bse[i]
@@ -168,8 +186,10 @@ class OrdinalLogisticStep(Step):
                     value + zcrit * se,
                 ]
             )
-        block = np.asarray(rows, dtype=np.float32)
-        ctx[ctx.step_params.get("output", self.name)] = Form(
+        block = np.asarray(rows, dtype=np.float64)
+        if not np.isfinite(block).all() or not np.isfinite([result.llf, result.aic]).all():
+            raise StepError(f"{self.name}: nonfinite coefficient statistics")
+        output = Form(
             data=block,
             dims=["term", "statistic"],
             labels={
@@ -193,6 +213,8 @@ class OrdinalLogisticStep(Step):
                 "thresholds": [float(value) for value in thresholds],
             },
         )
+        output.validate()
+        ctx[ctx.step_params.get("output", self.name)] = output
         self._export_data = {
             "n": int(len(y)),
             "n_levels": len(levels),

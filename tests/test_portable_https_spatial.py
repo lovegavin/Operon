@@ -15,8 +15,8 @@ import time
 import httpx
 import pytest
 
-from operon.analysis import _digest
-from operon.capsules import exchange, frozen, interpreter
+from operonsi.analysis import _digest
+from operonsi.capsules import exchange, frozen, interpreter
 from runtime_assets import install, supply_portable
 from test_analysis_exchange_flow import analysis_cli
 from test_codex_https_portable_transfer_live import _execute
@@ -62,6 +62,10 @@ DOCUMENTED_PLAN_BY_RELEASE = {
     ("2.5.0", "1.2.0", False): "68e24ca62bdc8fd21de0c8857f18d1b04084a7d94500b4b9e37dc2dddb7504b1",
     ("2.5.0", "1.2.0", True): "810a62688cb53870f8c4313c28f8e0b1ef5dba77b26116950de66c963c65fa96",
 }
+CURRENT_DOCUMENTED_PLAN = {
+    ("2.7.1", "1.4.1", False): "7f84c9cfbb36aa262b3751d13fa4652c8e650f86370631d82094c3b918f8ba18",
+    ("2.7.1", "1.4.1", True): "b4083cab8209b758a378511f65fba21413c02c1bb853ec7a94742a3cf1135859",
+}
 RESULT_SHA256 = "d370ea163f6aec1cb6a7399bbb749f7c643eb1f787967b82868f5b4a01eb72f1"
 WRITER_RESULT_SHA256 = "45f8a0e76f666127e63ecebaee3b471905cda591cd908c78d94b4bbc3ef95db9"
 FILE_RESULT_SHA256 = "6060bf33f1317ade7b84385e2f7c4f7499c4467f9adec11f39d71f93b1748ad0"
@@ -99,16 +103,25 @@ def _reference(folder, *, prior_documented=False):
     document = json.loads(plan)
     graph, _, operators = frozen.inspect_history(
         document, check_operators=lambda ops: interpreter.check_trusted(ops, history=True))
-    seed, = {version for library, version, _ in operators if library == "operon-seed"}
-    spatial, = {version for library, version, _ in operators if library == "operon-spatial"}
+    releases = {(library, version) for library, version, _ in operators}
+    assert len(releases) == 2
+    names = dict(releases)
     writer = studio["entry"] == "writer"
-    if _description_digests(document, operators):
+    documented = _description_digests(document, operators)
+    if names.keys() == {"operonsi-seed", "operonsi-spatial"}:
+        assert documented and not prior_documented
+        seed, spatial = names["operonsi-seed"], names["operonsi-spatial"]
+        plans = CURRENT_DOCUMENTED_PLAN
+    else:
+        assert names.keys() == {"operon-seed", "operon-spatial"}
+        seed, spatial = names["operon-seed"], names["operon-spatial"]
         plans = PRIOR_DOCUMENTED_PLAN if prior_documented else DOCUMENTED_PLAN_BY_RELEASE
+    if documented:
         expected_plan = plans[seed, spatial, writer]
     else:
         expected_plan = (WRITER_PLAN_BY_RELEASE if writer else PLAN_BY_RELEASE)[seed, spatial]
     archived = frozen.historical(document, graph, operators)
-    file_only = {("2.5.0", "1.2.0"), ("2.6.0", "1.3.0"), ("2.7.0", "1.4.0")}
+    file_only = {("2.5.0", "1.2.0"), ("2.6.0", "1.3.0"), ("2.7.0", "1.4.0"), ("2.7.1", "1.4.1")}
     if archived:
         assert (seed, spatial) not in file_only
         expected_result = WRITER_RESULT_SHA256 if writer else RESULT_SHA256
@@ -352,11 +365,11 @@ def _verify_run(source, peer, web, local, incoming, reference, run, ref_path):
     assert exported["capsule_id"] == cap and exported["run_id"] == run
     assert exported["revision"] == reference["revision"]
     plan = (local / "capsules" / cap / "plan.json").read_bytes()
-    assert exported["files"].keys() == {"plan.json", "record.json"}
-    for name, expected in (("plan.json", plan), ("record.json", data)):
-        file = exported["files"][name]
-        assert file["content"].encode("utf-8") == expected
-        assert file["bytes"] == len(expected) and file["sha256"] == sha256(expected).hexdigest()
+    assert exported["files"].keys() == {exchange.NAME, "record.json"}
+    assert exported["files"][exchange.NAME] == exchange.attachment(plan)
+    file = exported["files"]["record.json"]
+    assert file["content"].encode("utf-8") == data
+    assert file["bytes"] == len(data) and file["sha256"] == sha256(data).hexdigest()
     compared = source.call("analysis", "compare", "--capsule", cap, "--run", run,
                            "--reference-stdin", stdin=ref_path.read_text(encoding="utf-8"))
     assert compared["reference_run_id"] == ref_path.stem and compared["run_id"] == run
@@ -375,18 +388,18 @@ def _verify_run(source, peer, web, local, incoming, reference, run, ref_path):
                 file_sha256=row["file_sha256"], comparison=compared)
 
 
-@pytest.mark.skipif(sys.platform != "linux" or not os.getenv("OPERON_TEST_SPATIAL_DIR"),
+@pytest.mark.skipif(sys.platform != "linux" or not os.getenv("OPERONSI_TEST_SPATIAL_DIR"),
                     reason="Linux portable archive and exported spatial Studio run required")
 def test_portable_https_spatial(record_property):
-    _https_spatial(Path(os.environ["OPERON_TEST_SPATIAL_DIR"]), record_property, portable=True)
+    _https_spatial(Path(os.environ["OPERONSI_TEST_SPATIAL_DIR"]), record_property, portable=True)
 
 
-@pytest.mark.skipif(sys.platform != "linux" or not os.getenv("OPERON_TEST_SOURCE_SPATIAL_DIR"),
+@pytest.mark.skipif(sys.platform != "linux" or not os.getenv("OPERONSI_TEST_SOURCE_SPATIAL_DIR"),
                     reason="Requires Linux source Studio downloads")
 def test_source_https_spatial(record_property, monkeypatch):
-    monkeypatch.delenv("OPERON_TEST_INITIATOR_ARCHIVE", raising=False)
-    monkeypatch.delenv("OPERON_TEST_INITIATOR_SHA256", raising=False)
-    _https_spatial(Path(os.environ["OPERON_TEST_SOURCE_SPATIAL_DIR"]), record_property, portable=False)
+    monkeypatch.delenv("OPERONSI_TEST_INITIATOR_ARCHIVE", raising=False)
+    monkeypatch.delenv("OPERONSI_TEST_INITIATOR_SHA256", raising=False)
+    _https_spatial(Path(os.environ["OPERONSI_TEST_SOURCE_SPATIAL_DIR"]), record_property, portable=False)
 
 
 def _https_spatial(path, record_property, *, portable):
@@ -395,10 +408,10 @@ def _https_spatial(path, record_property, *, portable):
     cap = reference["capsule_id"]
     original = path / (reference["run_id"] + ".json")
     if portable:
-        assert studio["package"]["archive_sha256"] == os.environ["OPERON_TEST_INITIATOR_SHA256"]
+        assert studio["package"]["archive_sha256"] == os.environ["OPERONSI_TEST_INITIATOR_SHA256"]
     else:
         assert studio["package"]["mode"] == "source"
-    with TemporaryDirectory(prefix="operon-https-") as scratch:
+    with TemporaryDirectory(prefix="operonsi-https-") as scratch:
         steps = len(reference["steps"])
         with _pair(Path(scratch), studio["build"], record_property, steps=steps, portable=portable) as pair:
             source, peer, web, roots, limits = pair
@@ -459,6 +472,6 @@ def _https_spatial(path, record_property, *, portable):
                     runs=runs, operators_installed=len(operators), signed_out=True, cleaned=True,
                     elapsed_seconds=round(time.monotonic() - started, 3))
     record_property(source.proof["mode"] + "_https_spatial", json.dumps(evidence, ensure_ascii=False))
-    if portable and (output := os.getenv("OPERON_TEST_SPATIAL_PROOF")):
+    if portable and (output := os.getenv("OPERONSI_TEST_SPATIAL_PROOF")):
         with Path(output).open("x", encoding="utf-8") as handle:
             json.dump(evidence, handle, ensure_ascii=False, indent=2)

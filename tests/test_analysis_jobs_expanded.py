@@ -5,10 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon import analysis, analysis_delegation, analysis_queue, mcp_server, root_remote
-from operon.accounts import Accounts
-from operon.analysis_delegation import Outbox
-from operon.analysis_queue import work_once
+from operonsi import analysis, analysis_delegation, analysis_queue, mcp_server, root_remote
+from operonsi.accounts import Accounts
+from operonsi.analysis_delegation import Outbox
+from operonsi.analysis_queue import work_once
 from test_analysis_delegation import pair
 from test_analysis_placement import Scheduler
 from test_analysis_queue import build, local, snapshot
@@ -94,7 +94,7 @@ def test_expanded_live_progress_cancellation_and_reuse(local, monkeypatch):
     assert live['state'] == 'started' and live['compute_node'] == 'roomy'
     assert live['progress']['completed'] == live['completed'] == 0
     assert live['progress']['operator'] == {
-        'library_id': 'tables', 'library_version': '1.4.1', 'operator_id': 'table.group'}
+        'library_id': 'tables', 'library_version': '1.4.2', 'operator_id': 'table.group'}
     cancelled, = queue.jobs(expanded=True)['jobs']
     assert cancelled['state'] == 'cancelled' and cancelled['completed'] == 1
     assert 'progress' not in cancelled
@@ -239,14 +239,13 @@ def test_outgoing_name_only_from_unique_current_https_metadata(transport, tmp_pa
     adapter, peer, request, _ = transport
     accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
     key = accounts.issue_mcp_key('alice')['key']
-    profile = json.loads(adapter.profile_path('lab').read_text(encoding='utf-8'))
+    profile = json.loads(adapter.profile_path('lab').read_bytes())['connections']['lab']
     target = {k: request['target'][k] for k in ('root_id', 'account')}
 
     def forbidden(*args, **kwargs):
         pytest.fail('an offline label must not touch private sessions, upgrade profiles or connect')
 
     monkeypatch.setattr(root_remote._LoginStorage, 'read', forbidden)
-    monkeypatch.setattr(root_remote.RemoteAdapter, '_upgrade', forbidden)
     monkeypatch.setattr(root_remote, '_https_exchange', forbidden)
 
     def job_target():

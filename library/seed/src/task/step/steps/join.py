@@ -52,7 +52,7 @@ from src.task.step.steps._microbiome import estimate
 
 class JoinStep(Step):
     """Join two forms along a shared dim by label."""
-    provider = 'operon-microbiome'
+    provider = 'operonsi-microbiome'
     parameters_file = 'join.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -143,14 +143,9 @@ class JoinStep(Step):
         data_feature_labels = data_form.labels[data_other_dim]
         meta_feature_labels = meta_form.labels[meta_other_dim]
 
-        # Row alignment.
+        common = sorted(data_row_labels, key=data_row_labels.get)
         if how == "inner":
-            common = [
-                l for l in data_row_labels
-                if l in meta_row_labels
-            ]
-        else:  # left
-            common = list(data_row_labels.keys())
+            common = [label for label in common if label in meta_row_labels]
         if not common:
             raise StepError(
                 f"join: no common row labels on '{dim}'"
@@ -158,7 +153,7 @@ class JoinStep(Step):
 
         # Column selection.
         if columns == "all":
-            selected_cols = list(meta_feature_labels.keys())
+            selected_cols = sorted(meta_feature_labels, key=meta_feature_labels.get)
         elif isinstance(columns, list):
             if not columns:
                 raise StepError(
@@ -203,14 +198,8 @@ class JoinStep(Step):
         n_out_feat = n_data_feat + n_attach
 
         out_data = np.full(
-            (n_common, n_out_feat), np.nan, dtype=np.float32
+            (n_common, n_out_feat), np.nan, dtype=np.float64
         )
-
-        data_fill = data_form.info.get("missing_code", np.nan)
-        if not (isinstance(data_fill, float) and np.isnan(data_fill)):
-            data_fill_val = float(data_fill)
-        else:
-            data_fill_val = np.nan
 
         for i, l in enumerate(common):
             if l in data_row_labels:
@@ -255,7 +244,7 @@ class JoinStep(Step):
         out_info.pop("ploidy", None)
         out_info.pop("alphabet", None)
         if new_encoders:
-            out_info["encoders"] = {data_other_dim: new_encoders}
+            out_info["encoders"] = {**out_info.get("encoders", {}), data_other_dim: new_encoders}
 
         ctx[out_name] = Form(
             data=out_data,

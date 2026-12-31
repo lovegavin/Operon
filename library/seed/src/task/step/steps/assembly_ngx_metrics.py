@@ -14,7 +14,7 @@ from ._assembly_utils import contig_records
 
 class AssemblyNgxMetricsStep(Step):
     id = "assembly_ngx_metrics"
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "assembly_ngx_metrics.parameters.json"
     definition = {
         'protocol_revision': '1.0',
@@ -27,7 +27,7 @@ class AssemblyNgxMetricsStep(Step):
         "kind": "operator",
         "title": "Assembly NGx and auN metrics",
         "description": "Compute NGx/NAx thresholds, N50/L50 and area-under-the-Nx-curve metrics for a genome assembly.",
-        "provider": "operon-core",
+        "provider": "operonsi-core",
         "category": "Genome",
         "icon": "Ruler",
         "resources": {

@@ -2,8 +2,8 @@
 
 import pytest
 
-from operon import analysis
-from operon.capsules import interpreter
+from operonsi import analysis
+from operonsi.capsules import interpreter
 
 
 @pytest.mark.parametrize("mutation", ["step", "legacy", "runtime", "alternate"])

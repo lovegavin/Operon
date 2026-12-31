@@ -5,7 +5,7 @@ from ._ml_common import _RegressionBase
 
 
 class BayesianRidgeRegressorStep(_RegressionBase):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'bayesian_ridge_regressor.BayesianRidgeRegressorStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 import os
 
-from operon.paths import data_dir, secrets_dir
+from operonsi.paths import data_dir, secrets_dir
 from pathlib import Path
 from typing import Any
 
-PRODUCT_NAME = "operon"
-from operon.version import PRODUCT as PRODUCT_VERSION
+PRODUCT_NAME = "operonsi"
+from operonsi.version import PRODUCT as PRODUCT_VERSION
 BOOTSTRAP_SCHEMA = "bootstrap/1"
 STATUS_SCHEMA = "status/1"
 
@@ -18,13 +18,13 @@ STATUS_SCHEMA = "status/1"
 def build_number() -> int:
     """The monotonic build integer, or 0 before the first release build."""
     try:
-        from operon.version import build_int
+        from operonsi.version import build_int
 
         return int(build_int())
     except Exception:  # pragma: no cover - defensive
         pass
     try:
-        from operon import build_info
+        from operonsi import build_info
 
         info = build_info.info()
     except Exception:  # pragma: no cover - defensive
@@ -42,7 +42,7 @@ def build_number() -> int:
 def root_id(root: Path) -> str | None:
     """Read the persistent root id without creating one."""
     try:
-        from operon import root_state
+        from operonsi import root_state
 
         value = root_state.read_root_id(root)
     except Exception:  # pragma: no cover - defensive
@@ -55,12 +55,7 @@ def product() -> dict[str, Any]:
 
 
 def mode(root: Path) -> str:
-    """``local`` unless the root carries a remote profile."""
-    try:
-        if (data_dir(root) / "root" / "remotes").is_dir():
-            return "external"
-    except OSError:  # pragma: no cover - defensive
-        pass
+    """Personal HTTPS connections never change the serving root's mode."""
     return "local"
 
 
@@ -98,7 +93,6 @@ def host_state(root: Path) -> dict[str, Any]:
         "state": "running" if alive else "stopped",
         "pid": int(pid) if alive and str(pid).isdigit() else (pid if alive else None),
         "since": document.get("started_at"),
-        "root": document.get("root"),
     }
 
 
@@ -124,21 +118,21 @@ def counts(root: Path) -> dict[str, int]:
     data = data_dir(root)
     accounts = 0
     try:
-        from operon.accounts import Accounts
+        from operonsi.accounts import Accounts
 
         accounts = len(Accounts(data, secrets_dir(root)).list())
     except Exception:  # pragma: no cover - defensive
         accounts = 0
     receipts = 0
     try:
-        from operon.receipts import ReceiptStore
+        from operonsi.receipts import ReceiptStore
 
         receipts = len(ReceiptStore(data).list())
     except Exception:  # pragma: no cover - defensive
         receipts = 0
     libraries = 0
     try:
-        from operon.libraries.installer import list_libraries
+        from operonsi.libraries.installer import list_libraries
 
         libraries = len(list_libraries(data))
     except Exception:  # pragma: no cover - defensive
@@ -189,7 +183,7 @@ def status_document(
 def bootstrap_required(root: Path) -> bool:
     """True when the root has no usable administrator yet."""
     try:
-        from operon.accounts import Accounts
+        from operonsi.accounts import Accounts
 
         document = Accounts(data_dir(root), secrets_dir(root)).list()
     except Exception:  # pragma: no cover - defensive

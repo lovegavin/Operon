@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from operon.capsules import frozen, interpreter, validation
-from operon.libraries import install_library
+from operonsi.capsules import frozen, interpreter, validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_similarity_library as library
 from scripts.build_operator_runtime import runtime_declaration
@@ -25,7 +25,7 @@ def similarity_root(official_library, tmp_path):
 
 
 def canvas(case):
-    return csv_canvas("operon-similarity", 1, "similarity.sample_matrix", fixture(NAME, case)[1], "metric",
+    return csv_canvas("operonsi-similarity", 1, "similarity.sample_matrix", fixture(NAME, case)[1], "metric",
                       graph_and_inputs(case)[1]["plane"])
 
 
@@ -34,7 +34,7 @@ def canvas(case):
 def test_similarity_csv(similarity_root, live_studio, case, tmp_path, record_property):
     seen = live_studio[0].get(timeout=65)
     assert "csv" in seen, seen
-    assert seen["catalog"] == [["operon-similarity", "1.0.0", "similarity.sample_matrix"]]
+    assert seen["catalog"] == [["operonsi-similarity", "1.0.0", "similarity.sample_matrix"]]
     for lang, text, options in [("zh", "选择相似度", ["Pearson 相关", "Spearman 秩相关", "余弦相似度"]),
                                 ("en", "similarity", ["Pearson correlation", "Spearman rank correlation",
                                                       "Cosine similarity"])]:

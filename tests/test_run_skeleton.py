@@ -5,10 +5,10 @@ import json
 
 import pytest
 
-from operon import analysis
-from operon.accounts import Accounts
-from operon.analysis_queue import LocalQueue, work_once
-from operon.capsules.frozen import verify
+from operonsi import analysis
+from operonsi.accounts import Accounts
+from operonsi.analysis_queue import LocalQueue, work_once
+from operonsi.capsules.frozen import verify
 
 
 @pytest.fixture

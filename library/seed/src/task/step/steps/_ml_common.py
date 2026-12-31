@@ -79,7 +79,7 @@ class _MLBase(Step):
 
         sample_labels = features.labels[sample_dim]
         label_sample_labels = labels_form.labels[sample_dim]
-        common = [s for s in sample_labels if s in label_sample_labels]
+        common = sorted(sample_labels.keys() & label_sample_labels.keys(), key=sample_labels.get)
         if len(common) < 8:
             raise StepError(
                 f"{self.name}: only {len(common)} shared samples"
@@ -97,9 +97,8 @@ class _MLBase(Step):
         feature_labels = features.labels[feature_dim]
         n_features = X.shape[1]
 
-        col_mean = np.nanmean(X, axis=0)
-        col_mean = np.where(np.isfinite(col_mean), col_mean, 0.0)
-        X = np.where(np.isfinite(X), X, col_mean)
+        if np.isinf(X).any() or np.isinf(y_raw).any():
+            raise StepError(f"{self.name}: infinite measurements are not missing values")
 
         encoders = labels_form.info.get("encoders", {}).get(label_dim, {})
         target_enc = encoders.get(target_label)
@@ -177,6 +176,7 @@ class _MLBase(Step):
                 KFold, StratifiedKFold, cross_val_score,
                 train_test_split,
             )
+            from sklearn.impute import SimpleImputer
             from sklearn.pipeline import Pipeline
             from sklearn.preprocessing import StandardScaler
         except ImportError as exc:
@@ -208,10 +208,11 @@ class _MLBase(Step):
 
         def build_pipeline():
             model = self._build_model(ctx.step_params, random_state)
+            # Fit imputation separately in the training set and in every CV training fold.
+            stages = [("imputer", SimpleImputer(strategy="mean", keep_empty_features=True))]
             if scale:
-                return Pipeline([("scaler", StandardScaler()),
-                                 ("model", model)])
-            return Pipeline([("model", model)])
+                stages.append(("scaler", StandardScaler()))
+            return Pipeline([*stages, ("model", model)])
 
         pipe = build_pipeline()
         pipe.fit(X_tr, y_tr)
@@ -266,11 +267,13 @@ class _MLBase(Step):
         try:
             cv_scores = cross_val_score(
                 build_pipeline(), X_tr, y_tr, cv=cv_splitter,
-                scoring=scoring,
+                scoring=scoring, error_score="raise",
             )
+            if not np.isfinite(cv_scores).all():
+                raise StepError(f"{self.name}: nonfinite cross-validation score")
             cv_scores = [float(s) for s in cv_scores]
-        except Exception:
-            cv_scores = []
+        except ValueError as exc:
+            raise StepError(f"{self.name}: cross-validation failed: {exc}") from exc
 
         final_model = pipe.named_steps["model"]
         importance = np.zeros(n_features, dtype=np.float64)

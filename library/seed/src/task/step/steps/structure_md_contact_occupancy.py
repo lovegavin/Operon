@@ -78,7 +78,7 @@ def contact_table(
 
 
 class StructureMdContactOccupancyStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "structure_md_contact_occupancy.StructureMdContactOccupancyStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

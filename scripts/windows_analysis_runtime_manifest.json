@@ -1,6 +1,6 @@
 {
-  "format": "operon-windows-analysis-runtime/1",
-  "source": "Operon 1.0.0 Windows bundled-runtime pins: seed core requirements closure, present best-effort optional packages, and root CLI/Studio HTTP+MCP runtime dependencies, resolved against the pinned CPython 3.12 Windows build source",
+  "format": "operonsi-windows-analysis-runtime/1",
+  "source": "OperonSI 1.0.0 Windows bundled-runtime pins: seed core requirements closure, present best-effort optional packages, and root CLI/Studio HTTP+MCP runtime dependencies, resolved against the pinned CPython 3.12 Windows build source",
   "distributions": [
     {
       "name": "anndata",

@@ -27,7 +27,7 @@ def test_stalled_shutdown_reports_threads_only_until_backend_finishes(monkeypatc
     finished = threading.Event()
     report_stalled_shutdown(finished, delay=0)
     assert len(calls) == 1 and calls[0]['all_threads']
-    assert '[Operon shutdown]' in capsys.readouterr().err
+    assert '[OperonSI shutdown]' in capsys.readouterr().err
     finished.set()
     report_stalled_shutdown(finished, delay=0)
     assert len(calls) == 1 and not capsys.readouterr().err
@@ -48,7 +48,7 @@ def test_backend_shutdown_cancels_dependency_preparation(tmp_path, phase):
         # child. The production cancellation/ownership path stays unchanged.
         # A blocked single file catches both non-cancellable loops and designs
         # that only check cancellation between files.
-        import operon.bytecode
+        import operonsi.bytecode
         compiler = tmp_path / 'slow_compiler.py'
         release = tmp_path / 'release-compiler'
         compiler.write_text(f'''
@@ -61,13 +61,13 @@ def _blocked_compile(*args, **kwargs):
         _time.sleep(.02)
     return _original_compile(*args, **kwargs)
 _compiler.compile = _blocked_compile
-''' + Path(operon.bytecode.__file__).read_text(encoding='utf-8'), encoding='utf-8')
+''' + Path(operonsi.bytecode.__file__).read_text(encoding='utf-8'), encoding='utf-8')
         target = tmp_path / 'synthetic-dependency'
         target.mkdir()
         (target / 'value.py').write_text('VALUE = 42\n', encoding='utf-8')
-        setup = f'''import runpy, operon.bytecode
-operon.bytecode.precompile = runpy.run_path({str(compiler)!r})['precompile']'''
-        operation = f'operon.bytecode.precompile({str(target)!r})'
+        setup = f'''import runpy, operonsi.bytecode
+operonsi.bytecode.precompile = runpy.run_path({str(compiler)!r})['precompile']'''
+        operation = f'operonsi.bytecode.precompile({str(target)!r})'
     else:
         setup = ''
         operation = f'run_process([sys.executable, "-c", {parent_code!r}, {child_code!r}, {str(pid_file)!r}])'
@@ -75,9 +75,9 @@ operon.bytecode.precompile = runpy.run_path({str(compiler)!r})['precompile']'''
     bootstrap.write_text(f'''
 import sys
 sys.path.insert(0, {str(ROOT)!r})
-from operon.dependencies import DependencySession
-from operon.plugins import run_process
-import operon.install_targets
+from operonsi.dependencies import DependencySession
+from operonsi.plugins import run_process
+import operonsi.install_targets
 {setup}
 _sync = DependencySession.sync
 def _sync_without_environment_bridge(self, state):
@@ -90,14 +90,14 @@ DependencySession._inspect = lambda self, state, entries: {{
 def repair(manager, state, entries):
     {operation}
     return state
-operon.install_targets.repair_entries = repair
+operonsi.install_targets.repair_entries = repair
 from scripts.desktop_server import main
 main()
 ''', encoding='utf-8')
-    environment = dict(os.environ, OPERON_DEPENDENCY_SCOPE='esm_embedding',
-                       OPERON_RUNTIME_CONFIG=str(tmp_path / 'runtime.json'),
-                       OPERON_ADMISSION_DIR=str(tmp_path / 'admission'), PYTHONUTF8='1',
-                       OPERON_ROOT=str(tmp_path / 'operon-root'))
+    environment = dict(os.environ, OPERONSI_DEPENDENCY_SCOPE='esm_embedding',
+                       OPERONSI_RUNTIME_CONFIG=str(tmp_path / 'runtime.json'),
+                       OPERONSI_ADMISSION_DIR=str(tmp_path / 'admission'), PYTHONUTF8='1',
+                       OPERONSI_ROOT=str(tmp_path / 'operonsi-root'))
     log_path = tmp_path / 'shutdown.log'
     with log_path.open('w', encoding='utf-8') as log:
         process = subprocess.Popen([sys.executable, '-u', str(bootstrap), '--workspace',
@@ -111,7 +111,7 @@ main()
             while not url and time.monotonic() < deadline:
                 assert process.poll() is None, log_path.read_text(encoding='utf-8')
                 for line in log_path.read_text(encoding='utf-8').splitlines():
-                    if line.startswith('OPERON_READY '):
+                    if line.startswith('OPERONSI_READY '):
                         ready = json.loads(line.split(' ', 1)[1])
                         url, ui_token = ready['url'], ready.get('uiToken')
                 if not url:
@@ -220,7 +220,7 @@ def test_desktop_server_owns_port_and_exits_with_host(tmp_path, exit_mode):
              "--port", str(occupied.getsockname()[1]), "--wait-for-host"],
             cwd=tmp_path, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
             text=True, encoding="utf-8",
-            env=dict(os.environ, PYTHONIOENCODING="utf-8", OPERON_ROOT=str(tmp_path / "operon-root")),
+            env=dict(os.environ, PYTHONIOENCODING="utf-8", OPERONSI_ROOT=str(tmp_path / "operonsi-root")),
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
         def collect():
@@ -238,8 +238,8 @@ def test_desktop_server_owns_port_and_exits_with_host(tmp_path, exit_mode):
                 except queue.Empty:
                     assert process.poll() is None, (tmp_path / "server.log").read_text(encoding="utf-8")
                     continue
-                if line.startswith("OPERON_READY "):
-                    ready = json.loads(line.removeprefix("OPERON_READY "))
+                if line.startswith("OPERONSI_READY "):
+                    ready = json.loads(line.removeprefix("OPERONSI_READY "))
                     url, ui_token = ready["url"], ready.get("uiToken")
                     break
             assert url and not url.endswith(":" + str(occupied.getsockname()[1]))

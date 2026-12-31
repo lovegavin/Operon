@@ -6,13 +6,13 @@ from pathlib import Path
 import numpy as np
 
 from src.core import Form, ReaderError
-from src.core.numeric import compact_numeric
 from src.reader.base import Reader
+from src.reader.readers._array_values import numeric_matrix, require_axes
 from src.reader.readers._labels import unique_labels
 
 
 class ZarrReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """Read a two-dimensional numeric Zarr array or group member."""
     parameters_file = 'zarr_reader.ZarrReader.parameters.json'
     definition = {
@@ -48,45 +48,48 @@ class ZarrReader(Reader):
 
 
     def read(self, path: Path, dims: list, labels: dict, **args) -> Form:
-        if len(dims) != 2:
-            raise ReaderError(f"Zarr reader requires exactly two dims, got {dims}")
+        require_axes(dims, "Zarr")
+        key = args.get("array")
+        if key is not None and not isinstance(key, str):
+            raise ReaderError("Zarr reader: array must be a string")
         try:
             import zarr
         except ImportError as exc:
             raise ReaderError("Zarr reader: zarr is required") from exc
         try:
             obj = zarr.open(str(path), mode="r")
-        except Exception as exc:
-            raise ReaderError(f"Zarr reader: cannot open {path}: {exc}") from exc
-        key = args.get("array")
-        if hasattr(obj, "shape"):
-            array = obj
-        else:
-            keys = list(obj.array_keys())
-            if key is None:
-                if len(keys) != 1:
-                    raise ReaderError(
-                        f"Zarr reader: group has {len(keys)} arrays; pass 'array' to choose one"
-                    )
-                key = keys[0]
-            if key not in keys:
-                raise ReaderError(f"Zarr reader: array {key!r} not found in {keys}")
-            array = obj[key]
-        try:
-            data = np.asarray(array[:], dtype=np.float64)
+            if hasattr(obj, "shape"):
+                if key not in (None, "", "/"):
+                    raise ReaderError(f"Zarr reader: array {key!r} not found at root")
+                array = obj
+            else:
+                if key is None:
+                    keys = list(obj.array_keys())
+                    if len(keys) != 1:
+                        raise ReaderError(
+                            f"Zarr reader: group has {len(keys)} arrays; pass 'array' to choose one"
+                        )
+                    key = keys[0]
+                try:
+                    array = obj[key]
+                except KeyError as exc:
+                    raise ReaderError(f"Zarr reader: array {key!r} not found") from exc
+                if not hasattr(array, "shape"):
+                    raise ReaderError(f"Zarr reader: array {key!r} not found")
+            data = numeric_matrix(np.asarray(array[:]), "Zarr")
+        except ReaderError:
+            raise
         except Exception as exc:
             raise ReaderError(f"Zarr reader: cannot read array: {exc}") from exc
-        if data.ndim != 2:
-            raise ReaderError(f"Zarr reader: expected a 2D array, got shape {data.shape}")
-        row_values = list(array.attrs.get("rows", range(data.shape[0])))
-        col_values = list(array.attrs.get("columns", range(data.shape[1])))
-        final = {
-            dims[0]: unique_labels([str(v) for v in row_values], dims[0], "Zarr"),
-            dims[1]: unique_labels([str(v) for v in col_values], dims[1], "Zarr"),
-        }
-        if len(final[dims[0]]) != data.shape[0] or len(final[dims[1]]) != data.shape[1]:
-            raise ReaderError("Zarr reader: row/column labels do not match the array shape")
+        final = {}
+        for axis, field, size in zip(dims, ("rows", "columns"), data.shape, strict=True):
+            values = array.attrs[field] if field in array.attrs else list(range(size))
+            if (not isinstance(values, list) or len(values) != size
+                    or any(not isinstance(v, (int, float, str)) or not str(v).strip()
+                           or (isinstance(v, float) and not np.isfinite(v)) for v in values)):
+                raise ReaderError("Zarr reader: row/column labels do not match the array shape")
+            final[axis] = unique_labels(values, axis, "Zarr")
         return Form(
-            data=compact_numeric(data), dims=list(dims), labels=final,
+            data=data, dims=list(dims), labels=final,
             info={"format": "Zarr", "missing_code": np.nan, "array": key or "/"},
         )

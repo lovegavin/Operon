@@ -36,7 +36,7 @@ def align_modules(module_form, feature_dim: str, features: list[str]) -> np.ndar
 class ModuleEigengenesStep(Step):
     """Compute one eigengene per co-expression module."""
 
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "module_eigengenes.parameters.json"
 
     definition = {

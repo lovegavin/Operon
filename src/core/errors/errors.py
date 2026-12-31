@@ -4,8 +4,8 @@
 from __future__ import annotations
 
 
-class OperonError(Exception):
-    """Base class for all Operon errors."""
+class OperonSIError(Exception):
+    """Base class for all OperonSI errors."""
 
     def __str__(self) -> str:
         if len(self.args) > 1:
@@ -13,21 +13,21 @@ class OperonError(Exception):
         return super().__str__()
 
 
-class ValidationError(OperonError):
+class ValidationError(OperonSIError):
     """A Form fails its structural check."""
 
 
-class ReaderError(OperonError):
+class ReaderError(OperonSIError):
     """A reader cannot parse the file or the spec."""
 
 
-class ManifestError(OperonError):
+class ManifestError(OperonSIError):
     """The task manifest is malformed."""
 
 
-class ContextError(OperonError):
+class ContextError(OperonSIError):
     """A form referenced in the context is missing."""
 
 
-class StepError(OperonError):
+class StepError(OperonSIError):
     """A step fails its input or execution check."""

@@ -30,7 +30,7 @@ def field_values(form, field_dim: str, field_name: str):
 
 
 class GoIcProfileStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "go_ic_profile.parameters.json"
     definition = {
         'protocol_revision': '1.0',

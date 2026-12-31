@@ -12,7 +12,7 @@ from ._stats21_common import numeric_column, table_frame
 
 
 class RankTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'rank_test.RankTestStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -58,20 +58,22 @@ class RankTestStep(Step):
         n = values.size
         if n < 2:
             raise StepError("rank_test: need at least two finite observations")
+        if np.all(values == values[0]):
+            raise StepError("rank_test: values have zero variance")
         pairs = 0
         for index in range(n - 1):
             pairs += int(np.count_nonzero(values[index + 1:] > values[index]))
         mean = n * (n - 1) / 4.0
         variance = n * (n - 1) * (2 * n + 5) / 72.0
         z = (pairs - mean) / np.sqrt(variance)
-        p_value = float(2.0 * min(stats.norm.cdf(z), 1.0 - stats.norm.cdf(z)))
+        p_value = float(2.0 * stats.norm.sf(abs(z)))
         ctx[out_name] = make_form(
             np.asarray([[z, pairs, mean, variance, p_value, n]], dtype=np.float64),
             ["test", "value"],
             {"test": {"rank_test": 0},
              "value": {"statistic": 0, "P": 1, "expected": 2, "variance": 3,
                        "p_value": 4, "n": 5}},
-            {"method": "rank_test", "alternative": "two.sided"},
+            {"method": "rank_test", "alternative": "two.sided"}, dtype=np.float64,
         )
         self._export = {"statistic": float(z), "P": pairs, "expected": mean,
                         "variance": variance, "p_value": p_value, "n": n}

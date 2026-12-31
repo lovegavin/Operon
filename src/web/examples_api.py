@@ -9,7 +9,7 @@ from __future__ import annotations
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-from operon.examples.service import (
+from operonsi.examples.service import (
     ExampleError, get_example, list_examples, open_example,
     verify_example, verify_examples,
 )

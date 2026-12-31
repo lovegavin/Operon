@@ -13,7 +13,7 @@ from ._tests39_common import select_groups
 
 
 class HotellingT2Step(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'hotelling_t2.HotellingT2Step.parameters.json'
     definition = {
         'protocol_revision': '1.0',

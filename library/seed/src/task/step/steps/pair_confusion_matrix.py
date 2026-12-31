@@ -11,7 +11,7 @@ from ._cluster_agreement import paired_labels
 
 
 class PairConfusionMatrixStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Pair-count confusion matrix behind Rand-type agreement scores."""
     parameters_file = 'pair_confusion_matrix.PairConfusionMatrixStep.parameters.json'
     definition = {
@@ -77,16 +77,16 @@ class PairConfusionMatrixStep(Step):
             )
         matrix = pair_confusion_matrix(left, right)
         ctx[ctx.step_params.get("output", self.name)] = Form(
-            data=matrix.astype(np.float32),
+            data=matrix.astype(np.int64),
             dims=["pair_a", "pair_b"],
             labels={
                 "pair_a": {
-                    "same_cluster": 0,
-                    "different_cluster": 1,
+                    "different_cluster": 0,
+                    "same_cluster": 1,
                 },
                 "pair_b": {
-                    "same_label": 0,
-                    "different_label": 1,
+                    "different_label": 0,
+                    "same_label": 1,
                 },
             },
             info={
@@ -97,10 +97,10 @@ class PairConfusionMatrixStep(Step):
             },
         )
         self._export_data = {
-            "same_cluster_same_label": int(matrix[0, 0]),
-            "same_cluster_different_label": int(matrix[0, 1]),
-            "different_cluster_same_label": int(matrix[1, 0]),
-            "different_cluster_different_label": int(matrix[1, 1]),
+            "same_cluster_same_label": int(matrix[1, 1]),
+            "same_cluster_different_label": int(matrix[1, 0]),
+            "different_cluster_same_label": int(matrix[0, 1]),
+            "different_cluster_different_label": int(matrix[0, 0]),
             "n_samples": len(left),
             "n_clusters_a": n_a,
             "n_clusters_b": n_b,

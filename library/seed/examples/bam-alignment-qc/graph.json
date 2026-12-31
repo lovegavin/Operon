@@ -1,9 +1,9 @@
 {
-  "format": "operon.graph/1",
+  "format": "operonsi.graph/1",
   "graph": {
     "schema_version": 2,
     "name": "BAM alignment quality control",
-    "base_dir": "/home/gavin/Operon/library/seed/routes/bam_alignment_qc",
+    "base_dir": "/home/gavin/OperonSI/library/seed/routes/bam_alignment_qc",
     "nodes": [
       {
         "id": "alignments",
@@ -30,7 +30,7 @@
         "id": "bam_mapq_distribution_1",
         "kind": "operator",
         "operator": "bam_mapq_distribution",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "BAM MAPQ distribution",
         "position": {
@@ -49,7 +49,7 @@
         "id": "export_results_2",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -74,7 +74,7 @@
         "id": "bam_read_length_stats_3",
         "kind": "operator",
         "operator": "bam_read_length_stats",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "BAM read length statistics",
         "position": {
@@ -93,7 +93,7 @@
         "id": "export_results_4",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {
@@ -118,7 +118,7 @@
         "id": "bam_alignment_summary_5",
         "kind": "operator",
         "operator": "bam_alignment_summary",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "BAM alignment summary",
         "position": {
@@ -136,7 +136,7 @@
         "id": "export_results_6",
         "kind": "operator",
         "operator": "export_results",
-        "library": "operon-core",
+        "library": "operonsi-core",
         "library_version": "1.0.0",
         "title": "Export results",
         "position": {

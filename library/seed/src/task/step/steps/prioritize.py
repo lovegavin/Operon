@@ -40,7 +40,7 @@ from src.task.step.base import Step
 
 class PrioritizeStep(Step):
     """Keep the top positions along a dimension, ranked by an info field."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'prioritize.parameters.json'
     definition = {
         'protocol_revision': '1.0',

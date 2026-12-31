@@ -1,5 +1,6 @@
 """Public multi-rater observations and expected Forms under docs/protocol/operator.md."""
 
+from hashlib import sha256
 from math import comb
 import json
 import os
@@ -16,16 +17,23 @@ from test_association_evidence import ATOL as ASSOCIATION_ATOL, NOMINAL
 
 
 def public_controls():
-    if not (folder := os.environ.get("OPERON_PUBLIC_INPUTS")):
-        pytest.skip("Set OPERON_PUBLIC_INPUTS to a folder prepared with tests/field_controls.py")
+    if not (folder := os.environ.get("OPERONSI_PUBLIC_INPUTS")):
+        pytest.skip("Set OPERONSI_PUBLIC_INPUTS to a folder prepared with tests/field_controls.py")
     root = Path(folder)
     path = root / "controls" / "references.json"
     if not path.is_file() and not (root / controls.PACKAGE).exists():
         pytest.skip("Requires the kappaGold, InsectSprays and ToothGrowth external controls")
-    assert controls.digest(path) == "e359d4ec3cb43e2283d8fb80bb4599702ba3ddec188f0511d8c719975dd5c3b1"
-    data = json.loads(path.read_bytes())
+    raw = path.read_bytes()
+    data = json.loads(raw)
+    # The reviewed controls predate the R executable environment variable rename.
+    # Authenticate every other byte of the generator and the original reference data.
+    source = Path(controls.__file__).read_bytes()
+    assert source.count(b'"OPERONSI_QVALUE_R"') == 1
+    old = sha256(source.replace(b'"OPERONSI_QVALUE_R"', b'"OPERON_QVALUE_R"')).hexdigest()
+    assert data["generator"] in (old, sha256(source).hexdigest())
+    prior = raw.replace(data["generator"].encode(), old.encode(), 1)
+    assert sha256(prior).hexdigest() == "e359d4ec3cb43e2283d8fb80bb4599702ba3ddec188f0511d8c719975dd5c3b1"
     assert data["inputs"] == controls.PINS == {k: controls.digest(root / k) for k in controls.PINS}
-    assert data["generator"] == controls.digest(Path(controls.__file__))
     assert data["r_script"] == controls.digest(controls.R_SCRIPT)
     for name, pin in data["exports"].items():
         assert controls.digest(path.parent / name) == pin

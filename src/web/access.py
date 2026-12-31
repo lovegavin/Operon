@@ -7,7 +7,7 @@ opened to the network.  The rules here are deliberately small:
 
 * loopback origins (``127.0.0.1``, ``localhost``, ``::1``, any port) are trusted;
 * extra origins come from ``server.allowed_origins`` in ``<data root>/config.json``
-  and from ``OPERON_ALLOWED_ORIGINS`` (comma separated); both lists are merged;
+  and from ``OPERONSI_ALLOWED_ORIGINS`` (comma separated); both lists are merged;
 * ``--allow-remote`` additionally trusts the machine's own resolved addresses so a
   LAN address or a reverse proxy works without pinning every interface address;
 * ``Host`` must be trusted and must name the same host:port as ``Origin``;
@@ -36,7 +36,7 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # UI sign-in and sign-out carry no session token yet; the UI session
 # middleware enforces the bearer token before the request reaches these.
 CSRF_EXEMPT_PREFIXES = ("/api/agent/", "/api/v1/", "/api/login", "/api/logout")
-ENV_ALLOWED_ORIGINS = "OPERON_ALLOWED_ORIGINS"
+ENV_ALLOWED_ORIGINS = "OPERONSI_ALLOWED_ORIGINS"
 CONFIG_SECTION = "server"
 CONFIG_KEY = "allowed_origins"
 

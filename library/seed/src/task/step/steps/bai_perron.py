@@ -17,7 +17,7 @@ def _segment_rss(y: np.ndarray, x: np.ndarray, start: int, stop: int) -> float:
 
 
 class BaiPerronStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'bai_perron.BaiPerronStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

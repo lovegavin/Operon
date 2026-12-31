@@ -18,7 +18,7 @@ from src.task.step.steps import _fastq_utils as fq
 
 class FastqQualityProfileStep(Step):
     """Compute the mean Phred quality at each sequencing cycle."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'fastq_quality_profile.parameters.json'
     definition = {
         'protocol_revision': '1.0',

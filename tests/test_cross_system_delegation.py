@@ -17,8 +17,8 @@ if __name__ == "__main__":
     tests = Path(__file__).resolve().parent
     sys.path[:0] = [str(tests), str(tests.parent), str(tests.parent / "src")]
 
-from operon import analysis
-from operon.capsules import exchange
+from operonsi import analysis
+from operonsi.capsules import exchange
 from runtime_assets import supply_portable
 from test_analysis_exchange_flow import analysis_cli
 from test_codex_https_portable_transfer_live import _execute
@@ -48,7 +48,7 @@ def _save(path, data):
 
 
 def _baseline(task):
-    folder = Path(os.environ["OPERON_CASE_" + ("WINDOWS" if sys.platform == "win32" else "LINUX")]) / task
+    folder = Path(os.environ["OPERONSI_CASE_" + ("WINDOWS" if sys.platform == "win32" else "LINUX")]) / task
     original = (folder / "record.json").read_bytes()
     ref = json.loads(original)["record"]
     meta = _verify(ref, folder, task, _graphs()[task], _raw(task), folder / (task + ".opgraph"))
@@ -242,7 +242,7 @@ def _endpoint(output, sync, *, serve_port=0, channel=None):
     folder.mkdir()
     for subdir in ("sent", "received"):
         (folder / subdir).mkdir()
-    build = int(os.environ["OPERON_TEST_CANVAS_BUILD"])
+    build = int(os.environ["OPERONSI_TEST_CANVAS_BUILD"])
     sent, received = [], []
     baselines = {task: _baseline(task) for task in TASKS}
     with TemporaryDirectory(prefix="ox-") as tmp, _connected(Path(tmp), sync, build, serve_port) as endpoint:
@@ -318,17 +318,17 @@ def _native_path(path):
 def _exercise(folder):
     assert sys.platform == "linux"
     script = Path(__file__).resolve()
-    if checkout := os.getenv("OPERON_CROSS_WINDOWS_CHECKOUT"):
+    if checkout := os.getenv("OPERONSI_CROSS_WINDOWS_CHECKOUT"):
         script = Path(checkout) / "tests" / script.name
         assert _hash(script) == _hash(Path(__file__))
     config = {key: _native_path(os.environ[key]) for key in (
-        "OPERON_CASE_WINDOWS", "OPERON_PUBLIC_INPUTS", "OPERON_SPATIAL_INPUTS")}
-    config.update(OPERON_TEST_CANVAS_BUILD=os.environ["OPERON_TEST_CANVAS_BUILD"],
-                  OPERON_TEST_INITIATOR_ARCHIVE=_native_path(os.environ["OPERON_CROSS_WINDOWS_ARCHIVE"]),
-                  OPERON_TEST_INITIATOR_SHA256=os.environ["OPERON_CROSS_WINDOWS_SHA256"],
-                  OPERON_TEST_SUMS_SHA256=os.environ["OPERON_CROSS_WINDOWS_SUMS_SHA256"])
+        "OPERONSI_CASE_WINDOWS", "OPERONSI_PUBLIC_INPUTS", "OPERONSI_SPATIAL_INPUTS")}
+    config.update(OPERONSI_TEST_CANVAS_BUILD=os.environ["OPERONSI_TEST_CANVAS_BUILD"],
+                  OPERONSI_TEST_INITIATOR_ARCHIVE=_native_path(os.environ["OPERONSI_CROSS_WINDOWS_ARCHIVE"]),
+                  OPERONSI_TEST_INITIATOR_SHA256=os.environ["OPERONSI_CROSS_WINDOWS_SHA256"],
+                  OPERONSI_TEST_SUMS_SHA256=os.environ["OPERONSI_CROSS_WINDOWS_SUMS_SHA256"])
     folder.mkdir()
-    cmd = [os.environ["OPERON_TEST_WINDOWS_PYTHON"], "-I", "-B", "-X", "utf8", _native_path(script)]
+    cmd = [os.environ["OPERONSI_TEST_WINDOWS_PYTHON"], "-I", "-B", "-X", "utf8", _native_path(script)]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as native:
         try:
             native.stdin.write(json.dumps([_native_path(folder), config]).encode("ascii") + b"\n")
@@ -344,9 +344,9 @@ def _exercise(folder):
         assert native.returncode == 0
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_CROSS_OUT"), reason="Needs Windows and WSL packaged roots")
+@pytest.mark.skipif(not os.getenv("OPERONSI_CROSS_OUT"), reason="Needs Windows and WSL packaged roots")
 def test_cross_system_delegations(record_property):
-    folder = Path(os.environ["OPERON_CROSS_OUT"])
+    folder = Path(os.environ["OPERONSI_CROSS_OUT"])
     _exercise(folder)
     for platform in PLATFORMS:
         record_property(platform, json.dumps(_read(folder / platform / "endpoint.json")))
@@ -356,7 +356,7 @@ if __name__ == "__main__":
     assert sys.platform == "win32" and __debug__
     destination, config = json.loads(sys.stdin.buffer.readline())
     for key in list(os.environ):
-        if key.startswith("OPERON_"):
+        if key.startswith("OPERONSI_"):
             del os.environ[key]
     os.environ.update(config)
     _endpoint(Path(destination), _pipe(sys.stdin.buffer, sys.stdout.buffer))

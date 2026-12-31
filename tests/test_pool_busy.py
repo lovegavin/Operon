@@ -1,6 +1,6 @@
 """A pool authority failure must reach clients as something they can act on."""
 
-from operon.application import _pool_error
+from operonsi.application import _pool_error
 
 
 class _PoolError(Exception):
@@ -8,7 +8,7 @@ class _PoolError(Exception):
 
 
 def test_a_pool_upgrade_is_retryable():
-    error = _pool_error(_PoolError('Another Operon version still has active tasks'))
+    error = _pool_error(_PoolError('Another OperonSI version still has active tasks'))
     assert error.code == 'pool_busy'
     assert error.status == 503
     assert error.details['retryable'] is True

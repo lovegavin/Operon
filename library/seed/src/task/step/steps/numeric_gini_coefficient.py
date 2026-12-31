@@ -8,6 +8,7 @@ from src.core.errors import StepError
 from src.task.step.base import Step
 
 from ._b81_common import table
+from ._observed_values import observed_data
 
 STATISTICS = ("gini", "n", "total", "mean")
 
@@ -30,7 +31,7 @@ def gini_summary(values) -> dict:
 
 
 class NumericGiniCoefficientStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "numeric_gini_coefficient.NumericGiniCoefficientStep.parameters.json"
 
     definition = {
@@ -90,9 +91,11 @@ class NumericGiniCoefficientStep(Step):
                 f"[{value_dim}] is required, got {list(form.dims)}"
             )
 
-        summary = gini_summary(form.data)
-        ctx[out_name] = table(
+        summary = gini_summary(observed_data(form))
+        result = table(
             ["gini"],
             [[summary["gini"], summary["n"], summary["total"], summary["mean"]]],
             list(STATISTICS),
         )
+        result.info["missing_code"] = np.nan
+        ctx[out_name] = result

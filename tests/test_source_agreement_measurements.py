@@ -161,18 +161,7 @@ def test_source_agreement(name, case, isolated_runtime, record_property):
                  provenance="Fixed synthetic counts, paired ratings or binary observations",
                  limitations="Column order defines category order. Historical source API only. No protocol credit.")
     ctx = _Context(**p)
-    if case == "wrong_axis" and name == BHAPKAR:
-        # This source consumes the physical array even with a nonexistent row dimension.
-        step.run(ctx, [form])
-        assert list(ctx) == ["checked"]
-        observed, log = _snapshot(ctx["checked"]), step.export(ctx)
-        ref = _reference(name, p, data)
-        control = _errors(observed, log, ref)
-        assert _within(control)
-        proof.update(conclusion="discrepancy", expected="StepError and no output", observed=observed,
-                     observed_log=log, reason="row_dimension_ignored", control=ref, control_errors=control,
-                     tolerance=dict(form=FORM_ATOL, log=LOG_ATOL))
-    elif case in ("invalid", "wrong_axis") or (case == "missing" and name not in (PAIRS, COCHRAN)):
+    if case in ("invalid", "wrong_axis") or (case == "missing" and name not in (PAIRS, COCHRAN)):
         proof.update(expected="StepError and no output")
         with pytest.raises(StepError) as error:
             step.run(ctx, [form])
@@ -189,14 +178,10 @@ def test_source_agreement(name, case, isolated_runtime, record_property):
                      observed=result, observed_log=log, deviation=errors, tolerance=dict(form=FORM_ATOL, log=LOG_ATOL),
                      metric="per-field absolute and relative errors, absolute threshold; counts exact")
         if name in SQUARE and case == "reorder_rows":
-            # A positional control explains the discrepancy without accepting it.
-            positional = _reference(name, p, data)
-            control = _errors(result, log, positional)
-            assert not _within(errors) and _within(control)
-            proof.update(conclusion="discrepancy", reason="categories_compared_by_position",
-                         control=positional, control_errors=control)
-        else:
-            assert _within(errors), errors
-            proof["conclusion"] = "pass"
+            positional = _errors(result, log, _reference(name, p, data))
+            assert not _within(positional)
+            proof.update(unaligned_control=positional)
+        assert _within(errors), errors
+        proof["conclusion"] = "pass"
     assert _snapshot(form) == proof["input"] and ctx.step_params == proof["parameters"]
     record_property("source_agreement", json.dumps(proof, ensure_ascii=False, allow_nan=False, sort_keys=True))

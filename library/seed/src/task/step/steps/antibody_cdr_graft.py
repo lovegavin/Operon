@@ -74,7 +74,7 @@ def graft_sequence(
 
 
 class AntibodyCdrGraftStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "antibody_cdr_graft.AntibodyCdrGraftStep.parameters.json"
 
     definition: dict[str, Any] = {

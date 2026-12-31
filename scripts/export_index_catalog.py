@@ -1,6 +1,6 @@
 """Print the pip / CUDA wheel index catalog with this host's measured latency.
 
-The catalog lives in ``operon/environment_install.py`` (``PIP_INDEX_CATALOG`` and
+The catalog lives in ``operonsi/environment_install.py`` (``PIP_INDEX_CATALOG`` and
 ``CUDA_INDEX_CATALOG``) because the installer needs it without a network round
 trip.  This script renders the same data as a table or JSON so the record can be
 inspected, diffed and archived: every official and mirror path, the probe
@@ -22,7 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from operon import environment_install as install  # noqa: E402
+from operonsi import environment_install as install  # noqa: E402
 
 # One representative torch version per CUDA tag the installer knows about.
 _VERSIONS = ('2.3.1', '2.4.1', '2.6.0', '2.7.1', '2.8.0')
@@ -66,7 +66,7 @@ def cuda_rows() -> list[dict]:
 
 def declared_envs() -> list[dict]:
     import json as _json
-    seed = ROOT / 'library' / 'seed' / 'operon' / 'environments.json'
+    seed = ROOT / 'library' / 'seed' / 'operonsi' / 'environments.json'
     data = _json.loads(seed.read_text(encoding='utf-8'))
     entries = data.get('environments', data)
     rows = []
@@ -104,7 +104,7 @@ def main() -> int:
     if args.no_probe:
         _skip_probes()
     report = {
-        'source_of_truth': 'operon/environment_install.py:PIP_INDEX_CATALOG, CUDA_INDEX_CATALOG',
+        'source_of_truth': 'operonsi/environment_install.py:PIP_INDEX_CATALOG, CUDA_INDEX_CATALOG',
         'pypi': pip_rows(),
         'cuda': cuda_rows(),
         'environments': declared_envs(),

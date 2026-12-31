@@ -7,9 +7,9 @@ import os
 from pathlib import Path
 from zipfile import ZipFile
 
-from operon import table_wheel
-from operon.capsules import interpreter, validation
-from operon.libraries.package import read_library_wheel, wheel_filename
+from operonsi import table_wheel
+from operonsi.capsules import interpreter, validation
+from operonsi.libraries.package import read_library_wheel, wheel_filename
 from scripts import build_official_library as seed, build_spatial_library as spatial
 from scripts.build_windows_setup import TABLE_WHEEL, build_table_wheel
 
@@ -18,23 +18,39 @@ def _hash(data):
     return sha256(data).hexdigest()
 
 
-def _wheels(tmp_path):
-    if supplied := os.getenv("OPERON_TEST_LIBRARY_DIR"):
+def _official_wheels(tmp_path):
+    if supplied := os.getenv("OPERONSI_TEST_LIBRARY_DIR"):
         directory = Path(supplied)
         for item in (seed.LIBRARY, spatial.LIBRARY):
             yield directory / wheel_filename(item["name"], item["version"])
-        yield directory / TABLE_WHEEL
     else:
         yield seed.build(tmp_path)
         yield spatial.build(tmp_path)
-        yield build_table_wheel(tmp_path)
+
+
+def _test_table_wheel(tmp_path):
+    if supplied := os.getenv("OPERONSI_TEST_LIBRARY_DIR"):
+        existing = Path(supplied) / TABLE_WHEEL
+        if existing.exists() or existing.is_symlink():
+            return existing
+    isolated = tmp_path / "table-test"
+    isolated.mkdir(parents=True)
+    return build_table_wheel(isolated)
+
+
+def _wheels(tmp_path):
+    """Include the independent table fixture for tests that exercise both catalogs."""
+    yield from _official_wheels(tmp_path)
+    yield _test_table_wheel(tmp_path)
 
 
 def _contents(wheel):
     if wheel.name == TABLE_WHEEL:
         table_wheel.release_bytes(wheel, require_region=True)
         return table_wheel.verified(wheel)
-    return read_library_wheel(wheel)["files"]
+    package = read_library_wheel(wheel)
+    assert wheel.name == wheel_filename(package["name"], package["version"])
+    return package["files"]
 
 
 def _delivered(wheels):
@@ -69,18 +85,31 @@ def _delivered(wheels):
 
 
 def test_delivered_wheels_have_exact_reviewed_files(tmp_path, record_property):
-    rows = _delivered(_wheels(tmp_path))
+    rows = _delivered(_official_wheels(tmp_path))
     expected = {(lib["name"], lib["version"], prefix + source.stem)
-                for lib, folder, prefix in ((seed.LIBRARY, seed.SOURCES, "operon-seed."),
+                for lib, folder, prefix in ((seed.LIBRARY, seed.SOURCES, "operonsi-seed."),
                                              (spatial.LIBRARY, spatial.SOURCES, "spatial."))
                 for source in folder.glob("*.py")}
-    expected.update(("tables", TABLE_WHEEL.split("-")[1], op) for op in table_wheel.ALL)
     assert rows.keys() == expected
+    assert len(rows) == 20 and sum(len(row["comparisons"]) for row in rows.values()) == 22
     record_property("delivered_operators", json.dumps({
         "operators": [rows[k] for k in sorted(rows)],
         "roles": Counter(row["role"] for row in rows.values()),
         "cases": sum(len(row["comparisons"]) for row in rows.values()),
     }, ensure_ascii=False, allow_nan=False))
+
+
+def test_table_fixture_has_its_own_reviewed_files(tmp_path, record_property):
+    wheel = _test_table_wheel(tmp_path)
+    rows = _delivered([wheel])
+    assert rows.keys() == {("tables", TABLE_WHEEL.split("-")[1], op) for op in table_wheel.ALL}
+    roles = Counter(row["role"] for row in rows.values())
+    count = sum(len(row["comparisons"]) for row in rows.values())
+    assert roles == {"reader": 2, "writer": 2} and count == 6
+    record_property("table_test_fixture", json.dumps(dict(
+        operators=[rows[key] for key in sorted(rows)], roles=roles, cases=count,
+        built_locally=wheel.is_relative_to(tmp_path), official=False,
+    ), ensure_ascii=False, allow_nan=False))
 
 
 def test_original_inventory_keeps_distinct_entries_without_inheriting_validation(record_property):

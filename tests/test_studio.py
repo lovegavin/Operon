@@ -11,7 +11,7 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from operon.capsules import interpreter
+from operonsi.capsules import interpreter
 from src.task import STEPS, Context, load_manifest, run
 from src.task.operator_catalog import build_catalog
 from src.web.api import create_app

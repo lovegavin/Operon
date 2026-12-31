@@ -1,10 +1,10 @@
 import hashlib
 import pytest
-from operon.contracts.base import ContractError
-from operon.bytecode import io_path
-from operon.contracts.run_plan import RunPlan
-from operon.environment_store import EnvironmentStore
-from operon.plan_binding_options import prepare_options
+from operonsi.contracts.base import ContractError
+from operonsi.bytecode import io_path
+from operonsi.contracts.run_plan import RunPlan
+from operonsi.environment_store import EnvironmentStore
+from operonsi.plan_binding_options import prepare_options
 from test_plan_service import sample_plan
 from test_environment_generations import FixtureBuilder, requirement
 

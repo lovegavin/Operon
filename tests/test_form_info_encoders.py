@@ -5,7 +5,7 @@ import runpy
 
 import pytest
 
-from operon.form_info_help import usage
+from operonsi.form_info_help import usage
 from scripts import build_official_library as seed, build_spatial_library as spatial
 
 
@@ -22,7 +22,7 @@ PARAMS = {
 def operator(request):
     name = request.param
     library = spatial if name in ("normalize", "smooth") else seed
-    prefix = "spatial." if library is spatial else "operon-seed."
+    prefix = "spatial." if library is spatial else "operonsi-seed."
     binding = (library.LIBRARY["name"], library.LIBRARY["version"], prefix + name)
     run = runpy.run_path(str(library.SOURCES / (name + ".py")))["run"]
 

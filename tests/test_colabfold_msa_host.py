@@ -34,7 +34,7 @@ scores.write_text(
     json.dumps({"plddt": [50.0], "ptm": 0.5, "pae": [[0.0]], "max_pae": 0.0}),
     encoding="utf-8",
 )
-Path(os.environ["OPERON_TEST_CAPTURE"]).write_text(json.dumps(arguments), encoding="utf-8")
+Path(os.environ["OPERONSI_TEST_CAPTURE"]).write_text(json.dumps(arguments), encoding="utf-8")
 '''
 
 
@@ -47,7 +47,7 @@ def _runner(tmp_path: Path) -> Path:
 
 def _predict(tmp_path: Path, monkeypatch, **kwargs):
     capture = tmp_path / "argv.json"
-    monkeypatch.setenv("OPERON_TEST_CAPTURE", str(capture))
+    monkeypatch.setenv("OPERONSI_TEST_CAPTURE", str(capture))
     workdir = tmp_path / "work"
     workdir.mkdir()
     structure, scores = predict(
@@ -96,7 +96,7 @@ def test_non_http_msa_host_is_rejected(value: str) -> None:
 
 def test_invalid_msa_host_never_runs_the_runner(tmp_path, monkeypatch) -> None:
     capture = tmp_path / "argv.json"
-    monkeypatch.setenv("OPERON_TEST_CAPTURE", str(capture))
+    monkeypatch.setenv("OPERONSI_TEST_CAPTURE", str(capture))
     workdir = tmp_path / "work"
     workdir.mkdir()
 

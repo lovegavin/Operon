@@ -2,7 +2,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace Operon.Setup;
+namespace OperonSI.Setup;
 
 // Query only; never ask Restart Manager to kill/restart other applications.
 // https://learn.microsoft.com/windows/win32/rstmgr/functions

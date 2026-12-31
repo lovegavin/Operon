@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from operon.version import PRODUCT
+from operonsi.version import PRODUCT
 
 
 def _refresh_status_body() -> str:
@@ -16,7 +16,7 @@ def _refresh_status_body() -> str:
 def test_topbar_brand_renders_version_from_status_product() -> None:
     repo = Path(__file__).resolve().parent.parent
     html = (repo / "src" / "web" / "v0" / "studio" / "index.html").read_text(encoding="utf-8")
-    assert f'<strong>Operon <span class="muted">{PRODUCT}</span></strong>' in html
+    assert f'<strong>OperonSI <span class="muted">{PRODUCT}</span></strong>' in html
     body = _refresh_status_body()
     assert 'document.querySelector(".brand strong .muted")' in body
     assert 'await api("/api/status")' in body and "paintStatus(state.statusOutcome)" in body

@@ -21,9 +21,26 @@ from test_install_wheels import check_table_members
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = 901
-APP = f"operon-1.0.2-{BUILD}.zip"
-STUDIO = f"studio-1.0.2-{BUILD}.zip"
+APP = f"operonsi-1.1.1-{BUILD}.zip"
+STUDIO = f"studio-1.1.1-{BUILD}.zip"
 WHEEL = Path("packages") / setup.TABLE_WHEEL
+
+
+def test_archived_transfer_preserves_exact_published_names():
+    from scripts.assemble_release_asset import load_transfer
+
+    raw = (ROOT / ".github/release-transfer.json").read_bytes()
+    manifest, setup_name = load_transfer(raw)
+    assert manifest["filename"] == "Operon-5.3.0-rc3-acceptance.zip"
+    assert setup_name == "Operon_Setup.exe"
+    assert sum(p["bytes"] for p in manifest["parts"]) == manifest["bytes"]
+    with pytest.raises(ValueError, match="Archived transfer"):
+        load_transfer(raw.replace(b"operon-rc", b"operonsi-rc"))
+
+    candidate = {"release_id": 1, "parts": [{"name": "operonsi-rc1234-transfer-000.part"}]}
+    assert load_transfer(json.dumps(candidate).encode()) == (candidate, "OperonSI_Setup.exe")
+    with pytest.raises(ValueError, match="part name"):
+        load_transfer(json.dumps(candidate).replace("operonsi-rc", "operon-rc").encode())
 
 
 @pytest.fixture(scope="module")
@@ -39,19 +56,33 @@ def inputs(tmp_path_factory):
     return out
 
 
-def test_only_the_verified_table_wheel_is_distributed_separately(inputs, tmp_path):
+def test_standalone_table_fixture_is_valid_and_excluded_from_the_application(inputs, tmp_path):
     assert list((inputs / "packages").iterdir()) == [inputs / WHEEL]
     files = portable_tables._verified(inputs / WHEEL)
     assert set(files) == portable_tables.layout(portable_tables.ALL)
     check_table_members(files, ROOT / "library/tables")
     with zipfile.ZipFile(inputs / APP) as archive:
-        assert "operon/capsules/interpreter.py" in archive.namelist()
+        assert "operonsi/capsules/interpreter.py" in archive.namelist()
         assert not any(name.startswith("library/") or name.lower().endswith((".whl", ".opslot"))
                        for name in archive.namelist())
     portable_tables.install(inputs / WHEEL, tmp_path / "tables")
     assert (tmp_path / "tables/table.m49_region/operator.py").is_file()
     portable_tables.remove(tmp_path / "tables")
     assert not (tmp_path / "tables").exists()
+
+
+def test_current_setup_iris_uses_a_private_fixture_outside_the_release(tmp_path, monkeypatch):
+    from operonsi.version import release_stamp
+    from test_studio_windows_setup import _studio_wheel
+
+    monkeypatch.delenv("OPERONSI_TEST_TABLE_WHEEL", raising=False)
+    monkeypatch.delenv("OPERONSI_TEST_STUDIO_TABLE_SHA256", raising=False)
+    release = tmp_path / "studio"
+    release.mkdir()
+    wheel, version = _studio_wheel(release, release_stamp(), tmp_path)
+    assert not list(release.iterdir())
+    assert wheel == tmp_path / WHEEL and version == WHEEL.name.split("-")[1]
+    assert set(portable_tables._verified(wheel)) == portable_tables.layout(portable_tables.ALL)
 
 
 def test_table_build_repeats_across_file_modes_and_honors_explicit_epoch(inputs, tmp_path, monkeypatch,
@@ -88,7 +119,7 @@ def test_table_build_repeats_across_file_modes_and_honors_explicit_epoch(inputs,
                 assert b"\r" not in archive.read(name)
         generator, = (name for name in archive.namelist() if name.endswith(".dist-info/WHEEL"))
         backend = archive.read(generator).decode().splitlines()
-    reference = os.getenv("OPERON_TEST_TABLE_REBUILD_REFERENCE")
+    reference = os.getenv("OPERONSI_TEST_TABLE_REBUILD_REFERENCE")
     if reference:
         assert first.read_bytes() == Path(reference).read_bytes()
     report = dict(backend=backend, wheel=first.name, sha256=hashlib.sha256(first.read_bytes()).hexdigest(),
@@ -99,10 +130,10 @@ def test_table_build_repeats_across_file_modes_and_honors_explicit_epoch(inputs,
 def test_source_distribution_rebuilds_the_same_wheel_offline(inputs, tmp_path):
     stage = shutil.copytree(ROOT / "library/tables", tmp_path / "tables",
                             ignore=shutil.ignore_patterns("*.egg-info", "build", "dist", "__pycache__"))
-    env = {key: value for key, value in os.environ.items() if not key.startswith(("PYTHONPATH", "OPERON_"))}
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("PYTHONPATH", "OPERONSI_"))}
     env.update(SOURCE_DATE_EPOCH="0", PIP_NO_INDEX="1", PIP_DISABLE_PIP_VERSION_CHECK="1")
     build = [sys.executable, "-B", "-m", "build", "--no-isolation"]
-    subprocess.run([*build, "--sdist"], env={**env, "OPERON_TABLE_BUILD_ROOT": str(ROOT)},
+    subprocess.run([*build, "--sdist"], env={**env, "OPERONSI_TABLE_BUILD_ROOT": str(ROOT)},
                    cwd=stage, check=True, timeout=120, stdout=subprocess.DEVNULL)
     source, = (stage / "dist").glob("*.tar.gz")
     with tarfile.open(source) as archive:
@@ -139,7 +170,7 @@ def test_platforms_carry_original_attributions_once_in_the_root_zip(inputs, tmp_
         assert expected.keys().isdisjoint(wrapper.namelist())
     linux = build_platform_packages.build_linux(release, tmp_path, BUILD)
     with tarfile.open(linux) as wrapper:
-        prefix = f"operon-{BUILD}/"
+        prefix = f"operonsi-{BUILD}/"
         assert wrapper.getnames().count(prefix + APP) == 1
         assert wrapper.extractfile(prefix + APP).read() == release.read_bytes()
         assert expected.keys().isdisjoint(name.removeprefix(prefix) for name in wrapper.getnames())
@@ -165,11 +196,11 @@ def candidate(inputs, tmp_path, monkeypatch):
     shutil.copytree(ROOT / "THIRD_PARTY_NOTICES", source / "THIRD_PARTY_NOTICES")
     for name in ("LICENSE", "NOTICE"):
         shutil.copyfile(ROOT / name, source / name)
-    release = shutil.copytree(inputs, tmp_path / "candidate")
+    release = shutil.copytree(inputs, tmp_path / "candidate", ignore=shutil.ignore_patterns("packages"))
     monkeypatch.setattr(setup, "ROOT", source)
     monkeypatch.setattr(setup, "CSC", source / "csc.exe")
     # The staging checks stop before compilation. No synthetic executable is distributed.
-    for name in ("build/python-runtime/python.exe", "build/desktop/Operon Studio.exe", "csc.exe"):
+    for name in ("build/python-runtime/python.exe", "build/desktop/OperonSI Studio.exe", "csc.exe"):
         path = source / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"test input only")
@@ -177,10 +208,10 @@ def candidate(inputs, tmp_path, monkeypatch):
     return release
 
 
-@pytest.mark.parametrize("missing", [APP, STUDIO, WHEEL, "build/python-runtime/python.exe",
-                                     "build/desktop/Operon Studio.exe", "csc.exe"])
+@pytest.mark.parametrize("missing", [APP, STUDIO, "build/python-runtime/python.exe",
+                                     "build/desktop/OperonSI Studio.exe", "csc.exe"])
 def test_missing_inputs_fail_before_setup_compilation(candidate, missing):
-    path = candidate / missing if missing in (APP, STUDIO, WHEEL) else setup.ROOT / missing
+    path = candidate / missing if missing in (APP, STUDIO) else setup.ROOT / missing
     path.unlink()
     with pytest.raises(ValueError, match="missing or empty") as failure:
         setup.build(candidate / APP, candidate, BUILD)
@@ -188,16 +219,17 @@ def test_missing_inputs_fail_before_setup_compilation(candidate, missing):
     assert not list(candidate.glob("*.exe"))
 
 
-@pytest.mark.parametrize("location", [APP, STUDIO, WHEEL, "runtime", "packages", "output"])
+@pytest.mark.parametrize("location", [APP, STUDIO, "runtime", "packages", "output"])
 def test_reject_retired_packages_without_deleting_existing_files(candidate, location):
     name = "stale.OpSLOT"
-    if location in (APP, STUDIO, WHEEL):
+    if location in (APP, STUDIO):
         path = candidate / location
         with zipfile.ZipFile(path, "a") as archive:
             archive.writestr("nested/" + name, b"retired")
     else:
         base = {"runtime": setup.ROOT / "build/python-runtime", "packages": candidate / "packages",
                 "output": candidate}[location]
+        base.mkdir(exist_ok=True)
         path = base / name
         path.write_bytes(b"retired")
     original = path.read_bytes()
@@ -207,13 +239,31 @@ def test_reject_retired_packages_without_deleting_existing_files(candidate, loca
     assert not list(candidate.glob("*.exe"))
 
 
-def test_retired_seed_wheel_in_output_directory_is_not_redistributed(candidate):
-    old = candidate / "operon_library-operon-seed-1.0.0-py3-none-any.whl"
+@pytest.mark.parametrize("filename", ["operonsi_library-operonsi-seed-1.0.0-py3-none-any.whl", WHEEL.name])
+def test_retired_wheel_in_output_directory_is_not_redistributed(candidate, filename):
+    old = candidate / filename
     old.write_bytes(b"retired")
     with pytest.raises(ValueError, match="unexpected package"):
         setup.build(candidate / APP, candidate, BUILD)
     assert old.read_bytes() == b"retired"
     assert not list(candidate.glob("*.exe"))
+
+
+def test_setup_rejects_stale_test_packages_and_runtime_copies(candidate, inputs, tmp_path):
+    assert not (candidate / "packages").exists()
+    (candidate / "packages").mkdir()
+    old = shutil.copyfile(inputs / WHEEL, candidate / WHEEL)
+    with pytest.raises(ValueError, match="existing build output"):
+        setup.build(candidate / APP, candidate, BUILD)
+    assert old.read_bytes() == (inputs / WHEEL).read_bytes()
+    runtime = setup.ROOT / "build/python-runtime"
+    for path in (runtime / WHEEL.name, runtime / "site-packages/library/tables/operator.py"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"stale")
+        with pytest.raises(ValueError, match="unexpected package in runtime"):
+            setup.build(candidate / APP, tmp_path / "out", BUILD)
+        assert path.read_bytes() == b"stale"
+        path.unlink()
 
 
 def test_setup_rejects_a_self_consistent_root_missing_a_notice(candidate):
@@ -240,7 +290,7 @@ def test_setup_stages_only_requested_inputs_and_leaves_siblings_alone(candidate,
         staged.append(staging)
         payload = staging / "payload"
         assert {p.relative_to(payload).as_posix() for p in payload.rglob("*") if p.is_file()} == {
-            APP, STUDIO, "desktop/Operon Studio.exe", "python-runtime/python.exe",
+            APP, STUDIO, "desktop/OperonSI Studio.exe", "python-runtime/python.exe",
         }
         assert (payload / APP).read_bytes() == (candidate / APP).read_bytes()
         raise ValueError("stop before compilation")
@@ -254,7 +304,7 @@ def test_setup_stages_only_requested_inputs_and_leaves_siblings_alone(candidate,
 
 
 def test_renamed_archive_cannot_be_mixed_with_another_build(candidate):
-    renamed = candidate / f"operon-1.0.2-{BUILD + 1}.zip"
+    renamed = candidate / f"operonsi-1.1.1-{BUILD + 1}.zip"
     (candidate / APP).rename(renamed)
     with pytest.raises(ValueError, match="manifest build mismatch"):
         setup.build(renamed, candidate, BUILD + 1)
@@ -280,7 +330,7 @@ def test_compile_setup_sources_without_creating_an_installer(tmp_path):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="WSL release coordinator")
 def test_release_coordinator_reports_missing_inputs_before_writing_archives(tmp_path, monkeypatch):
-    monkeypatch.delenv("OPERON_OPERATOR_RUNTIME", raising=False)
+    monkeypatch.delenv("OPERONSI_OPERATOR_RUNTIME", raising=False)
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     script = shutil.copyfile(ROOT / "scripts/build_release.sh", scripts / "build_release.sh")
@@ -289,12 +339,14 @@ def test_release_coordinator_reports_missing_inputs_before_writing_archives(tmp_
                             text=True, timeout=15)
     assert result.returncode == 1
     for name in ("build/python-runtime-linux/bin/python3", "build/python-runtime/python.exe",
-                 "build/desktop/Operon Studio.exe", "library/tables/pyproject.toml", "library/tables/setup.py",
-                 "assets/tables/m49-regions.csv", "build/operator-assets/" + build_operator_runtime.FILENAME):
+                 "build/desktop/OperonSI Studio.exe", "assets/tables/m49-regions.csv",
+                 "build/operator-assets/" + build_operator_runtime.FILENAME):
         assert name in result.stderr
+    assert "library/tables" not in result.stderr
     assert not list((tmp_path / "out").iterdir())
     checksums = script.read_text(encoding="utf-8").split("=== SHA256SUMS ===", 1)[1].split("> SHA256SUMS", 1)[0]
-    assert {WHEEL.name, "m49-regions.csv", '"$RUNTIME_FILE"'} <= set(checksums.split())
+    assert {"m49-regions.csv", '"$RUNTIME_FILE"'} <= set(checksums.split())
+    assert ".whl" not in checksums and "packages/" not in checksums
 
 
 def test_publish_runtime_only_by_digest_as_a_separate_file(tmp_path):

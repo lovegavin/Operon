@@ -14,11 +14,11 @@ import tarfile
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from operon.contracts.base import sha256_hex
-from operon.contracts.run_plan import EnvironmentRequirement, TargetSpec
-from operon.environment_store.builders import LockedArchive
-from operon.environment_store.python_builder import LockedWheel, PythonWheelhouseBuilder
-from operon.environment_store.verification import file_digest
+from operonsi.contracts.base import sha256_hex
+from operonsi.contracts.run_plan import EnvironmentRequirement, TargetSpec
+from operonsi.environment_store.builders import LockedArchive
+from operonsi.environment_store.python_builder import LockedWheel, PythonWheelhouseBuilder
+from operonsi.environment_store.verification import file_digest
 
 
 def create(assets, *, runtime_digest, os_name, arch, executable):

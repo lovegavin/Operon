@@ -1,6 +1,6 @@
 """Synchronous execution of one plan (0.0.0 model D18).
 
-These tests exercise :class:`operon.host.Host` directly: submit one envelope,
+These tests exercise :class:`operonsi.host.Host` directly: submit one envelope,
 claim exactly that plan, run the shared handler and read the receipt.  The
 handler is replaced by a stub so the tests describe the execution contract, not
 one installer implementation.
@@ -15,10 +15,10 @@ from pathlib import Path
 
 import pytest
 
-from operon import module_cli, root_loop
-from operon.accounts import Accounts
-from operon.host import Host, HostError
-from operon.root_modules import success
+from operonsi import module_cli, root_loop
+from operonsi.accounts import Accounts
+from operonsi.host import Host, HostError
+from operonsi.root_modules import success
 
 
 def make_root(tmp_path):
@@ -139,7 +139,7 @@ def test_module_command_line_runs_the_plan_synchronously(tmp_path, monkeypatch):
     (root / "modules" / "demo" / "1" / "module.json").write_text(
         json.dumps(
             {
-                "schema": "operon.module/1",
+                "schema": "operonsi.module/1",
                 "id": "demo",
                 "version": "1",
                 "protocol": 1,
@@ -182,7 +182,7 @@ def test_module_command_line_reports_a_failed_plan_as_exit_one(tmp_path, monkeyp
     (root / "modules" / "demo" / "1" / "module.json").write_text(
         json.dumps(
             {
-                "schema": "operon.module/1",
+                "schema": "operonsi.module/1",
                 "id": "demo",
                 "version": "1",
                 "protocol": 1,

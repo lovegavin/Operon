@@ -8,17 +8,17 @@ from math import exp
 import httpx
 import pytest
 
-from test_studio_analysis_live import live_studio, studio_chrome
+from test_studio_analysis_live import _studio_ca, live_studio, studio_chrome
 from test_studio_canvas_capsule_live import runtime
 from test_studio_operator_catalog_live import official_library, tables
 from test_fixed_library_package import make_package
-from operon.libraries import build_library_wheel, install_library
+from operonsi.libraries import build_library_wheel, install_library
 from library_fixtures import _fixture_environment, _measured
 
 
 @contextmanager
-def _alice(url):
-    with httpx.Client(base_url=url, trust_env=False, timeout=15) as web:
+def _alice(url, tmp_path):
+    with httpx.Client(base_url=url, trust_env=False, timeout=15, verify=_studio_ca(tmp_path)) as web:
         auth = web.post('/api/auth/login', json={'account': 'alice', 'password': 'Alice-Test-12345'})
         web.headers['Authorization'] = 'Bearer ' + auth.raise_for_status().json()['token']
 
@@ -45,8 +45,7 @@ DRIVER = r"""/* canvas */
   const control = selector => c('inspector').querySelector(selector);
   const node = id => q('.workflow-node[data-node="' + id + '"]');
   const op = name => q('#canvas-palette [data-operator="' + name + '"]');
-  const addInput = () => q('#canvas-palette [data-add-input]').click();
-  const raw = () => control('[data-input-text]');
+  const raw = () => fileField();
   const param = key => control('[data-param="' + key + '"]');
   const output = key => control('[data-final="' + key + '"]');
   const port = key => control('[data-connection="' + key + '"]');
@@ -62,12 +61,12 @@ DRIVER = r"""/* canvas */
     if (url === '/api/execute') {
       const {command,args} = JSON.parse(init.body);
       if (command === 'analysis.save') saves.push(args);
-      if (command === 'analysis.build') builds.push(args);
+      if (command === 'analysis.build-files' || command === 'analysis.build') builds.push(args);
     }
     return send.call(win, url, init);
   };
   async function perform(action) {
-    check(enabled(c(action)) && !c('review-dialog').open, action + ' enabled');
+    await wait(action + ' enabled', () => enabled(c(action)) && !c('review-dialog').open);
     c(action).click();
     await wait(action, () => !q('#page-canvas').inert);
   }
@@ -86,23 +85,24 @@ DRIVER = r"""/* canvas */
     check(!preview.open && enabled(c('submit')) && !c('receipt').dataset.run, 'ready but not submitted');
     return id;
   }
-  function group() {
+  async function group(text = original) {
     op('table.group').click();
-    edit(port('csv'), 'input.csv1', 'change');
+    await bindFixture('csv', text);
+    check(fileField('csv').value && node('input.source1') && !port('csv'), 'connected by reader');
     edit(param('group'), '门店');
     edit(param('value'), '金额');
     check(!output('groups') && !output('form'), 'reader has no file aliases');
   }
   await wait('enabled canvas', () => enabled(op('table.group')));
+  doc.getElementById('canvas-details').click();
   edit(c('graph-id'), 'branch');
+  doc.getElementById('canvas-details').click();
   const original = '门店,金额\n旧店,1\n', replacement = '门店,金额\n新店,9\n';
-  addInput();
-  edit(raw(), original);
 """
 
 
 DUPLICATE = DRIVER + r"""
-  group();
+  await group();
   const first = await saveGraph();
   const editor = () => control('[data-params-json]');
   for (const key of ['value', '\\u0076alue']) {
@@ -123,11 +123,11 @@ DUPLICATE = DRIVER + r"""
 
 
 @pytest.mark.parametrize('live_studio', [DUPLICATE], indirect=True, ids=['duplicate-fields'])
-def test_duplicate_json_parameters_cannot_overwrite_a_saved_revision(live_studio):
+def test_duplicate_json_parameters_cannot_overwrite_a_saved_revision(live_studio, tmp_path):
     observed, _, _, url = live_studio
     seen = observed.get(timeout=35)
     assert 'saved' in seen and seen['saved'] != seen['first'], seen
-    with _alice(url) as api:
+    with _alice(url, tmp_path) as api:
         assert len(api('list')['graphs']) == 2
         assert api('show', revision=seen['saved'])['graph']['nodes'][0]['params']['group'] == seen['label']
 
@@ -137,9 +137,9 @@ def numeric_library(tmp_path):
     from contextlib import closing
     import sqlite3
 
-    from operon.assets import local_files, plan
-    from operon.capsules import interpreter, validation
-    from operon.libraries.manifest import operator_declaration
+    from operonsi.assets import local_files, plan
+    from operonsi.capsules import interpreter, validation
+    from operonsi.libraries.manifest import operator_declaration
 
     folder, manifest = make_package(tmp_path)
     manifest['operators'].pop()  # Only the three-output writer is used by these editor tests.
@@ -182,7 +182,7 @@ def numeric_library(tmp_path):
 
 
 NUMERIC = DRIVER + r"""
-  group();
+  await group();
   op('prices.count').click();
   edit(port('form'), 'n1.form', 'change');
   edit(output('rows'), 'counts');
@@ -219,7 +219,7 @@ NUMERIC = DRIVER + r"""
   for (const [field, invalid] of [['limit','5.0'], ['threshold','1e'], ['threshold','1e999']]) {
     edit(param(field), invalid);
     check(!param(field).validity.valid && c('save').disabled && !revision(), 'reject ' + invalid);
-    node('input.csv1').click();
+    node('input.source1').click();
     node('n2').click();
     check(param(field).value === invalid && !param(field).validity.valid, 'keep incomplete number');
     edit(param(field), field === 'limit' ? huge : '5');
@@ -235,11 +235,11 @@ NUMERIC = DRIVER + r"""
 
 
 @pytest.mark.parametrize('live_studio', [NUMERIC], indirect=True, ids=['numbers'])
-def test_exact_number_fields_and_revision_identity(numeric_library, live_studio, record_property):
+def test_exact_number_fields_and_revision_identity(numeric_library, live_studio, record_property, tmp_path):
     observed, _, _, url = live_studio
     seen = observed.get(timeout=45)
     assert 'third' in seen and len(set(seen.values())) == 3, seen
-    with _alice(url) as api:
+    with _alice(url, tmp_path) as api:
         assert len(api('list')['graphs']) == 3
         for stage in ('first', 'second', 'third'):
             doc = api('show', revision=seen[stage])['graph']
@@ -256,7 +256,7 @@ def test_exact_number_fields_and_revision_identity(numeric_library, live_studio,
 
 
 NUMERIC_LOSS = DRIVER + r"""
-  group();
+  await group();
   op('prices.count').click();
   edit(port('form'), 'n1.form', 'change');
   edit(output('rows'), 'counts');
@@ -294,11 +294,11 @@ NUMERIC_LOSS = DRIVER + r"""
 
 
 @pytest.mark.parametrize('live_studio', [NUMERIC_LOSS], indirect=True, ids=['numeric-loss'])
-def test_numbers_that_would_change_are_not_marked_saved(numeric_library, live_studio, record_property):
+def test_numbers_that_would_change_are_not_marked_saved(numeric_library, live_studio, record_property, tmp_path):
     observed, _, _, url = live_studio
     seen = observed.get(timeout=45)
     assert seen.get('requests') == 2, seen
-    with _alice(url) as api:
+    with _alice(url, tmp_path) as api:
         assert len(api('list')['graphs']) == 2
         params = api('show', revision=seen['first'])['graph']['nodes'][1]['params']
         assert json.dumps(params, sort_keys=True) == '{"power": -1.2, "threshold": 5e-324, "zero": -0.0}'
@@ -306,9 +306,8 @@ def test_numbers_that_would_change_are_not_marked_saved(numeric_library, live_st
 
 
 HEADERLESS = DRIVER + r"""
-  edit(raw(), '001,2\n1,8\n001,4\n');
-  op('operon-seed.read_table').click();
-  edit(port('text'), 'input.csv1', 'change');
+  op('operonsi-seed.read_table').click();
+  await bindFixture('text', '001,2\n1,8\n001,4\n');
   check(!output('form'), 'reader Form is only a connection');
   check(param('format').tagName === 'SELECT' && param('format').value === '' &&
     param('format').selectedOptions[0].disabled && c('inspector').innerText.includes('001'),
@@ -327,11 +326,11 @@ HEADERLESS = DRIVER + r"""
 
 
 @pytest.mark.parametrize('live_studio', [HEADERLESS], indirect=True, ids=['headerless'])
-def test_canvas_reader_requires_layout_and_keeps_text_ids(runtime, official_library, live_studio, record_property):
+def test_canvas_reader_requires_layout_and_keeps_text_ids(runtime, official_library, live_studio, record_property, tmp_path):
     observed, _, _, url = live_studio
     seen = observed.get(timeout=45)
     assert 'capsule' in seen, seen
-    with _alice(url) as api:
+    with _alice(url, tmp_path) as api:
         node, = api('show', revision=seen['saved'])['graph']['nodes']
         assert node['params'] == {'format': 'csv_no_header', 'column_names': 'batch,value',
                                   'info_columns': 'batch'}
@@ -346,20 +345,19 @@ TRANSFORMS = DRIVER + r"""
   const choose = key => q('#canvas-sources [data-source="' + key + '"]').click();
   const language = async lang => {
     if (q('#lang').value === lang) return;
-    await workspacePage('profile');
+    await workspacePage('preferences');
     edit(q('#lang'), lang, 'change');
     await workspacePage('canvas');
-    await wait('translated inspector', () => enabled(op('operon-seed.impute')) && enabled(param('method')));
+    await wait('translated inspector', () => enabled(op('operonsi-seed.impute')) && enabled(param('method')));
   };
-  edit(raw(), '001,2,10\n1,,8\n002,4,6\n2,4,4\n003,10,2\n');
   choose('reader');
-  op('operon-seed.read_table').click();
-  edit(port('text'), 'input.csv1', 'change');
+  op('operonsi-seed.read_table').click();
+  await bindFixture('text', '001,2,10\n1,,8\n002,4,6\n2,4,4\n003,10,2\n');
   edit(param('format'), 'csv_no_header');
   edit(param('column_names'), 'id,x,y');
   edit(param('info_columns'), 'id');
   choose('compute');
-  op('operon-seed.impute').click();
+  op('operonsi-seed.impute').click();
   edit(port('form'), 'n1.form', 'change');
   edit(param('dim'), 'feature');
   check(!output('summary'), 'imputation summary is a log entry');
@@ -379,15 +377,15 @@ TRANSFORMS = DRIVER + r"""
   await language('zh');
   check(param('method').value === 'median' && param('dim').value === 'feature',
     'language switch preserves both method and dimension');
-  op('operon-seed.min_max_scale').click();
+  op('operonsi-seed.min_max_scale').click();
   edit(port('form'), 'n2.form', 'change');
   check(param('dim').closest('label').innerText.includes('sample 可按列计算'), 'column scaling hint');
   edit(param('dim'), 'sample');
-  op('operon-seed.softmax').click();
+  op('operonsi-seed.softmax').click();
   edit(port('form'), 'n3.form', 'change');
   check(param('dim').closest('label').innerText.includes('默认 feature 按行计算'), 'default row normalization hint');
   choose('writer');
-  op('operon-seed.to_csv').click();
+  op('operonsi-seed.to_csv').click();
   edit(port('form'), 'n4.form', 'change');
   edit(output('csv'), 'probabilities');
   const saved = await saveGraph();
@@ -399,6 +397,7 @@ TRANSFORMS = DRIVER + r"""
   const card = () => q('#canvas-output-cards [data-output="probabilities"]');
   await wait('finished', () => enabled(card()));
   card().click();
+  c('prepare-output').click();
   const link = () => q('#canvas-downloads a[download="result.csv"]');
   await wait('CSV output', () => enabled(link()));
   const csv = await (await win.fetch(link().href)).text();
@@ -422,8 +421,8 @@ def test_canvas_transform_choices_and_csv(runtime, official_library, live_studio
     assert record['revision'] == seen['saved'] and record['status'] == 'succeeded'
     steps = record['steps']
     assert [step['operator'] for step in steps] == [
-        dict(library_id='operon-seed', library_version=official_library[1]['version'],
-             operator_id='operon-seed.' + name)
+        dict(library_id='operonsi-seed', library_version=official_library[1]['version'],
+             operator_id='operonsi-seed.' + name)
         for name in ('read_table', 'impute', 'min_max_scale', 'softmax', 'to_csv')]
     ids = ['001', '1', '002', '2', '003']
     assert seen['ids'] == ['id', *ids]
@@ -448,16 +447,15 @@ WRITER_PREVIEW = DRIVER + r"""
   const choose = key => q('#canvas-sources [data-source="' + key + '"]').click();
   const card = key => q('#canvas-output-cards [data-output="' + key + '"]');
   const link = () => q('#canvas-downloads a[download="result.csv"]');
-  edit(raw(), '001,2,甲\n1,,"西,""侧""\n乙"\n1,3,<b>原文</b>\n001,4,=1+2\n');
   choose('reader');
-  op('operon-seed.read_table').click();
-  edit(port('text'), 'input.csv1', 'change');
+  op('operonsi-seed.read_table').click();
+  await bindFixture('text', '001,2,甲\n1,,"西,""侧""\n乙"\n1,3,<b>原文</b>\n001,4,=1+2\n');
   edit(param('format'), 'csv_no_header');
   edit(param('column_names'), 'id,value,note');
   edit(param('info_columns'), 'id,note');
   check(!output('form'), 'no final output name for a Form');
   choose('writer');
-  op('operon-seed.to_csv').click();
+  op('operonsi-seed.to_csv').click();
   edit(port('form'), 'n1.form', 'change');
   edit(output('csv'), 'result_table');
   const saved = await saveGraph();
@@ -474,7 +472,7 @@ WRITER_PREVIEW = DRIVER + r"""
     const reply = await read.call(win, url, init);
     if (url !== '/api/execute') return reply;
     const {command,args} = JSON.parse(init.body);
-    calls.push({command,args});
+    if (command.startsWith('analysis.') && !['analysis.jobs', 'analysis.status'].includes(command)) calls.push({command,args});
     if (command !== 'analysis.export' || !damage) return reply;
     const doc = await reply.json();
     await damage(doc.result, doc.result.files['result.csv']);
@@ -485,6 +483,8 @@ WRITER_PREVIEW = DRIVER + r"""
   c('close-review').click();
   damage = () => new Promise(done => { release = done; });
   card('result_table').click();
+  check(!calls.length, 'preview does not start a transfer');
+  c('prepare-output').click();
   await wait('export held', () => release);
   c('close-review').click();
   q('#canvas-log-cards [data-source="n1.form"]').click();
@@ -504,7 +504,7 @@ WRITER_PREVIEW = DRIVER + r"""
   for (const corrupt of invalid) {
     damage = corrupt;
     if (!c('review-dialog').open) card('result_table').click();
-    else c('prepare-output').click();
+    c('prepare-output').click();
     await wait('refused export', () => enabled(c('prepare-output')));
     check(!link() && c('downloads').innerText.includes('核验失败'), 'no mismatched CSV download');
   }
@@ -544,11 +544,11 @@ def test_verified_csv_preview_and_download_without_resubmission(runtime, officia
 
 
 NUMERIC_PREVIEW = DRIVER + r"""
-  op('operon-seed.read_table').click();
+  op('operonsi-seed.read_table').click();
+  await bindFixture('text', original);
   edit(param('format'), 'csv_header');
-  edit(port('text'), 'input.csv1', 'change');
   edit(param('columns'), '金额');
-  op('operon-seed.scale_features').click();
+  op('operonsi-seed.scale_features').click();
   edit(port('form'), 'n1.form', 'change');
   check(!output('form'), 'no naming of intermediate Forms');
   edit(param('dim'), 'sample');
@@ -560,10 +560,13 @@ NUMERIC_PREVIEW = DRIVER + r"""
     /"max_value":\s*5\.0\b/.test(pre.textContent));
   check(dialog.open && dialog.dataset.view === 'preview' && exact(), 'preview shows the frozen float');
   c('download-plan').click();
-  const download = () => c('downloads')?.querySelector('a[download]');
-  await wait('download capsule', download);
-  check(download().download === capsule + '.opcapsule', 'single-file capsule');
-  const bytes = await (await win.fetch(download().href)).arrayBuffer();
+  const picker = () => q('.personal-picker[open]');
+  const path = '~/capsules/' + capsule + '.opcapsule';
+  await wait('personal destination', () => enabled(picker()?.querySelector('[data-accept]')));
+  check(picker().querySelector('code').textContent + picker().querySelector('[data-name]').value === path, 'single-file capsule');
+  picker().querySelector('[data-accept]').click();
+  await wait('saved to personal workspace', () => c('downloads').textContent.includes(path) && enabled(c('download-plan')));
+  const digest = c('downloads').textContent.match(/SHA-256\s+([a-f0-9]{64})/)[1];
   c('close-review').click();
   node('n2').click();
   edit(param('max_value'), '5');
@@ -571,14 +574,11 @@ NUMERIC_PREVIEW = DRIVER + r"""
   menuAction('undo');
   check(revision() === saved && c('submit').disabled, 'undo restores revision, not a pending submission');
   c('open-capsule').click();
-  const data = new win.DataTransfer();
-  data.items.add(new win.File([bytes], 'capsule.opcapsule', {type:'application/octet-stream'}));
-  c('transfer-file').files = data.files;
-  c('transfer-file').dispatchEvent(new win.Event('change', {bubbles:true}));
+  await selectImport(c('transfer-file'), path);
   c('read-file').click();
   await wait('inspect', () => dialog.dataset.view === 'inspect');
   check(exact() && !c('confirm-submit'), 'offline import review shows the same numeric type');
-  await observe({saved, capsule});
+  await observe({saved, capsule, digest});
 """
 
 
@@ -588,6 +588,8 @@ def test_exact_parameter_in_preview_and_capsule_review(official_library, live_st
     assert 'capsule' in seen, seen
     plan, = (tmp_path / 'data/analysis').glob('*/capsules/*/plan.json')
     assert plan.parent.name == seen['capsule']
+    archive, = (tmp_path / 'data/workspaces').glob('*/capsules/*.opcapsule')
+    assert sha256(archive.read_bytes()).hexdigest() == seen['digest']
     document = json.loads(plan.read_bytes())
     assert document['manifest']['graph.json'] == seen['saved']
     scale = json.loads(document['files']['graph.json'])['nodes'][1]
@@ -598,32 +600,37 @@ def test_exact_parameter_in_preview_and_capsule_review(official_library, live_st
 
 
 UNDO = DRIVER + r"""
-  group();
+  await group();
   const saved = await saveGraph();
   check(!c('build').disabled, 'original ready');
   if (clearAll) menuAction('clear');
-  else node('input.csv1').querySelector('[data-remove]').click();
-  check(!node('input.csv1') && c('build').disabled, 'removed old input');
-  addInput();
+  else node('input.source1').querySelector('[data-remove]').click();
+  check(!node('input.source1') && c('build').disabled, 'removed old input');
+  if (clearAll) op('table.group').click();
+  else node('n1').click();
   check(!raw().value, 'new input starts empty');
-  edit(raw(), replacement);
+  const changedFile = await bindFixture('csv', replacement);
   menuAction('undo');
-  check(!node('input.csv1'), 'undo replacement input');
+  check(!node('input.source1'), 'undo replacement input');
+  if (clearAll) menuAction('undo');
   menuAction('undo');
-  check(node('input.csv1') && node('n1') && revision() === saved, 'restore original graph');
-  node('input.csv1').click();
-  check(clearAll ? !raw().value && c('build').disabled : raw().value === original && !c('build').disabled,
+  check(node('input.source1') && node('n1') && revision() === saved, 'restore original graph');
+  node('input.source1').click();
+  check(raw().value !== changedFile && (!raw().value || raw().value === saves[0].files.source1.path),
     'undo must never attach the new input to the original node');
   menuAction('redo');
+  if (clearAll) menuAction('redo');
   menuAction('redo');
-  node('input.csv1').click();
-  check(raw().value === replacement, 'redo must not attach old input to the new node');
+  node('input.source1').click();
+  check(raw().value === changedFile, 'redo must not attach old input to the new node');
   menuAction('undo');
+  if (clearAll) menuAction('undo');
   menuAction('undo');
-  node('input.csv1').click();
-  edit(raw(), original);
+  node('input.source1').click();
+  if (!raw().value) await bindFixture('',original);
+  if (!revision()) check(await saveGraph() === saved, 'preserve graph after rebinding');
   const capsule = await build();
-  check(saves.length === 1 && builds.length === 1 && JSON.parse(builds[0].inputs).csv1 === original,
+  check(builds.length === 1 && !!builds[0].binding_sha256 && !builds[0].inputs,
     'build after deliberate input confirmation');
   await observe({capsule, saved});
 """
@@ -659,19 +666,14 @@ LINKS = DRIVER + r"""
 RENAME = LINKS + r"""
   const id = () => control('[data-node-id]');
   const rename = key => edit(id(), key);
-  const data = new win.DataTransfer(), file = new win.File([replacement], 'local.csv');
-  data.items.add(file);
-  const picker = control('[data-input-file]');
-  picker.files = data.files;
-  let resume;
-  const read = picker.files[0].arrayBuffer.bind(picker.files[0]);
-  picker.files[0].arrayBuffer = () => new Promise(resolve => { resume = () => resolve(read()); });
-  picker.dispatchEvent(new win.Event('change', {bubbles:true}));
-  rename('source');
-  resume();
-  await wait('read into renamed input', () => raw().value === replacement);
   op('table.group').click();
-  edit(port('csv'), 'input.source', 'change');
+  const changedFile = await bindFixture('csv', replacement);
+  choose('input.source1');
+  check(!control('input[type=file]') && enabled(control('[data-server-input]')), 'server input only');
+  rename('source');
+  check(raw().value === changedFile, 'raw data follows renamed input');
+  choose('n1');
+  check(node('input.source') && fileField('csv').value === changedFile, 'renamed edge');
   edit(param('group'), '门店');
   edit(param('value'), '金额');
   check(!output('groups'), 'log has no file name');
@@ -696,12 +698,12 @@ RENAME = LINKS + r"""
   rename('measurements');
   menuAction('undo');
   choose('input.source');
-  check(raw().value === replacement, 'raw input on undo');
+  check(raw().value === changedFile, 'raw input on undo');
   menuAction('redo');
   choose('input.measurements');
-  check(raw().value === replacement, 'raw input on redo');
+  check(raw().value === changedFile, 'raw input on redo');
   choose('summary');
-  check(port('csv').value === 'input.measurements', 'raw after rename');
+  check(node('input.measurements') && fileField('csv').value === changedFile, 'raw after rename');
   choose('n2');
   check(output('svg').value === 'chart', 'writer alias after rename');
   const saved = await saveGraph(), capsule = await build();
@@ -711,11 +713,11 @@ RENAME = LINKS + r"""
 
 
 @pytest.mark.parametrize('live_studio', [RENAME], indirect=True, ids=['connected-ids'])
-def test_rename_keeps_inputs_connections_and_final_outputs(runtime, live_studio):
+def test_rename_keeps_inputs_connections_and_final_outputs(runtime, live_studio, tmp_path):
     observed, _, _, url = live_studio
     seen = observed.get(timeout=45)
     assert 'capsule' in seen, seen
-    with _alice(url) as api:
+    with _alice(url, tmp_path) as api:
         records = [api('run', capsule=seen[key]) for key in ['old', 'capsule']]
     assert records[0]['result'] == records[1]['result']
     assert records[1]['steps'][0]['outputs']['groups'][0]['group'] == '新店'
@@ -727,22 +729,26 @@ OPTIONAL = LINKS + r"""
   const id = () => control('[data-node-id]');
   const params = () => JSON.parse(control('[data-params-json]').value);
   const unset = key => control('[data-unset="' + key + '"]');
-  addInput();
-  edit(id(), 'csv1');
-  check(!id().validity.valid && node('input.csv2'), 'duplicate raw ID');
-  choose('input.csv1');
+  op('operonsi-seed.read_table').click();
+  await bindFixture('text', original);
+  op('operonsi-seed.read_table').click();
+  await bindFixture('text', replacement);
+  choose('input.source2');
+  edit(id(), 'source1');
+  check(!id().validity.valid && node('input.source2'), 'duplicate raw ID');
+  choose('input.source1');
   edit(id(), 'first');
-  choose('input.csv2');
+  choose('input.source2');
   check(control('[data-id-error]').checkVisibility(), 'confirmation required when conflict disappears');
   id().dispatchEvent(new win.KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
-  check(node('input.csv1') && node('input.first') && !node('input.csv2'), 'apply available ID');
-  op('operon-seed.read_table').click();
+  check(node('input.source1') && node('input.first') && !node('input.source2'), 'apply available ID');
+  choose('n1');
   edit(param('columns'), '金额');
   edit(param('columns'), '');
   check(params().columns === '' && enabled(unset('columns')), 'explicit empty string');
   unset('columns').click();
   check(!Object.hasOwn(params(), 'columns') && unset('columns').disabled, 'omit optional string');
-  op('operon-seed.rank_transform').click();
+  op('operonsi-seed.rank_transform').click();
   const key = 'normal_score';
   check(!Object.hasOwn(params(), key) && unset(key).disabled, 'omitted flag');
   for (const expected of [true,false]) {
@@ -765,23 +771,22 @@ def test_canvas_unset_distinguishes_omitted_values_from_empty_and_false(official
 
 
 FORM_LINKS = LINKS + r"""
-  edit(raw(), '门店,金额\n甲,1\n乙,2\n丙,3\n');
-  group();
-  op('operon-seed.read_table').click();
+  await group('门店,金额\n甲,1\n乙,2\n丙,3\n');
+  op('operonsi-seed.read_table').click();
   edit(param('format'), 'csv_header');
-  edit(port('text'), 'input.csv1', 'change');
+  dragInput('input.source1','n2','text');
   edit(param('columns'), '金额');
-  op('operon-seed.describe').click();
+  op('operonsi-seed.describe').click();
   edit(port('form'), 'n2.form', 'change');
   check(!output('summary') && !node('n3').querySelector('[data-port="summary"]'), 'summary has no connector');
-  edit(c('search'), 'operon-seed.zscore');
-  op('operon-seed.zscore').click();
+  edit(c('search'), 'operonsi-seed.zscore');
+  op('operonsi-seed.zscore').click();
   edit(param('dim'), 'sample');
   check(!output('form'), 'no naming of intermediate Forms');
   check(choices('form').join() === 'n1.form,n2.form,n3.form', 'exclude JSON logs and raw text');
   connect('n2', 'n4');
   check(edges() === 4 && port('form').value === 'n2.form', 'drag Form to Form');
-  connect('input.csv1', 'n4');
+  connect('input.source1', 'n4');
   check(edges() === 4 && port('form').value === 'n2.form' && c('status').textContent.includes('类型'),
     'reject raw file and preserve previous Form connection');
   connect('n3', 'n4');
@@ -796,7 +801,7 @@ FORM_LINKS = LINKS + r"""
   const load = () => q('#canvas-saved-rows [data-canvas-graph-load="' + saved + '"]');
   await wait('select saved graph', () => enabled(load()));
   load().click();
-  await wait('reload without input', () => !q('#page-canvas').inert && c('build').disabled);
+  await wait('reload graph', () => !q('#page-canvas').inert && revision() === saved);
   choose('n4');
   check(revision() === saved && choices('form').join() === 'n1.form,n2.form,n3.form' &&
     port('form').value === 'n2.form', 'restored typed binding');
@@ -805,11 +810,11 @@ FORM_LINKS = LINKS + r"""
 
 
 @pytest.mark.parametrize('live_studio', [FORM_LINKS], indirect=True, ids=['form-links'])
-def test_canvas_form_ports_exclude_plain_json(runtime, official_library, live_studio, record_property):
+def test_canvas_form_ports_exclude_plain_json(runtime, official_library, live_studio, record_property, tmp_path):
     observed, _, _, url = live_studio
     seen = observed.get(timeout=45)
     assert seen.get('choices') == ['n1.form', 'n2.form', 'n3.form'], seen
-    with _alice(url) as api:
+    with _alice(url, tmp_path) as api:
         graph = api('show', revision=seen['saved'])['graph']
         nodes = {node['id']: node for node in graph['nodes']}
         assert nodes['n3']['inputs'] == nodes['n4']['inputs'] == {'form': 'n2.form'}
@@ -835,11 +840,11 @@ CONNECTIONS = LINKS + r"""
   drag(op('table.group'), 'dragstart');
   drag(q('#canvas'), 'dragover');
   drag(q('#canvas'), 'drop');
-  check(node('n1') && !port('csv').value, 'dropped group');
+  check(node('n1') && !fileField('csv').value, 'dropped group');
+  const originalFile = await bindFixture('csv', original);
   edit(param('group'), '门店');
   check(!output('groups'), 'group values cannot be exposed as files');
-  connect('input.csv1', 'n1');
-  check(edges() === 1 && port('csv').value === 'input.csv1', 'text to text');
+  check(edges() === 1 && !!fileField('csv').value && !!node('input.source1'), 'text to text');
   await rejected('missing measure');
   check(param('group').value === '门店' && !output('groups'), 'preserve incomplete draft');
   edit(param('value'), '金额');
@@ -851,8 +856,8 @@ CONNECTIONS = LINKS + r"""
   editor().dispatchEvent(new win.Event('change', {bubbles:true}));
   check(c('save').disabled && c('build').disabled && !revision() && !q('#canvas-saved-rows [data-canvas-graph-load]') &&
     c('status').textContent.includes('JSON') && saves.length === attempts, 'block malformed parameters locally');
-  choose('input.csv1');
-  check(raw().value === original, 'invalid draft leaves CSV intact');
+  choose('input.source1');
+  check(raw().value === originalFile, 'invalid draft leaves CSV intact');
   choose('n1');
   check(editor().value === broken && param('value').disabled && enabled(control('[data-discard-params]')),
     'keep the draft until corrected or explicitly discarded');
@@ -861,16 +866,16 @@ CONNECTIONS = LINKS + r"""
   check(JSON.parse(editor().value).group === '门店', 'resume structured editing after discarding invalid JSON');
   op('chart.bar').click();
   check(choices('groups').join() === 'n1.form', 'incompatible text excluded');
-  connect('input.csv1', 'n2');
+  connect('input.source1', 'n2');
   check(edges() === 1 && !port('groups').value && c('status').textContent, 'reject dragged type mismatch');
   edit(output('svg'), 'chart');
   await rejected('missing connection');
   connect('n1', 'n2');
   check(edges() === 2 && port('groups').value === 'n1.form', 'Form to Form');
   choose('n1');
-  check(choices('csv').join() === 'input.csv1', 'descendant and self excluded');
+  check(!port('csv') && fileField('csv').value === originalFile, 'descendant and self excluded');
   check(!node('n2').querySelector('.port-out') && edges() === 2 &&
-    port('csv').value === 'input.csv1', 'a writer cannot feed a reader');
+    !!fileField('csv').value && !!node('input.source1'), 'a writer cannot feed a reader');
   c('edges').querySelector('path.canvas-edge[data-edge="1"]').dispatchEvent(
     new win.MouseEvent('click', {bubbles:true}));
   check(edges() === 1, 'remove edge');
@@ -888,16 +893,16 @@ CONNECTIONS = LINKS + r"""
   await wait('visible revision', () => enabled(load()));
   load().click();
   await wait('load without input', () => !q('#page-canvas').inert && !c('saved-pool').matches(':popover-open') &&
-    c('build').disabled && c('submit').disabled);
+    !c('build').disabled && c('submit').disabled);
   choose('n2');
   check(output('svg').value.split(',').map(x => x.trim()).sort().join() === 'alias,chart', 'reload aliases');
   choose('n1');
   check(revision() === first && param('value').value === '金额', 'reload parameters');
   edit(param('value'), '含税');
   check(!revision() && c('build').disabled && c('submit').disabled, 'editing invalidates prior plan');
-  choose('input.csv1');
-  check(!raw().value, 'revision does not retain raw CSV');
-  edit(raw(), '门店,含税\n新店,9\n新店,5\n');
+  choose('input.source1');
+  check(raw().value === originalFile, 'saved path without contents');
+  await bindFixture('', '门店,含税\n新店,9\n新店,5\n');
   const second = await saveGraph();
   const rebuilt = await build();
   check(first !== second && capsule !== rebuilt && builds.length === 2 &&
@@ -907,11 +912,11 @@ CONNECTIONS = LINKS + r"""
 
 
 @pytest.mark.parametrize('live_studio', [CONNECTIONS], indirect=True, ids=['links-and-validation'])
-def test_canvas_reject_invalid_draft_repair_save_and_rebuild(runtime, live_studio):
+def test_canvas_reject_invalid_draft_repair_save_and_rebuild(runtime, live_studio, tmp_path):
     observations, _, _, url = live_studio
     seen = observations.get(timeout=45)
     assert 'rebuilt' in seen, seen
-    with _alice(url) as api:
+    with _alice(url, tmp_path) as api:
 
         history = api('list')
         assert len(history['graphs']) == len(history['capsules']) == 2
@@ -921,7 +926,7 @@ def test_canvas_reject_invalid_draft_repair_save_and_rebuild(runtime, live_studi
             graph = api('show', revision=revision)['graph']
             first, second = graph['nodes']
             assert first['params'] == {'group': '门店', 'value': column}
-            assert first['inputs'] == {'csv': 'input.csv1'} and second['inputs'] == {'groups': 'n1.form'}
+            assert first['inputs'] == {'csv': 'input.source1'} and second['inputs'] == {'groups': 'n1.form'}
             assert graph['outputs'] == {'alias': 'n2.svg', 'chart': 'n2.svg'}
             record = api('run', capsule=seen[key])
             assert record['status'] == 'succeeded' and record['revision'] == revision
@@ -933,78 +938,70 @@ def test_canvas_reject_invalid_draft_repair_save_and_rebuild(runtime, live_studi
 
 
 FILES = DRIVER + r"""
-  group();
+  await group();
   const saved = await saveGraph();
   const first = await build();
-  node('input.csv1').click();
-  const file = bytes => new win.File([bytes], '私人原件.csv', {type:'text/csv'});
-  function choose(item) {
-    const transfer = new win.DataTransfer();
-    transfer.items.add(item);
-    const picker = control('[data-input-file]');
-    picker.files = transfer.files;
-    picker.dispatchEvent(new win.Event('change', {bubbles:true}));
-    return picker;
-  }
-  const blank = {empty:'', whitespace:' \t\u3000', crlf:'\r\n', bom:'\ufeff', bom_crlf:'\ufeff\r\n',
-    mixed:' \ufeff\t\u3000\ufeff\r\n', next_line:'\u0085', file_separator:'\u001c'};
-  const invalid = {...blank, nul:'a\0b'};
-  const rejected = [];
-  for (const [kind, bytes] of Object.entries({...invalid, utf8:new Uint8Array([255]), large:'a'.repeat(1048577)})) {
-    const picker = choose(file(bytes));
-    await wait('read ' + kind, () => !picker.isConnected);
-    check(c('status').textContent.includes('UTF-8') && !raw().value && c('build').disabled &&
-      c('submit').disabled && revision() === saved && !c('result').textContent.includes(first),
-      'remove old result and reject ' + kind);
+  node('input.source1').click();
+  await observe({lease:'server'});
+  const rejected = [], previous = raw().value;
+  for (const kind of ['empty','whitespace','crlf','bom','bom_crlf','mixed','next_line','file_separator','nul','utf8']) {
+    edit(raw(), 'bad-' + kind + '.csv');
+    raw().dispatchEvent(new win.Event('change',{bubbles:true}));
+    await wait('rejected ' + kind, () => !raw().validity.valid);
+    check(!control('[data-input-text]') && c('build').disabled, 'no manual source or build for ' + kind);
     rejected.push(kind);
-    edit(raw(), original);
-    check(!c('build').disabled, 'manual recovery');
   }
-  for (const [kind, text] of Object.entries(invalid)) {
-    edit(raw(), text.replaceAll('\r\n', '\n'));
-    check(c('build').disabled, 'no invalid pasted input: ' + kind);
-    await perform('check');
-    check(c('review-dialog').open && c('confirm-build').disabled && builds.length === 1,
-      'cannot build from review: ' + kind);
-    c('close-review').click();
-  }
-  const unreadable = file(original);
-  unreadable.arrayBuffer = async () => { throw Error('file disappeared'); };
-  const picker = choose(unreadable);
-  await wait('unreadable file', () => !picker.isConnected && !raw().value);
-  check(c('build').disabled && c('status').textContent.includes('UTF-8') &&
-    !c('status').textContent.includes('disappeared'), 'failed disk read');
-  const stalled = file(original);
+  edit(raw(), previous);
+  await bindPath('large.csv');
+  check(c('submit').disabled && !revision() && c('build').disabled, 'server selection clears old result');
+  check(await saveGraph() === saved, 'binding changes separately from graph ID');
+  await perform('check');
+  check(c('confirm-build').disabled && enabled(c('local-inputs')) && builds.length === 1, 'large requires local');
+  c('close-review').click();
+  const originalFetch = win.fetch;
   let release;
-  stalled.arrayBuffer = () => new Promise(done => { release = done; });
-  choose(stalled);
-  check(release && c('build').disabled, 'no build during read');
-  edit(raw(), replacement);
-  release(new TextEncoder().encode(original).buffer);
-  await new Promise(done => setTimeout(done, 0));
-  check(raw().value === replacement && !c('build').disabled, 'typing supersedes late disk read');
+  win.fetch = async (url, init) => {
+    const reply = await originalFetch(url, init);
+    if (url === '/api/files/inspect' || (url === '/api/execute' && JSON.parse(init.body).command === 'analysis.inspect'))
+      await new Promise(resolve => {release=resolve});
+    return reply;
+  };
+  edit(raw(), 'slow.csv');
+  raw().dispatchEvent(new win.Event('change',{bubbles:true}));
+  await wait('pending inspection', () => release);
+  win.fetch = originalFetch;
+  const changedFile = await bindFixture('', replacement);
+  release();
+  await new Promise(done => setTimeout(done, 100));
+  check(raw().value === changedFile, 'newer selection wins');
+  await saveGraph();
   const typed = await build();
-  check(typed !== first && JSON.parse(builds[1].inputs).csv1 === replacement, 'build current value');
-  const rawLimit = 'x'.repeat(1048576);
-  edit(raw(), rawLimit);
-  check(c('submit').disabled && !c('result').textContent.includes(typed) &&
-    !c('review-dialog').textContent.includes(typed), 'changing input clears old ID');
-  await perform('build');
-  check(c('submit').disabled && builds.length === 2 && c('result').textContent.includes('1 MiB') &&
-    raw().value === rawLimit, 'size includes JSON, keep local text for revision');
-  const valid = '\ufeff门店,金额\r\n确认,7\r\n';
-  choose(file(valid));
-  await wait('replacement ready', () => !c('build').disabled && raw().value.includes('确认'));
+  await bindFixture('', '\ufeff门店,金额\r\n确认,7\r\n');
+  await saveGraph();
   const loaded = await build();
-  check(JSON.parse(builds[2].inputs).csv1 === valid && !JSON.stringify(builds).includes('私人原件.csv'),
-    'freeze exact UTF-8 text without local filename');
+  check(builds.length === 3 && builds.every(b => b.binding_sha256 && !b.inputs && !Object.keys(b.files).length),
+    'use verified graph bindings directly');
   await observe({first, typed, loaded, rejected});
 """
 
 
-@pytest.mark.parametrize('live_studio', [FILES], indirect=True, ids=['local-files'])
-def test_canvas_recover_invalid_or_late_local_file_before_building(live_studio, tmp_path, record_property):
-    seen = live_studio[0].get(timeout=45)
+@pytest.mark.parametrize('live_studio', [FILES], indirect=True, ids=['server-files'])
+def test_canvas_recover_invalid_or_late_server_file_before_building(live_studio, tmp_path, record_property):
+    from operonsi.analysis import Workspace
+    from test_analysis_files import put
+    observed, resume, accounts, _ = live_studio
+    assert observed.get(timeout=45) == {'lease': 'server'}
+    ws = Workspace(accounts.data_root, accounts._peer_account('alice'), root=tmp_path)
+    invalid = {'empty': '', 'whitespace': ' \t\u3000', 'crlf': '\r\n', 'bom': '\ufeff', 'bom_crlf': '\ufeff\r\n',
+               'mixed': ' \ufeff\t\u3000\ufeff\r\n', 'next_line': '\u0085', 'file_separator': '\u001c', 'nul': 'a\x00b'}
+    for kind, text in invalid.items():
+        put(ws, 'bad-' + kind + '.csv', text.encode())
+    put(ws, 'bad-utf8.csv', b'\xff')
+    put(ws, 'large.csv', b'a' * 1048577)
+    put(ws, 'slow.csv', b'old response')
+    resume.set()
+    seen = observed.get(timeout=45)
+    assert seen.get('rejected') == [*invalid, 'utf8'], seen
     assert 'loaded' in seen, seen
     expected = {seen['first']: '门店,金额\n旧店,1\n', seen['typed']: '门店,金额\n新店,9\n',
                 seen['loaded']: '\ufeff门店,金额\r\n确认,7\r\n'}
@@ -1022,9 +1019,9 @@ def test_canvas_recover_invalid_or_late_local_file_before_building(live_studio, 
 
 
 FIRST_SAVE = DRIVER + r"""
-  group();
+  await group();
   const drafts = () => param('value').value === '金额' && !output('groups') &&
-    port('csv').value === 'input.csv1';
+    !!fileField('csv').value && !!node('input.source1');
   check(!q('#canvas-saved-rows [data-canvas-graph-load]') && drafts(), 'start from a new graph');
   await observe({lease:'first-save'});
   await perform('save');
@@ -1035,8 +1032,8 @@ FIRST_SAVE = DRIVER + r"""
   await perform('compare');
   check(!c('result').hidden && c('result').textContent.includes('抢先保存') && drafts() &&
     !c('keep').hidden && !c('keep').disabled, 'compare without replacing draft');
-  node('input.csv1').click();
-  check(raw().value === original, 'local text retained');
+  node('input.source1').click();
+  check(raw().value === saves[0].files.source1.path, 'local binding retained');
   await observe({lease:'compared'});
   await perform('keep');
   const kept = revision();
@@ -1050,10 +1047,10 @@ FIRST_SAVE = DRIVER + r"""
 
 
 @pytest.mark.parametrize('live_studio', [FIRST_SAVE], indirect=True, ids=['concurrent-creation'])
-def test_canvas_first_save_collision_requires_review_before_a_new_revision(runtime, live_studio):
+def test_canvas_first_save_collision_requires_review_before_a_new_revision(runtime, live_studio, tmp_path):
     observations, resume, _, url = live_studio
     assert observations.get(timeout=35) == {'lease': 'first-save'}
-    with _alice(url) as api:
+    with _alice(url, tmp_path) as api:
 
         graph = api('discover')['example']['graph']
         graph.update(graph_id='branch', name='抢先保存')

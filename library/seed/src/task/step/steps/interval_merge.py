@@ -49,7 +49,7 @@ _STAT_LABELS = ("start", "end", "length", "n_intervals")
 
 class IntervalMergeStep(Step):
     """Merge overlapping BED intervals per chromosome."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'interval_merge.parameters.json'
     definition = {
         'protocol_revision': '1.0',

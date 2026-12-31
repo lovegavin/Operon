@@ -16,7 +16,7 @@ _NAMES = ["lm_statistic", "lm_p", "f_statistic", "f_p", "lags", "n"]
 
 
 class ArchTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'arch_test.ArchTestStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

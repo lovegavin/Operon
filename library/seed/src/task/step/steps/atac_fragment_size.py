@@ -15,7 +15,7 @@ from src.task.step.steps._atac_utils import bam_path, iter_fragments
 
 class AtacFragmentSizeStep(Step):
     """Histogram of ATAC-seq fragment lengths."""
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'atac_fragment_size.parameters.json'
     definition = {
         'protocol_revision': '1.0',

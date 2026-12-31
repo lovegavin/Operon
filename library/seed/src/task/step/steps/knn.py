@@ -47,7 +47,7 @@ def _knn_predict(x_train, y_train, x_test, k, weights):
 
 
 class KnnStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "knn.KnnStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',

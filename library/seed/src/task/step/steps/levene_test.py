@@ -12,7 +12,7 @@ from ._tests50_common import grouped_expression
 
 
 class LeveneTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Levene test for each feature.
 
     ``center="mean"`` is Levene's test; ``center="median"`` is the
@@ -66,6 +66,8 @@ class LeveneTestStep(Step):
 
     def run(self, ctx: Context, inputs) -> None:
         center = ctx.step_params.get("center", "mean")
+        if center not in ("mean", "median"):
+            raise StepError("levene_test: center must be mean or median")
         self._run_variance(ctx, inputs, center)
 
     def _run_variance(self, ctx: Context, inputs, center: str) -> None:
@@ -91,7 +93,14 @@ class LeveneTestStep(Step):
                 values.append(column)
             if not values:
                 continue
-            result = stats.levene(*values, center=center)
+            # Levene's statistic is scale invariant. Protect its squared deviations
+            # from underflow and overflow on a common change of units.
+            _, exponent = np.frexp(max(np.max(np.abs(x)) for x in values))
+            scaled = [np.ldexp(x, -exponent) for x in values]
+            with np.errstate(invalid="ignore", divide="ignore"):
+                result = stats.levene(*scaled, center=center)
+            if not np.isfinite(result).all():
+                continue
             n_total = int(sum(value.size for value in values))
             rows.append([
                 float(result.statistic),

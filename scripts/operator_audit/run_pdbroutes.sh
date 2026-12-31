@@ -1,5 +1,5 @@
 #!/bin/bash
-cd /home/gavin/Operon || exit 1
+cd /home/gavin/OperonSI || exit 1
 PY=/home/gavin/bp-numpy21/bin/python
 ok=0
 fail=0

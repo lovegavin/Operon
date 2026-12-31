@@ -8,6 +8,7 @@ from src.core.errors import StepError
 from src.task.step.base import Step
 
 from ._b81_common import table
+from ._observed_values import observed_data
 
 STATISTICS = ("simpson", "inverse_simpson", "evenness", "richness")
 
@@ -41,7 +42,7 @@ def simpson_summary(values) -> dict:
 
 
 class DiversitySimpsonStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "diversity_simpson.DiversitySimpsonStep.parameters.json"
 
     definition = {
@@ -101,9 +102,11 @@ class DiversitySimpsonStep(Step):
                 f"[{abundance_dim}] is required, got {list(form.dims)}"
             )
 
-        summary = simpson_summary(form.data)
-        ctx[out_name] = table(
+        summary = simpson_summary(observed_data(form))
+        result = table(
             ["simpson"],
             [[summary["simpson"], summary["inverse_simpson"], summary["evenness"], summary["richness"]]],
             list(STATISTICS),
         )
+        result.info["missing_code"] = np.nan
+        ctx[out_name] = result

@@ -237,7 +237,7 @@ def _export_summary(form) -> dict:
     }
 
 class ProdigalGenesStep(Step):
-    provider = "operon-core"
+    provider = "operonsi-core"
     parameters_file = "prodigal_genes.ProdigalGenesStep.parameters.json"
     definition = {
         'protocol_revision': '1.0',
@@ -301,7 +301,7 @@ class ProdigalGenesStep(Step):
         if not sequences:
             raise StepError("prodigal_genes: the input carries no sequence")
         binary_text = str(params.get("prodigal_path", "") or "").strip() or os.environ.get(
-            "OPERON_PRODIGAL_PATH", ""
+            "OPERONSI_PRODIGAL_PATH", ""
         )
         # An empty path falls back to the genomics environment tool (the same
         # lookup the other subprocess operators use); an explicit path must name

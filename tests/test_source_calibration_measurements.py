@@ -20,11 +20,12 @@ CURVE, SLOPE, HL = "calibration_curve", "calibration_slope", "hosmer_lemeshow"
 BLAND, DEMING = "bland_altman", "deming_regression"
 METHODS = (CURVE, SLOPE, HL, BLAND, DEMING)
 HELPERS = {
-    CURVE: ("_stats21_common",),
-    SLOPE: ("_clinical22_common", "_stats21_common", "_ext_common"),
-    HL: ("_stats21_common", "_ext_common"),
-    BLAND: ("_ext_common",),
-    DEMING: ("_stats20_common", "_method33_common", "_agreement32_common", "_stats21_common", "_ext_common"),
+    CURVE: ("_stats21_common", "_observed_values"),
+    SLOPE: ("_clinical22_common", "_stats21_common", "_ext_common", "_observed_values"),
+    HL: ("_stats21_common", "_ext_common", "_observed_values"),
+    BLAND: ("_ext_common", "_observed_values"),
+    DEMING: ("_stats20_common", "_method33_common", "_agreement32_common", "_stats21_common", "_ext_common",
+             "_observed_values"),
 }
 X, Y = "001", "1"
 FORM_ATOL, LOG_ATOL = 5e-6, 2e-10
@@ -163,34 +164,9 @@ def _reference(name, p, x, y):
     return [[float(v)] for v in metrics.values()], labels, log, info, method
 
 
-def _invalid_fit(case, x, y, result, log):
-    from scipy import stats
-    from scipy.special import logit
-
-    if case == "constant":
-        rank = int(np.linalg.matrix_rank(np.column_stack((np.ones(len(x)), logit(x)))))
-        assert rank == 1 and log["calibration_slope"] == log["slope_se"] == 0
-        assert result["data"][4:6] == [[0.], [0.]]
-        return dict(reason="non_identifiable_slope", control=dict(reference="numpy.linalg.matrix_rank", rank=rank))
-    if case == "two_groups":
-        assert log["df"] == 0 and log["p"] == 1 and log["n_bins"] == 2
-        assert np.isnan(stats.chi2.sf(log["statistic"], 0)) and result["data"][2] == [1.]
-        return dict(reason="undefined_tail_given_zero_df", control=dict(reference="scipy.stats.chi2.sf", p=None))
-    assert case == "zero_expected" and np.sum(y[x == 0]) > 0 and 0 < log["p"] < 1
-    order = np.argsort(x)
-    expected = x[order].reshape(4, -1).sum(axis=1)
-    observed = y[order].reshape(4, -1).sum(axis=1)
-    assert expected[0] == 0 and observed[0] > 0
-    with np.errstate(divide="ignore"):
-        test = stats.chisquare(np.r_[observed, 8-observed], np.r_[expected, 8-expected], ddof=5)
-    assert np.isinf(test.statistic) and np.isfinite(log["statistic"])
-    return dict(reason="impossible_events_omitted", control=dict(reference="scipy.stats.chisquare",
-                expected=expected.tolist(), observed=observed.tolist(), statistic="infinite"))
-
-
 def _compare(result, log, target):
     values, labels, expected_log, info, _ = target
-    assert result["dtype"] == "float32" and result["dims"] == list(labels) and result["labels"] == labels
+    assert result["dtype"] == "float64" and result["dims"] == list(labels) and result["labels"] == labels
     assert not result["axis_info"] and result["info"] == info
     actual = np.asarray(result["data"])
     assert actual.shape == np.shape(values)
@@ -234,13 +210,8 @@ def test_source_calibration_and_pairs(name, case, isolated_runtime, record_prope
                  provenance="Deterministic synthetic measurements",
                  limitations="Historical API, selected scalar and table cases only. No protocol credit.")
     ctx = _Context(**p)
-    if case in ("zero_expected", "two_groups") or (case == "constant" and name == SLOPE):
-        step.run(ctx, [form])
-        assert list(ctx) == ["checked"]
-        result, log = _snapshot(ctx["checked"]), step.export(ctx)
-        proof.update(conclusion="discrepancy", expected="StepError and no output", observed=result,
-                     observed_log=log, **_invalid_fit(case, x, y, result, log))
-    elif case in ("invalid", "absent", "short", "same") or (case == "constant" and name in (HL, DEMING)):
+    if (case in ("zero_expected", "two_groups", "invalid", "absent", "short", "same")
+            or case == "constant" and name in (HL, DEMING, SLOPE)):
         with pytest.raises(StepError) as err:
             step.run(ctx, [form])
         assert not ctx
@@ -254,22 +225,9 @@ def test_source_calibration_and_pairs(name, case, isolated_runtime, record_prope
                      reference=target[4], observed=result, observed_log=log, metric="per-field absolute error",
                      tolerance=dict(form=FORM_ATOL, log=LOG_ATOL))
         if case == "empty_bins":
-            from scipy.stats import chi2
-
-            # Four populated groups. Reproduce the old p-value with the two extra empty groups.
-            expected = target[2]
-            assert expected["n_bins"] == 4 and expected["df"] == 2 and log["n_bins"] == 6
-            legacy = dict(expected, df=4, n_bins=6, p=float(chi2.sf(expected["statistic"], 4)))
-            check = ([[legacy[k]] for k in target[1]["statistic"]], target[1], legacy, *target[3:])
-            control = _compare(result, log, check)
-            assert control["max_form"] <= FORM_ATOL and control["max_log"] <= LOG_ATOL
-            error = float(abs(expected["p"] - log["p"]))
-            assert error > LOG_ATOL
-            proof.update(conclusion="discrepancy", reason="empty_bins_in_df", control=legacy,
-                         control_errors=control, deviation=dict(df=2, n_bins=2, p=error))
-        else:
-            diff = _compare(result, log, target)
-            assert diff["max_form"] <= FORM_ATOL and diff["max_log"] <= LOG_ATOL
-            proof.update(conclusion="pass", deviation=diff)
+            assert target[2]["n_bins"] == log["n_bins"] == 4 and log["df"] == 2
+        diff = _compare(result, log, target)
+        assert diff["max_form"] <= FORM_ATOL and diff["max_log"] <= LOG_ATOL
+        proof.update(conclusion="pass", deviation=diff)
     assert ctx.step_params == proof["parameters"] and _snapshot(form) == proof["input"]
     record_property("source_calibration", json.dumps(proof, ensure_ascii=False, allow_nan=False, sort_keys=True))

@@ -6,9 +6,9 @@ import runpy
 
 import pytest
 
-from operon.capsules.interpreter import check_trusted
-from operon.libraries.manifest import operator_entries
-from operon.libraries.package import read_library_wheel
+from operonsi.capsules.interpreter import check_trusted
+from operonsi.libraries.manifest import operator_entries
+from operonsi.libraries.package import read_library_wheel
 from scripts import build_spatial_library as spatial
 
 
@@ -138,7 +138,7 @@ def test_invalid_spatial_encodings(bad):
 def test_trust_requires_exact_source_declaration_and_version(tmp_path):
     package = read_library_wheel(spatial.build(tmp_path))
     for meta, path, _ in operator_entries(package["manifest"], package["files"]):
-        key = ("operon-spatial", "1.3.0", meta["operator_id"])
+        key = ("operonsi-spatial", "1.3.0", meta["operator_id"])
         source = package["files"][path].decode()
         check_trusted({key: (meta, source)})
         with pytest.raises(ValueError, match="source"):

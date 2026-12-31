@@ -4,7 +4,7 @@ Section 14.9 of the readiness handover makes the direction single: an
 environment declares the resources it needs, the operators it provides and the
 readers it provides; an operator or reader never names an environment.  This
 script performs the one-off migration that moves the existing assignments into
-``operon/environments.json``:
+``operonsi/environments.json``:
 
 * ``operators`` and ``readers`` on every environment are rebuilt from the
   packaged descriptors (``builtin_packages.json``), which is where the old
@@ -27,8 +27,8 @@ from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST = ROOT / "library/seed/operon/environments.json"
-PACKAGES = ROOT / "library/seed/operon/builtin_packages.json"
+MANIFEST = ROOT / "library/seed/operonsi/environments.json"
+PACKAGES = ROOT / "library/seed/operonsi/builtin_packages.json"
 
 
 def _load(path: Path):

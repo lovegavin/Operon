@@ -14,7 +14,7 @@ from src.reader.readers._table_common import table_form
 
 
 class CramReader(Reader):
-    provider = 'operon-readers'
+    provider = 'operonsi-readers'
     """Compressed Reference-oriented Alignment/Map reader."""
     parameters_file = 'cram_reader.CramReader.parameters.json'
     definition = {

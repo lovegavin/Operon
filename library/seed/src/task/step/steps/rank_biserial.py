@@ -7,11 +7,11 @@ from scipy import stats
 from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
-from ._matrix_common import grouped
+from ._matrix_common import observed_feature, observed_groups
 
 
 class RankBiserialStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Per-feature rank-biserial correlation, positive when group0 tends larger."""
     parameters_file = 'rank_biserial.RankBiserialStep.parameters.json'
     definition = {
@@ -59,7 +59,7 @@ class RankBiserialStep(Step):
 
     def run(self, ctx: Context, inputs) -> None:
         data, meta = inputs
-        columns, features, groups = grouped(
+        columns, features, groups = observed_groups(
             data, meta,
             ctx.step_params.get("sample_dim", "sample"),
             ctx.step_params.get("feature_dim", "feature"),
@@ -70,7 +70,7 @@ class RankBiserialStep(Step):
             raise StepError("rank_biserial needs exactly two groups")
         rows = []
         for i in range(len(features)):
-            a, b = columns[0][:, i], columns[1][:, i]
+            a, b = observed_feature(columns, i)
             result = stats.mannwhitneyu(a, b, alternative="two-sided")
             denom = len(a) * len(b)
             rows.append([2.0 * float(result.statistic) / denom - 1.0])

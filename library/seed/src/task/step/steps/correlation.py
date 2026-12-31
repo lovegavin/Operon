@@ -71,7 +71,7 @@ _VECTOR_METRICS = ("pearson_r", "pearson_p", "spearman_r", "spearman_p", "n")
 
 class CorrelationStep(Step):
     """Pairwise correlation matrix along one axis."""
-    provider = 'operon-microbiome'
+    provider = 'operonsi-microbiome'
     parameters_file = 'correlation.parameters.json'
     definition = {
         'protocol_revision': '1.0',
@@ -338,14 +338,17 @@ def _compute_correlation(metric, X, valid, min_valid):
 
 def _pairwise_metric(metric, x, y):
     with np.errstate(invalid="ignore", divide="ignore"):
-        if metric == "pearson":
-            xc = x - x.mean()
-            yc = y - y.mean()
-            sx = np.sqrt((xc ** 2).sum())
-            sy = np.sqrt((yc ** 2).sum())
-            if sx < 1e-12 or sy < 1e-12:
+        if metric in ("pearson", "cosine"):
+            scale_x, scale_y = np.max(np.abs(x)), np.max(np.abs(y))
+            if scale_x == 0 or scale_y == 0:
                 return np.nan
-            return float((xc * yc).sum() / (sx * sy))
+            a, b = x / scale_x, y / scale_y
+            if metric == "pearson":
+                a, b = a - a.mean(), b - b.mean()
+            na, nb = np.linalg.norm(a), np.linalg.norm(b)
+            if na == 0 or nb == 0:
+                return np.nan
+            return float(np.clip((a / na) @ (b / nb), -1.0, 1.0))
 
         if metric == "spearman":
             rx = _rankdata(x)
@@ -360,13 +363,6 @@ def _pairwise_metric(metric, x, y):
 
         if metric == "kendall":
             return _kendall_tau(x, y)
-
-        if metric == "cosine":
-            nx = np.sqrt((x ** 2).sum())
-            ny = np.sqrt((y ** 2).sum())
-            if nx < 1e-12 or ny < 1e-12:
-                return np.nan
-            return float((x * y).sum() / (nx * ny))
 
         if metric == "jaccard":
             inter = float((x * y).sum())

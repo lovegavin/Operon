@@ -32,7 +32,7 @@ def overrepresented_rows(path, threshold, max_reads, adapters):
 
 
 class FastqOverrepresentedStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'fastq_overrepresented.parameters.json'
     definition = {
         'protocol_revision': '1.0',

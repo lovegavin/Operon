@@ -6,9 +6,9 @@ import os
 import pytest
 
 from csv_workflow import check_run, cross_system, csv_text, frozen_replay, three_interfaces
-from operon import analysis
-from operon.capsules import validation
-from operon.libraries import install_library
+from operonsi import analysis
+from operonsi.capsules import validation
+from operonsi.libraries import install_library
 from runtime_assets import install
 from scripts import build_grayscale_library as library
 from test_analysis_surfaces import analysts, provisioned
@@ -37,7 +37,7 @@ def test_otsu_frozen_after_uninstall(workspace, tmp_path, record_property):
     graph, raw = graph_and_inputs("tiny")
     terms = ("foreground", "Otsu", "info.missing_code", "灰度", "grayscale", "info.transform=grayscale.otsu_mask")
     record_property("grayscale_graph", frozen_replay(
-        workspace, tmp_path, library, graph, raw, graph, _check(graph, "tiny"), terms, "OPERON_GRAYSCALE_EXPORT"))
+        workspace, tmp_path, library, graph, raw, graph, _check(graph, "tiny"), terms, "OPERONSI_GRAYSCALE_EXPORT"))
 
 
 def test_missing_pixel_stops_before_writer(workspace, tmp_path, record_property):
@@ -69,9 +69,9 @@ def test_otsu_interfaces(analysts, official, tmp_path, record_property):
         analysts, official, tmp_path, library, graph, raw, _check(graph, "dark")))
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_GRAYSCALE_PEER"), reason="Requires a pinned opposite-system export")
+@pytest.mark.skipif(not os.getenv("OPERONSI_GRAYSCALE_PEER"), reason="Requires a pinned opposite-system export")
 def test_otsu_peer(tmp_path, record_property):
     pytest.importorskip("skimage.filters")
     graph, raw = graph_and_inputs("tiny")
     record_property("grayscale_peer", cross_system(
-        tmp_path, "OPERON_GRAYSCALE_PEER", library, graph, raw, _check(graph, "tiny")))
+        tmp_path, "OPERONSI_GRAYSCALE_PEER", library, graph, raw, _check(graph, "tiny")))

@@ -12,7 +12,7 @@ from ._ext_common import group_values, labels_in_order, make_form, reorder, requ
 
 
 class TostEquivalenceStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     parameters_file = 'tost_equivalence.TostEquivalenceStep.parameters.json'
     definition = {
         'protocol_revision': '1.0',

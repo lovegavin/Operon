@@ -5,11 +5,11 @@ import tarfile
 
 import pytest
 
-from operon.contracts.plan_operations import PlanCompileRequest, PlanExecutionBinding
-from operon.contracts.plan_export import PlanExportRequest
-from operon.contracts.run_plan import EnvironmentRequirement, TargetSpec
-from operon.environment_store.verification import file_digest
-from operon.planning.authoring_v2 import normalize
+from operonsi.contracts.plan_operations import PlanCompileRequest, PlanExecutionBinding
+from operonsi.contracts.plan_export import PlanExportRequest
+from operonsi.contracts.run_plan import EnvironmentRequirement, TargetSpec
+from operonsi.environment_store.verification import file_digest
+from operonsi.planning.authoring_v2 import normalize
 from scripts.acceptance.prepare_desktop_plan import archive_runtime, prepare, write_fixture
 
 
@@ -72,5 +72,5 @@ def test_companion_documents_recompile_same_plan_and_bind_actual_input(tmp_path)
     for unit in exported.plan.units:
         script = root / 'code' / unit.invocation.code_ref.ref
         assert file_digest(script) == unit.invocation.code_ref.digest
-    assert (root / 'code/operon/execution/containment.py').is_file()
+    assert (root / 'code/operonsi/execution/containment.py').is_file()
     assert not (root / 'preparation.json').exists()

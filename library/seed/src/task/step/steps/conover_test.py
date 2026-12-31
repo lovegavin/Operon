@@ -37,7 +37,7 @@ def _adjust(pvalues: np.ndarray, method: str) -> np.ndarray:
 
 
 class ConoverTestStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """All-pairwise Conover comparisons for every feature.
 
     Mean-rank differences are tested with the Conover variance correction
@@ -151,9 +151,9 @@ class ConoverTestStep(Step):
                         continue
                     stat = diff / stderr
                     if alternative == "less":
-                        p_value = float(stats.t.cdf(abs(stat), n_total - k))
+                        p_value = float(stats.t.cdf(stat, n_total - k))
                     elif alternative == "greater":
-                        p_value = float(stats.t.sf(abs(stat), n_total - k))
+                        p_value = float(stats.t.sf(stat, n_total - k))
                     else:
                         p_value = float(2.0 * stats.t.sf(abs(stat), n_total - k))
                     raw.append(p_value)

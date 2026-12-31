@@ -16,12 +16,12 @@ from pathlib import Path
 
 import pytest
 
-from operon.assets.plan import finalize_plan
-from operon.capsule import service as capsule_service
-from operon.capsule.service import CapsuleService
-from operon.documents import CommandError
-from operon.remote import plan_service
-from operon.remote.server import RemoteService
+from operonsi.assets.plan import finalize_plan
+from operonsi.capsule import service as capsule_service
+from operonsi.capsule.service import CapsuleService
+from operonsi.documents import CommandError
+from operonsi.remote import plan_service
+from operonsi.remote.server import RemoteService
 
 DIGEST = "a" * 64
 
@@ -122,7 +122,7 @@ def test_upload_plan_rejects_invalid_plan(remote: RemoteService) -> None:
 def test_upload_check_fetch_check_roundtrip(remote: RemoteService, tmp_path: Path) -> None:
     workspace = remote.workspace
     payload = workspace / "payload.bin"
-    payload.write_bytes(b"operon remote asset payload\n")
+    payload.write_bytes(b"operonsi remote asset payload\n")
     digest = hashlib.sha256(payload.read_bytes()).hexdigest()
     plan = _plan(sha256=digest, size=payload.stat().st_size,
                  sources=[{"kind": "local", "path": "payload.bin"}])
@@ -132,7 +132,7 @@ def test_upload_check_fetch_check_roundtrip(remote: RemoteService, tmp_path: Pat
     assert uploaded["sha256"] == _digest(plan)
     assert uploaded["plan_id"] == plan["plan_id"]
     stored = Path(uploaded["path"])
-    assert stored == workspace / ".operon" / "remote-plans" / f"{plan['plan_id']}.json"
+    assert stored == workspace / ".operonsi" / "remote-plans" / f"{plan['plan_id']}.json"
     if os.name == "posix":
         assert (stored.stat().st_mode & 0o777) == 0o600
 
@@ -210,7 +210,7 @@ def test_capsule_upload_import_accept_cannot_create_a_run(remote: RemoteService,
     assert uploaded["sha256"] == digest
     assert uploaded["capsule_id"] == capsule_id
     assert uploaded["imported"] is False
-    archive = remote.workspace / ".operon" / "remote-capsules" / f"{digest}.capsule"
+    archive = remote.workspace / ".operonsi" / "remote-capsules" / f"{digest}.capsule"
     assert archive.is_file()
 
     imported = _call(remote, "import_capsule", upload_id=uploaded["upload_id"], sha256=digest)
@@ -220,7 +220,7 @@ def test_capsule_upload_import_accept_cannot_create_a_run(remote: RemoteService,
 
     accepted = _call(remote, "accept_capsule", capsule_id=capsule_id, sha256=digest)
     assert accepted["record"]["decision"] == "accepted"
-    record_path = (remote.workspace / ".operon" / "remote-capsules" / "accept"
+    record_path = (remote.workspace / ".operonsi" / "remote-capsules" / "accept"
                    / f"{capsule_id}.json")
     record = json.loads(record_path.read_text(encoding="utf-8"))
     assert record["capsule_id"] == capsule_id

@@ -8,7 +8,7 @@ from src.task.step.base import Step
 from ._matrix_common import matrix
 
 class GaussianMixtureStep(Step):
-    provider = 'operon-core'
+    provider = 'operonsi-core'
     """Gaussian mixture model clustering."""
     parameters_file = 'gaussian_mixture.GaussianMixtureStep.parameters.json'
     definition = {
