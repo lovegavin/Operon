@@ -36,6 +36,7 @@ GROUPS = [
         "operonsi-association": _text("关联分析", "Association"),
         "operonsi-twosample": _text("双样本检验", "Two-sample tests"),
         "operonsi-agreement": _text("一致性检验", "Agreement tests"),
+        "operonsi-ratings": _text("名义评分一致性", "Nominal rating agreement"),
         "operonsi-binomial": _text("二项区间", "Binomial intervals"),
         "operonsi-bivariate": _text("双变量统计", "Bivariate statistics"),
         "operonsi-partial": _text("偏相关", "Partial correlation"),

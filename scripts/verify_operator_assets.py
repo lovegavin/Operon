@@ -47,17 +47,36 @@ def inventory(folder):
         digest = file_sha256(wheel)
         count = 0
         for meta, files in operators(wheel):
-            raw = files["asset-plan.json"]
-            doc = plan.validate_plan(json.loads(raw))
-            official.check_plan(doc)
+            raw = files.get("asset-plan.json")
             identity = tuple(meta[k] for k in ("library_id", "library_version", "operator_id"))
             validation.check_files(identity, (meta, files["operator.py"].decode("utf-8")), files)
             if not meta["python_runtime"]["asset"] or not meta["python_runtime"]["version"]:
                 raise ValueError(f"No declared runtime for {identity}")
-            if identity in found or doc["source"] != {"type": "operator", "operator": identity[2]}:
+            if identity in found:
                 raise ValueError(f"Ambiguous operator plan {identity}")
+            if raw is not None:
+                doc = plan.validate_plan(json.loads(raw))
+                official.check_plan(doc)
+                if doc["source"] != {"type": "operator", "operator": identity[2]}:
+                    raise ValueError(f"Ambiguous operator plan {identity}")
+                binding = dict(asset_plan_sha256=sha256(raw).hexdigest())
+            else:
+                # New packages carry requirements. Only the root issues a deployment plan.
+                selected = {identity: (meta, files["operator.py"].decode("utf-8"))}
+                assets = local_files.requirements(selected)["requirements"]
+                choices = {}
+                for asset in assets:
+                    selector = asset["selector"]
+                    size = selector.get("max_bytes")
+                    if not size or size != selector.get("min_bytes"):
+                        raise ValueError("Expected exact asset size")
+                    locations = official.sources(selector["sha256"], size)
+                    choices[asset["id"]] = dict(size=size, sources=locations)
+                library = dict(name=identity[0], version=identity[1])
+                doc = local_files.selection_body(selected, frozen=False, library=library, sources=choices)
+                binding = dict(requirements_sha256=sha256(validation.canonical(assets)).hexdigest())
             found[identity] = dict(wheel=wheel.name, wheel_sha256=digest,
-                                   asset_plan_sha256=sha256(raw).hexdigest(), entries=doc["entries"],
+                                   **binding, entries=doc["entries"],
                                    files={k: sha256(v).hexdigest() for k, v in files.items()},
                                    python_runtime=meta["python_runtime"])
             count += 1

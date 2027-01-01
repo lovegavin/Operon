@@ -252,6 +252,8 @@ def check_ready(report, folder):
     if (retained.keys() & added.keys() or wheels.keys() != retained.keys() | added.keys()
             or not retained.items() <= wheels.items()):
         raise ValueError("Incomplete or conflicting release inventory")
+    from scripts import independent_library
+
     for name, digest in wheels.items():
         pair = channel.official.identity(name)
         package = read_library_wheel(folder / name)
@@ -261,10 +263,15 @@ def check_ready(report, folder):
         entries = list(operator_entries(package["manifest"], files))
         approved = {key for key in interpreter.PUBLISHED_IDENTITIES if key[:2] == pair}
         keys = [(*pair, item["id"]) for _, _, item in entries]
-        if not approved or set(keys) != approved:
-            raise ValueError("Missing or unapproved operator in official release")
-        for key, (meta, entry, _) in zip(keys, entries, strict=True):
-            interpreter.check_trusted({key: (meta, files[entry].decode("utf-8"))})
+        if name in independent_library.RECEIPTS:
+            independent_library.check_package(folder / name)
+            if name in added:
+                independent_library.check_batch(report, name)
+        else:
+            if not approved or set(keys) != approved:
+                raise ValueError("Missing or unapproved operator in official release")
+            for key, (meta, entry, _) in zip(keys, entries, strict=True):
+                interpreter.check_trusted({key: (meta, files[entry].decode("utf-8"))})
         if name in added:
             for row, key in zip(added[name], keys, strict=True):
                 if row["candidate"] != list(key) or row["fresh_execution"] is not True:
