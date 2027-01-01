@@ -9,10 +9,12 @@ from scripts import build_event_history_library as events
 from scripts import build_factorability_library as factorability
 from scripts import build_item_analysis_library as items
 from scripts import build_multivariate_library as multi
+from scripts import build_ordered_proportions_library as ordered
 from scripts import build_ratings_library as ratings
 from scripts import build_stratified_library as strata
 from scripts import build_tabular_library as tabular
 
+ORDERED = wheel_filename("operonsi-ordered-proportions", "1.0.0")
 STRATIFIED = wheel_filename("operonsi-stratified", "1.0.0")
 MULTIVARIATE = wheel_filename("operonsi-multivariate", "1.0.0")
 EVENT_HISTORY = wheel_filename("operonsi-event-history", "1.0.0")
@@ -24,6 +26,29 @@ ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
 RATINGS = wheel_filename("operonsi-ratings", "1.0.0")
 # Hashes of the separate Windows and Linux replays of the formal wheel.
 RECEIPTS = {
+    ORDERED: dict(
+        commit="be39a51737d81f5a90566515cbcc9c0a8cce0ee2",
+        branch="library/ordered-proportions-official",
+        wheel_sha256="a1a03ad6e59426e783d4fc00ddbf8bc83d3018926ecc84d6b6846bbc78f4149d",
+        runs=dict(linux="930dad9530332e21e18165b986c249798af900ae0164959d06410a11cbd3155f",
+                  win32="c7932dbc65033fac93578fb88ea477610fab5aab222493761900eeb342e3987e"),
+        verification=dict(
+            physical_machines=1, systems=["Windows x86_64", "WSL Ubuntu 24.04 x86_64"],
+            independent_reference="R 4.3.3 stats prop.trend.test and weighted lm on Linux. SciPy, NumPy, "
+                                  "statsmodels and 370-digit mpmath on Windows and Linux. Adjust fixed-margin "
+                                  "z by sqrt(N/(N-1)) to compare against the pooled binomial variance.",
+            studio="1.1.1", installation=True, capsule_build=True, capsule_execution=False,
+            reason="invalid_plan / unapproved operator", complete_SEED_equivalence=False,
+            primary_per_method=68, additional_examples_per_method=7, writer_readbacks_per_method=62,
+            connected_readbacks_per_method=44, high_precision_per_method=36, small_tables=729,
+            small_tables_rejected=54, rejected_cases=74, old_only=36, new_only=0, perfect_fit_warnings=3,
+            converted_scores=40, legacy_binary32_differences=73, legacy_positive_tails_rounded_to_zero=6,
+            max_abs_reference=9.094947017729282e-13, tolerance=2e-10,
+            max_abs_adjusted_z=1.0977885267493548e-12, max_relative_tail=3.905607024373825e-12,
+            relative_tail_limit=1e-9, max_boundary_relative=4.440892098500626e-16, boundary_relative_limit=2e-10,
+            underflow_count_on_boundary=1,
+        ),
+    ),
     STRATIFIED: dict(
         commit="ff3275cc55152a0ed62f1ee72bf3bfa248e68c79",
         branch="library/stratified-official",
@@ -166,6 +191,10 @@ RECEIPTS = {
 
 
 def _materials(name):
+    if name == ORDERED:
+        return {(ordered.LIBRARY["name"], ordered.LIBRARY["version"], "ordered_proportions." + k):
+                (ordered.metadata(k), ordered.source(k), ordered.MEASUREMENTS[k])
+                for k in ordered.METHODS}
     if name == STRATIFIED:
         return {(strata.LIBRARY["name"], strata.LIBRARY["version"], "stratified." + k):
                 (strata.metadata(k), strata.source(k), strata.MEASUREMENTS[k])
