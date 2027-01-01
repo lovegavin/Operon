@@ -10,8 +10,10 @@ from scripts import build_factorability_library as factorability
 from scripts import build_item_analysis_library as items
 from scripts import build_multivariate_library as multi
 from scripts import build_ratings_library as ratings
+from scripts import build_stratified_library as strata
 from scripts import build_tabular_library as tabular
 
+STRATIFIED = wheel_filename("operonsi-stratified", "1.0.0")
 MULTIVARIATE = wheel_filename("operonsi-multivariate", "1.0.0")
 EVENT_HISTORY = wheel_filename("operonsi-event-history", "1.0.0")
 FACTORABILITY = wheel_filename("operonsi-factorability", "1.0.0")
@@ -22,6 +24,32 @@ ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
 RATINGS = wheel_filename("operonsi-ratings", "1.0.0")
 # Hashes of the separate Windows and Linux replays of the formal wheel.
 RECEIPTS = {
+    STRATIFIED: dict(
+        commit="ff3275cc55152a0ed62f1ee72bf3bfa248e68c79",
+        branch="library/stratified-official",
+        wheel_sha256="d9f0ccd3a9c684b2c54f32dd591ee8a1337c0215b888c8a47db8341f05c6ce81",
+        runs=dict(linux="7ef2fa96246cc29d396c5444338b983073841720629b776e5394f358afe24571",
+                  win32="5b551a340e3cba5003d857663e58e90a4b56e5a141a25a7f9309acd9c663407f"),
+        verification=dict(
+            physical_machines=1, systems=["Windows x86_64", "WSL Ubuntu 24.04 x86_64"],
+            independent_reference="R 4.3.3 stats and vcd 1.4-14 on Linux. SciPy, statsmodels and 130-digit "
+                                  "mpmath on Windows and Linux. Direct upper tails supplement vcd.",
+            studio="1.1.1", installation=True, capsule_build=True, capsule_execution=False,
+            reason="invalid_plan / unapproved operator", complete_SEED_equivalence=False,
+            primary_per_method=68, additional_examples_per_method=5, writer_readbacks_per_method=54,
+            connected_readbacks_per_method=28, high_precision_per_method=28, binary_tables_per_method=256,
+            rejected_cases=dict(woolf_test=52, mantel_haenszel=60),
+            binary_rejected=dict(woolf_test=207, mantel_haenszel=225),
+            old_only=dict(woolf_test=23, mantel_haenszel=41), new_only=dict(woolf_test=0, mantel_haenszel=1),
+            legacy_binary32_differences_per_method=72, legacy_positive_tails_rounded_to_zero=1,
+            vcd_zero_with_nonzero_upper=5, raw_total_differences=20,
+            legacy_overflow_rejection=1, legacy_overflow_returned=1, legacy_nonfinite=2,
+            max_abs_reference=dict(woolf_test=3.410605131648481e-13, mantel_haenszel=4.547473508864641e-13),
+            tolerance=dict(woolf_test=2e-10, mantel_haenszel=2e-9),
+            max_relative_tail=1.2056465968078044e-13, relative_tail_limit=1e-9,
+            max_boundary_relative=6.772360450213455e-15, boundary_relative_limit=2e-10,
+        ),
+    ),
     MULTIVARIATE: dict(
         commit="c482783b1c89b52872e880538626f34a7da3b336",
         branch="library/multivariate-official",
@@ -138,6 +166,10 @@ RECEIPTS = {
 
 
 def _materials(name):
+    if name == STRATIFIED:
+        return {(strata.LIBRARY["name"], strata.LIBRARY["version"], "stratified." + k):
+                (strata.metadata(k), strata.source(k), strata.MEASUREMENTS[k])
+                for k in strata.METHODS}
     if name == MULTIVARIATE:
         return {(multi.LIBRARY["name"], multi.LIBRARY["version"], "multivariate." + k):
                 (multi.metadata(k), multi.source(k), multi.MEASUREMENTS[k])
