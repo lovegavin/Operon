@@ -5,6 +5,7 @@ import json
 
 from operonsi.capsules import validation
 from operonsi.libraries.package import file_sha256, wheel_filename
+from scripts import build_concordance_library as concordance
 from scripts import build_event_history_library as events
 from scripts import build_factorability_library as factorability
 from scripts import build_item_analysis_library as items
@@ -20,6 +21,7 @@ from scripts import build_tabular_roundtrip_library as tabular_roundtrip
 from scripts import build_variance_stability_library as variance_stability
 from scripts import build_variance_comparison_library as variance_comparison
 
+CONCORDANCE = wheel_filename("operonsi-concordance", "1.0.0")
 TABULAR_ROUNDTRIP = wheel_filename("operonsi-tabular", "1.1.0")
 VARIANCE_COMPARISON = wheel_filename("operonsi-variance-comparison", "1.0.0")
 VARIANCE_STABILITY = wheel_filename("operonsi-variance-stability", "1.0.0")
@@ -38,6 +40,27 @@ ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
 RATINGS = wheel_filename("operonsi-ratings", "1.0.0")
 # Hashes of the separate Windows and Linux replays of the formal wheel.
 RECEIPTS = {
+    CONCORDANCE: dict(
+        commit="2a6d1be28d04dd6bd952342b4a040c6189ba0cb3",
+        branch="library/concordance-official",
+        wheel_sha256="4a9e654bbdb58c1ac814aaaa8474df3b431dd4eb78ea734985d9e6557f7b5112",
+        runs=dict(linux="23607633b9c1fba7a9a0dd99715931f87a13e4b2c2967734ea8cfb85275d7060",
+                  win32="d720e36930bf723542a27237524002938267919c16ca49eecffb20f0de01ee71"),
+        verification=dict(
+            physical_machines=1, systems=["Windows x86_64", "WSL Ubuntu 24.04 x86_64"],
+            independent_reference="R 4.3.3 survival 3.8.3 concordancefit with exact times on Linux. "
+                                  "lifelines 0.30.3 with negated scores and explicit pair counts on both systems.",
+            studio="1.1.1", installation=True, capsule_build=True, capsule_execution=False,
+            reason="invalid_plan / unapproved operator", complete_SEED_equivalence=False,
+            primary_per_method=164, distinct_primary_inputs=82, additional_examples_per_method=5, rejected_cases=123,
+            connected_examples=68, writer_readbacks_per_method=68, positional_ids=1164, omitted_records=581,
+            transposed=35, comparable_pairs=23106, concordant=11038, discordant=9328, tied_risk=2740,
+            tied_time=1241, tied_both=102, formula_differences=["exact_integers", "fractional", "near_time"],
+            exhaustive=4096, exhaustive_defined=3584, no_comparable_pairs=512, large_rows=65537, large_pairs=2147516416,
+            legacy_binary32_differences=75, old_only=65, legacy_invalid_filtered=7, new_only=0,
+            max_abs_reference=1.1102230246251565e-16, max_abs_lifelines=0.0, tolerance=2e-15,
+        ),
+    ),
     TABULAR_ROUNDTRIP: dict(
         commit="d7a6483cad13caec5c62f93534b1c046ab5d6d97",
         branch="library/tabular-roundtrip-official",
@@ -341,6 +364,10 @@ RECEIPTS = {
 
 
 def _materials(name):
+    if name == CONCORDANCE:
+        return {(concordance.LIBRARY["name"], concordance.LIBRARY["version"], "concordance." + k):
+                (concordance.metadata(k), concordance.source(k), concordance.MEASUREMENTS[k])
+                for k in concordance.METHODS}
     if name == TABULAR_ROUNDTRIP:
         lib = tabular_roundtrip
         return {lib.KEY: (lib.metadata(), lib.source(), lib.MEASUREMENT)}
