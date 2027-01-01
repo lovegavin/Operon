@@ -5,11 +5,13 @@ import json
 
 from operonsi.capsules import validation
 from operonsi.libraries.package import file_sha256, wheel_filename
+from scripts import build_event_history_library as events
 from scripts import build_factorability_library as factorability
 from scripts import build_item_analysis_library as items
 from scripts import build_ratings_library as ratings
 from scripts import build_tabular_library as tabular
 
+EVENT_HISTORY = wheel_filename("operonsi-event-history", "1.0.0")
 FACTORABILITY = wheel_filename("operonsi-factorability", "1.0.0")
 TABULAR = wheel_filename("operonsi-tabular", "1.0.0")
 
@@ -18,6 +20,28 @@ ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
 RATINGS = wheel_filename("operonsi-ratings", "1.0.0")
 # Hashes of the separate Windows and Linux replays of the formal wheel.
 RECEIPTS = {
+    EVENT_HISTORY: dict(
+        commit="7648b06aa2f96e65885becd8637b9ef9d67e6249",
+        branch="library/event-history-official",
+        wheel_sha256="9589c87657d3fe3913ff0551eb6f8a9daf067c3e5983470d73d07112b15b2c3a",
+        runs=dict(linux="afb8e96e27634d5c69e06da96b007c6234919e018da739221c9bad9e64172da6",
+                  win32="4dfee314baae06bde15b3fa18275b54b1da9adfc06c8904be2b17567a20b83f1"),
+        verification=dict(
+            physical_machines=1, systems=["Windows x86_64", "WSL Ubuntu 24.04 x86_64"],
+            independent_reference="survival 3.8.3 on R 4.3.3 (Linux), lifelines 0.30.3, rational sums, "
+                                  "event subsets and hypergeometric moments on Windows and Linux",
+            studio="1.1.1", installation=True, capsule_build=True, capsule_execution=False,
+            reason="invalid_plan / unapproved operator", complete_SEED_equivalence=False,
+            primary_per_method=64, additional_examples_per_method=4, connected_readbacks_per_method=56,
+            grid_per_method=256, grid_undefined=dict(nelson_aalen=16, logrank_test=36),
+            rejected_cases=dict(nelson_aalen=44, logrank_test=68),
+            old_only=dict(nelson_aalen=36, logrank_test=45), new_only=dict(nelson_aalen=0, logrank_test=24),
+            legacy_binary32_differences_per_method=64, time_label_differences=12,
+            max_abs_survival=dict(nelson_aalen=8.881784197001252e-16, logrank_test=1.1368683772161603e-13),
+            tolerance=dict(nelson_aalen=1e-12, logrank_test=2e-10),
+            max_relative_tail=5.760922716344245e-14, relative_tail_limit=1e-9,
+        ),
+    ),
     FACTORABILITY: dict(
         commit="d557faf36e0c3a5ed0485b64965a43be95c3b7fc",
         branch="library/factorability-official",
@@ -90,6 +114,10 @@ RECEIPTS = {
 
 
 def _materials(name):
+    if name == EVENT_HISTORY:
+        return {(events.LIBRARY["name"], events.LIBRARY["version"], "event_history." + k):
+                (events.metadata(k), events.source(k), events.MEASUREMENTS[k])
+                for k in events.METHODS}
     if name == FACTORABILITY:
         return {(factorability.LIBRARY["name"], factorability.LIBRARY["version"], "factorability." + k):
                 (factorability.metadata(k), factorability.source(k), factorability.MEASUREMENTS[k])
