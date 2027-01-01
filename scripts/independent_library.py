@@ -17,7 +17,9 @@ from scripts import build_stratified_library as strata
 from scripts import build_structural_breaks_library as structural_breaks
 from scripts import build_tabular_library as tabular
 from scripts import build_variance_stability_library as variance_stability
+from scripts import build_variance_comparison_library as variance_comparison
 
+VARIANCE_COMPARISON = wheel_filename("operonsi-variance-comparison", "1.0.0")
 VARIANCE_STABILITY = wheel_filename("operonsi-variance-stability", "1.0.0")
 STRUCTURAL_BREAKS = wheel_filename("operonsi-structural-breaks", "1.0.0")
 LINEARITY = wheel_filename("operonsi-linearity", "1.0.0")
@@ -34,6 +36,32 @@ ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
 RATINGS = wheel_filename("operonsi-ratings", "1.0.0")
 # Hashes of the separate Windows and Linux replays of the formal wheel.
 RECEIPTS = {
+    VARIANCE_COMPARISON: dict(
+        commit="7883412b6551c25995d1a6b9f72e3d36e8dce8a4",
+        branch="library/variance-comparison-official",
+        wheel_sha256="f38a598c62e301ffd5b375b50cede274e3ec279fa4688812d1f52ab67c54038c",
+        runs=dict(linux="afdd29c6be7ddf8ee86e75c03b9594a58d9696652ea37e87e550b3f5e0da1767",
+                  win32="2b39fe20300f0c31fb0bf75f91980b02b263b2ce4787892b4c526763a7b64501"),
+        verification=dict(
+            physical_machines=1, systems=["Windows x86_64", "WSL Ubuntu 24.04 x86_64"],
+            independent_reference="R stats 4.3.3 var.test on Linux, NumPy and SciPy 1.18.1 on both systems. "
+                                  "Check endpoint probabilities with 110 decimal digits, small tails with "
+                                  "425 digits and exact rational F(2,2) and F(4,4) formulas.",
+            studio="1.1.1", installation=True, capsule_build=True, capsule_execution=False,
+            reason="invalid_plan / unapproved operator", complete_SEED_equivalence=False,
+            primary_per_method=156, distinct_primary_inputs=78, additional_examples_per_method=7, rejected_cases=119,
+            connected_examples=68, writer_readbacks_per_method=68, unbounded_upper_exports=12,
+            precision_boundaries=378, regular_endpoints=124, boundary_endpoints=504, exact_probabilities=186,
+            exact_endpoints=148, underflow=18, subnormal=18, midpoint_corrections=2,
+            r_stress_match=249, r_stress_finite_differences=78, r_stress_nonfinite=51,
+            r_adjusted_matches=89, r_adjusted_new_differences=6, r_adjusted_differences=46,
+            unequal_lengths=71, incomplete_inputs=23, omitted_rows=39, transposed=29,
+            legacy_platform_differences=6, old_only=35, new_only=0,
+            max_abs_reference=4.263256414560601e-13, max_abs_scipy=9.85878045867139e-14, tolerance=2e-8,
+            max_relative=2.3886790776633804e-14, relative_limit=1e-9,
+            max_inverted_tail_relative=7.870908906978896e-16, boundary_relative_limit=2e-11,
+        ),
+    ),
     VARIANCE_STABILITY: dict(
         commit="6201d8fce56bd3dc82b64b95d0fdfd49bdfa7706",
         branch="library/variance-stability-official",
@@ -292,6 +320,10 @@ RECEIPTS = {
 
 
 def _materials(name):
+    if name == VARIANCE_COMPARISON:
+        return {(variance_comparison.LIBRARY["name"], variance_comparison.LIBRARY["version"], "variance_comparison." + k):
+                (variance_comparison.metadata(k), variance_comparison.source(k), variance_comparison.MEASUREMENTS[k])
+                for k in variance_comparison.METHODS}
     if name == VARIANCE_STABILITY:
         return {(variance_stability.LIBRARY["name"], variance_stability.LIBRARY["version"], "variance_stability." + k):
                 (variance_stability.metadata(k), variance_stability.source(k), variance_stability.MEASUREMENTS[k])
