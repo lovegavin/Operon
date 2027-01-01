@@ -10,10 +10,12 @@ from scripts import build_factorability_library as factorability
 from scripts import build_item_analysis_library as items
 from scripts import build_multivariate_library as multi
 from scripts import build_ordered_proportions_library as ordered
+from scripts import build_ranked_library as ranked
 from scripts import build_ratings_library as ratings
 from scripts import build_stratified_library as strata
 from scripts import build_tabular_library as tabular
 
+RANKED = wheel_filename("operonsi-ranked", "1.0.0")
 ORDERED = wheel_filename("operonsi-ordered-proportions", "1.0.0")
 STRATIFIED = wheel_filename("operonsi-stratified", "1.0.0")
 MULTIVARIATE = wheel_filename("operonsi-multivariate", "1.0.0")
@@ -26,6 +28,26 @@ ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
 RATINGS = wheel_filename("operonsi-ratings", "1.0.0")
 # Hashes of the separate Windows and Linux replays of the formal wheel.
 RECEIPTS = {
+    RANKED: dict(
+        commit="8b6aab4327c275d55e78c6f79c5feda474be6899",
+        branch="library/ranked-official",
+        wheel_sha256="57e640cf94c011be6e5a4acb7b22f8d9500f5dea5a72577d6e10de528d88aae6",
+        runs=dict(linux="e8f0e0aac26c5227956e159e32e513075a7da3588ad5fed2d4233e7d8cc4d7ab",
+                  win32="9dbe5833fcf65f5485fc959d5845d66b739c64b23aac42186f995c9f9b009582"),
+        verification=dict(
+            physical_machines=1, systems=["Windows x86_64", "WSL Ubuntu 24.04 x86_64"],
+            independent_reference="GSEApy 1.3.2 Prerank.load_ranking with ascending=None, original RNK files, "
+                                  "the format description and pandas 2.3.3 CSV and TSV readbacks on both systems.",
+            studio="1.1.1", installation=True, capsule_build=True, capsule_execution=False,
+            reason="invalid_plan / unapproved operator", complete_SEED_equivalence=False,
+            primary_per_method=76, additional_examples_per_method=3, original_rows=44636, original_ties=1158,
+            additional_parameter_examples=10, rejected_cases=69, invalid_original_missing=328,
+            invalid_original_nonfinite=43, transposes=66, writer_readbacks_per_method=66, connected_examples=33,
+            legacy_binary32_differences=5, rounded_cells=43557, nonfinite_cells=1,
+            old_only=25, old_only_with_unmapped_options=3, new_only=0,
+            max_abs_reference=1.7763568394002505e-15, tolerance=2e-12, exact_primary=True,
+        ),
+    ),
     ORDERED: dict(
         commit="be39a51737d81f5a90566515cbcc9c0a8cce0ee2",
         branch="library/ordered-proportions-official",
@@ -191,6 +213,8 @@ RECEIPTS = {
 
 
 def _materials(name):
+    if name == RANKED:
+        return {ranked.KEY: (ranked.metadata(), ranked.source(), ranked.MEASUREMENT)}
     if name == ORDERED:
         return {(ordered.LIBRARY["name"], ordered.LIBRARY["version"], "ordered_proportions." + k):
                 (ordered.metadata(k), ordered.source(k), ordered.MEASUREMENTS[k])
