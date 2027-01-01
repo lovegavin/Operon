@@ -14,8 +14,10 @@ from scripts import build_ordered_proportions_library as ordered
 from scripts import build_ranked_library as ranked
 from scripts import build_ratings_library as ratings
 from scripts import build_stratified_library as strata
+from scripts import build_structural_breaks_library as structural_breaks
 from scripts import build_tabular_library as tabular
 
+STRUCTURAL_BREAKS = wheel_filename("operonsi-structural-breaks", "1.0.0")
 LINEARITY = wheel_filename("operonsi-linearity", "1.0.0")
 RANKED = wheel_filename("operonsi-ranked", "1.0.0")
 ORDERED = wheel_filename("operonsi-ordered-proportions", "1.0.0")
@@ -30,6 +32,30 @@ ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
 RATINGS = wheel_filename("operonsi-ratings", "1.0.0")
 # Hashes of the separate Windows and Linux replays of the formal wheel.
 RECEIPTS = {
+    STRUCTURAL_BREAKS: dict(
+        commit="0c27b2c16df87ac939c86796df84c6d480c755bd",
+        branch="library/structural-breaks-official",
+        wheel_sha256="7c6b86a8130a4780e477cf0ccb0d10ce8a202d22ecafcbe858afcb67c4cbc30c",
+        runs=dict(linux="2ec854cb42d2d1492a404232e486b97466a242cb6f38baebee4fd6b034389973",
+                  win32="47491050d2557b52c896de8f3be174d2d8e742f53731755998f21271e53bf0ed"),
+        verification=dict(
+            physical_machines=1, systems=["Windows x86_64", "WSL Ubuntu 24.04 x86_64"],
+            independent_reference="R 4.3.3 strucchange 1.6-0 sctest, stats lm, anova and pf on Linux. "
+                                  "Statsmodels OLS with segment interaction and SciPy tails plus "
+                                  "390-digit mpmath projections and incomplete beta on both systems.",
+            studio="1.1.1", installation=True, capsule_build=True, capsule_execution=False,
+            reason="invalid_plan / unapproved operator", complete_SEED_equivalence=False,
+            primary_per_method=76, additional_examples_per_method=7, rejected_cases=84,
+            connected_examples=70, writer_readbacks_per_method=70, binary_tables=256, zero_residual_rejections=4,
+            precision_boundaries=52, upper_tail_underflow=2, quantized_predictor_cases=4,
+            multiple_predictors=43, incomplete_inputs=20, omitted_rows=41, rounding_ties=18, transposed=28,
+            legacy_platform_differences=78, old_only=12, new_only=0, old_only_interface=2,
+            old_only_numeric_conversion=2, old_only_metadata=8, direct_r_p_zero=1, missing_nested_f=1,
+            max_abs_reference=1.1641532182693481e-10, tolerance=2e-8,
+            max_relative_tail=3.9560499371364425e-13, relative_tail_limit=1e-9,
+            max_boundary_relative_tail=1.1102230246251565e-15,
+        ),
+    ),
     LINEARITY: dict(
         commit="28e1aded48de43bd94b35fd159fed0cceadfcd2c",
         branch="library/linearity-official",
@@ -238,6 +264,10 @@ RECEIPTS = {
 
 
 def _materials(name):
+    if name == STRUCTURAL_BREAKS:
+        return {(structural_breaks.LIBRARY["name"], structural_breaks.LIBRARY["version"], "structural_breaks." + k):
+                (structural_breaks.metadata(k), structural_breaks.source(k), structural_breaks.MEASUREMENTS[k])
+                for k in structural_breaks.METHODS}
     if name == LINEARITY:
         return {(linearity.LIBRARY["name"], linearity.LIBRARY["version"], "linearity." + k):
                 (linearity.metadata(k), linearity.source(k), linearity.MEASUREMENTS[k])
