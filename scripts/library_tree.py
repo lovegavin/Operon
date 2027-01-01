@@ -56,6 +56,7 @@ GROUPS = [
         "operonsi-classification": _text("分类评估", "Classification"),
         "operonsi-influence": _text("影响诊断", "Influence diagnostics"),
         "operonsi-calibration": _text("模型校准", "Model calibration"),
+        "operonsi-linearity": _text("回归线性检验", "Regression linearity tests"),
         "operonsi-diagnostics": _text("回归诊断", "Regression diagnostics"),
         "operonsi-glm": _text("广义线性模型", "Generalized linear models"),
         "operonsi-forecast": _text("预测与时间序列", "Forecasting and time series"),
