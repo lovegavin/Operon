@@ -14,6 +14,7 @@ from scripts import build_multivariate_library as multi
 from scripts import build_ordered_proportions_library as ordered
 from scripts import build_ranked_library as ranked
 from scripts import build_ratings_library as ratings
+from scripts import build_restricted_mean_library as restricted_mean
 from scripts import build_stratified_library as strata
 from scripts import build_structural_breaks_library as structural_breaks
 from scripts import build_tabular_library as tabular
@@ -21,6 +22,7 @@ from scripts import build_tabular_roundtrip_library as tabular_roundtrip
 from scripts import build_variance_stability_library as variance_stability
 from scripts import build_variance_comparison_library as variance_comparison
 
+RESTRICTED_MEAN = wheel_filename("operonsi-restricted-mean", "1.0.0")
 CONCORDANCE = wheel_filename("operonsi-concordance", "1.0.0")
 TABULAR_ROUNDTRIP = wheel_filename("operonsi-tabular", "1.1.0")
 VARIANCE_COMPARISON = wheel_filename("operonsi-variance-comparison", "1.0.0")
@@ -40,6 +42,29 @@ ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
 RATINGS = wheel_filename("operonsi-ratings", "1.0.0")
 # Hashes of the separate Windows and Linux replays of the formal wheel.
 RECEIPTS = {
+    RESTRICTED_MEAN: dict(
+        commit="55733297d5001d69f38c9b7be657ffff97755f47",
+        branch="library/restricted-mean-official",
+        wheel_sha256="a73b7343c5bfd0aa1e2a1134c0125c0330dac2d5a5c70903763d4dfc4521419b",
+        runs=dict(linux="a7e001106c8002f73725e8fca5caa9d30e04904aa3f0513b89e2b3acf9592973",
+                  win32="0b93c7aae7e82f2de879aaa7ea56f868f75ab1dc3f4454463b602cc3631412f8"),
+        verification=dict(
+            physical_machines=1, systems=["Windows x86_64", "WSL Ubuntu 24.04 x86_64"],
+            independent_reference="R 4.3.3 survival 3.8.3 survfit and summary on Linux with a separate initial "
+                                  "segment calculation before the first time. lifelines 0.30.3, exact rational "
+                                  "Greenwood covariance and SciPy 1.18.1 quantiles on both systems.",
+            studio="1.1.1", installation=True, capsule_build=True, capsule_execution=False,
+            reason="invalid_plan / unapproved operator", complete_SEED_equivalence=False,
+            primary_per_method=176, distinct_primary_inputs=88, additional_examples_per_method=5, rejected_cases=144,
+            connected_examples=68, writer_readbacks_per_method=68, positional_ids=1064, omitted_records=356,
+            transposed=36, groups=173, direct_summary=153, before_first=20, lost_group=4, lost_encoding=2,
+            changed_cut=10, changed_se=80, changed_ci=80, changed_labels=51, changed_area=10,
+            exhaustive=1296, exhaustive_defined=1280, zero_followup=16, large_rows=65537,
+            boundary=63, boundary_returned=41, boundary_rejected=22, rescaled_success=12,
+            boundary_limit=5e-13, legacy_binary32_differences=71, old_only=80, new_only=0,
+            max_abs_reference=1.1368683772161603e-13, max_abs_independent=3.410605131648481e-13, tolerance=2e-11,
+        ),
+    ),
     CONCORDANCE: dict(
         commit="2a6d1be28d04dd6bd952342b4a040c6189ba0cb3",
         branch="library/concordance-official",
@@ -364,6 +389,10 @@ RECEIPTS = {
 
 
 def _materials(name):
+    if name == RESTRICTED_MEAN:
+        return {(restricted_mean.LIBRARY["name"], restricted_mean.LIBRARY["version"], "restricted_mean." + k):
+                (restricted_mean.metadata(k), restricted_mean.source(k), restricted_mean.MEASUREMENTS[k])
+                for k in restricted_mean.METHODS}
     if name == CONCORDANCE:
         return {(concordance.LIBRARY["name"], concordance.LIBRARY["version"], "concordance." + k):
                 (concordance.metadata(k), concordance.source(k), concordance.MEASUREMENTS[k])
