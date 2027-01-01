@@ -16,7 +16,9 @@ from scripts import build_ratings_library as ratings
 from scripts import build_stratified_library as strata
 from scripts import build_structural_breaks_library as structural_breaks
 from scripts import build_tabular_library as tabular
+from scripts import build_variance_stability_library as variance_stability
 
+VARIANCE_STABILITY = wheel_filename("operonsi-variance-stability", "1.0.0")
 STRUCTURAL_BREAKS = wheel_filename("operonsi-structural-breaks", "1.0.0")
 LINEARITY = wheel_filename("operonsi-linearity", "1.0.0")
 RANKED = wheel_filename("operonsi-ranked", "1.0.0")
@@ -32,6 +34,32 @@ ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
 RATINGS = wheel_filename("operonsi-ratings", "1.0.0")
 # Hashes of the separate Windows and Linux replays of the formal wheel.
 RECEIPTS = {
+    VARIANCE_STABILITY: dict(
+        commit="6201d8fce56bd3dc82b64b95d0fdfd49bdfa7706",
+        branch="library/variance-stability-official",
+        wheel_sha256="b5eba52eb1265d67b5167f705f04130de2c1cfb53ee0822d9a4128059a252916",
+        runs=dict(linux="b610d8c3567a54cdc56c23c9f9224e9fb8cac7cfac184322f59b6a3bfaffd5d5",
+                  win32="5419ad4af5fd488af13a17624eca6a4d18ac44fc34a0f8f26faa53f5bb940286"),
+        verification=dict(
+            physical_machines=1, systems=["Windows x86_64", "WSL Ubuntu 24.04 x86_64"],
+            independent_reference="R 4.3.3 lmtest 0.9-40 gqtest, lm and pf on Linux. Statsmodels OLS, SciPy, "
+                                  "raw het_goldfeldquandt, 390-digit mpmath QR and incomplete beta plus "
+                                  "exact rational F(4,4) comparisons on both systems.",
+            studio="1.1.1", installation=True, capsule_build=True, capsule_execution=False,
+            reason="invalid_plan / unapproved operator", complete_SEED_equivalence=False,
+            primary_per_method=76, additional_examples_per_method=7, rejected_cases=80,
+            connected_examples=70, writer_readbacks_per_method=70, binary_tables=256,
+            binary_directions=768, zero_denominator_rejections=96, zero_numerator=84,
+            precision_boundaries=144, tail_underflow=14, subnormal_fixed=4, remaining_subnormal_differences=0,
+            exact_f44=48, exact_improved=20, exact_rounded_zero=11, qr_zero_pivots=253, qr_original_checks=51,
+            unequal_lengths=60, reversed_one_sided=42, statsmodels_outside_absolute=41,
+            max_unmatched_statsmodels=0.07048392900941669, incomplete_inputs=16, omitted_rows=18, ties=32,
+            transposed=23, legacy_platform_differences=65, old_only=25, new_only=0,
+            legacy_binary32_differences=83, max_abs_reference=2.1827872842550278e-11, tolerance=2e-9,
+            max_relative_tail=1.1925896134509837e-13, relative_tail_limit=1e-9,
+            max_boundary_relative_tail=4.440892098500626e-16,
+        ),
+    ),
     STRUCTURAL_BREAKS: dict(
         commit="0c27b2c16df87ac939c86796df84c6d480c755bd",
         branch="library/structural-breaks-official",
@@ -264,6 +292,10 @@ RECEIPTS = {
 
 
 def _materials(name):
+    if name == VARIANCE_STABILITY:
+        return {(variance_stability.LIBRARY["name"], variance_stability.LIBRARY["version"], "variance_stability." + k):
+                (variance_stability.metadata(k), variance_stability.source(k), variance_stability.MEASUREMENTS[k])
+                for k in variance_stability.METHODS}
     if name == STRUCTURAL_BREAKS:
         return {(structural_breaks.LIBRARY["name"], structural_breaks.LIBRARY["version"], "structural_breaks." + k):
                 (structural_breaks.metadata(k), structural_breaks.source(k), structural_breaks.MEASUREMENTS[k])
