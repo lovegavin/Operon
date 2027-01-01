@@ -16,9 +16,11 @@ from scripts import build_ratings_library as ratings
 from scripts import build_stratified_library as strata
 from scripts import build_structural_breaks_library as structural_breaks
 from scripts import build_tabular_library as tabular
+from scripts import build_tabular_roundtrip_library as tabular_roundtrip
 from scripts import build_variance_stability_library as variance_stability
 from scripts import build_variance_comparison_library as variance_comparison
 
+TABULAR_ROUNDTRIP = wheel_filename("operonsi-tabular", "1.1.0")
 VARIANCE_COMPARISON = wheel_filename("operonsi-variance-comparison", "1.0.0")
 VARIANCE_STABILITY = wheel_filename("operonsi-variance-stability", "1.0.0")
 STRUCTURAL_BREAKS = wheel_filename("operonsi-structural-breaks", "1.0.0")
@@ -36,6 +38,25 @@ ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
 RATINGS = wheel_filename("operonsi-ratings", "1.0.0")
 # Hashes of the separate Windows and Linux replays of the formal wheel.
 RECEIPTS = {
+    TABULAR_ROUNDTRIP: dict(
+        commit="d7a6483cad13caec5c62f93534b1c046ab5d6d97",
+        branch="library/tabular-roundtrip-official",
+        wheel_sha256="2ed85dc538664706ffa617df7b9022e91c5f66aaa054bd3d9fd207ccf232ad39",
+        runs=dict(linux="02fbe7af02b224d39a248ff00f060b131514aee7a3a4ae3ad1df4acf1cbef9e9",
+                  win32="11bea501bfd115edb6b706d364be06531c1205facd5ae7f5353343a3495f98ad"),
+        verification=dict(
+            physical_machines=1, systems=["Windows x86_64", "WSL Ubuntu 24.04 x86_64"],
+            independent_reference="pandas 2.3.3 C parser and a separate literal field encoder on both systems. "
+                                  "Additional numeric, identifier and missing value checks using SEED 2.7.1.",
+            studio="1.1.1", installation=True, capsule_build=True, capsule_execution=False,
+            reason="invalid_plan / unapproved operator", complete_SEED_equivalence=False,
+            primary_per_method=192, prior_unchanged=76, empty_fields=96, selected_id=40, rejected_cases=72,
+            numeric_cells=1208, missing_cells=232, upstream_computations=12, upstream_files=96,
+            seed_roundtrips=2, seed_implicit_ok=136, seed_explicit_ok=156, seed_rejected_nan=36,
+            seed_requires_columns=20, connected_files=178, connected_ids=2670, connected_missing=12,
+            connected_recovered=8, connected_second_axis_renamed=104,
+        ),
+    ),
     VARIANCE_COMPARISON: dict(
         commit="7883412b6551c25995d1a6b9f72e3d36e8dce8a4",
         branch="library/variance-comparison-official",
@@ -320,6 +341,9 @@ RECEIPTS = {
 
 
 def _materials(name):
+    if name == TABULAR_ROUNDTRIP:
+        lib = tabular_roundtrip
+        return {lib.KEY: (lib.metadata(), lib.source(), lib.MEASUREMENT)}
     if name == VARIANCE_COMPARISON:
         return {(variance_comparison.LIBRARY["name"], variance_comparison.LIBRARY["version"], "variance_comparison." + k):
                 (variance_comparison.metadata(k), variance_comparison.source(k), variance_comparison.MEASUREMENTS[k])
