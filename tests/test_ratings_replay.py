@@ -113,3 +113,32 @@ def test_packaged_ratings_replay(tmp_path):
     if target := os.getenv("OPERONSI_RATINGS_REPLAY"):
         with Path(target).open("xb") as stream:
             stream.write(validation.canonical(report))
+
+
+def test_managed_ratings_asset_under_an_alternate_temp_path(tmp_path, monkeypatch):
+    import tempfile
+
+    from operonsi.assets import managed
+    from operonsi.assets.inspection import reference
+    from scripts.verify_operator_assets import _installation
+
+    wheel = ratings.build(tmp_path / "dist")
+    parent = tmp_path / "temporary directory"
+    parent.mkdir()
+    alias = tmp_path / "alternate"
+    try:
+        alias.symlink_to(parent, target_is_directory=True)
+    except OSError as error:
+        if getattr(error, "winerror", None) == 1314:
+            pytest.skip("Windows does not allow this account to create test symlinks")
+        raise
+    monkeypatch.setattr(tempfile, "tempdir", str(alias))
+    with _installation(wheel.parent, [wheel.name]) as (root, data, owner, accounts):
+        assert root.parent == parent.resolve() and data == accounts.data_root.resolve()
+        issued = managed.generate(root, accounts, owner, ratings.LIBRARY["name"],
+                                  ratings.LIBRARY["version"], ["ratings.gwet_ac1"])
+        ref = reference(issued)
+        path, selection = managed.resolve(root, accounts, owner, **ref, material=issued["path"])
+        assert path == data / "root-workspace" / "asset-plans" / (ref["plan_id"] + ".json")
+        assert ref["plan_id"] == ref["content_sha256"]
+        assert selection["entries"][0]["sha256"] == ratings.metadata("gwet_ac1")["assets"][0]["selector"]["sha256"]

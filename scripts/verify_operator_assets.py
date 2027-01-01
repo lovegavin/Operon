@@ -72,7 +72,8 @@ def inventory(folder):
 def _installation(folder, wheels):
     before = analysis.TABLES
     with TemporaryDirectory(prefix="op-check-") as tmp:
-        root = Path(tmp)
+        # The managed root stores its resolved path, including expanded Windows temp names.
+        root = Path(tmp).resolve(strict=True)
         data = root / "data"
         accounts = Accounts(data, root / "secrets", execution_root=root)
         accounts.mint_bootstrap_token()
