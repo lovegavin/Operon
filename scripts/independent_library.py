@@ -7,12 +7,31 @@ from operonsi.capsules import validation
 from operonsi.libraries.package import file_sha256, wheel_filename
 from scripts import build_item_analysis_library as items
 from scripts import build_ratings_library as ratings
+from scripts import build_tabular_library as tabular
+
+TABULAR = wheel_filename("operonsi-tabular", "1.0.0")
 
 ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
 
 RATINGS = wheel_filename("operonsi-ratings", "1.0.0")
 # Hashes of the separate Windows and Linux replays of the formal wheel.
 RECEIPTS = {
+    TABULAR: dict(
+        commit="0823657633d44ded294110e806b0f97a3126f8dc",
+        branch="library/tabular-official",
+        wheel_sha256="cc3dfed538bb480b243b4b5db8d105f9541b5be4547c0eed897e411ba8e70ca0",
+        runs=dict(linux="01f7def6d1ecd3c96256eaceb4dd5883e217db0945f03a93e7d6af2a1b69a59f",
+                  win32="5558da1b96228c65a07e1ee1e4fe199c17d64cbf02b83ed6fc959bfe2e071e75"),
+        verification=dict(
+            physical_machines=1, systems=["Windows x86_64", "WSL Ubuntu 24.04 x86_64"],
+            independent_reference="pandas 2.3.3 C parser on both systems and separate field encoder",
+            studio="1.1.1", installation=True, capsule_build=True, capsule_execution=False,
+            reason="invalid_plan / unapproved operator", complete_SEED_equivalence=False,
+            primary_per_method=76, rejected_cases_per_method=32, numeric_cells=444, missing_cells=28,
+            upstream_computations=12, connected_readbacks=48, legacy_float64_conversion_differences=16,
+            legacy_spelling_only=56, legacy_same_bytes=4, exact_file_and_log=True, tolerance=0,
+        ),
+    ),
     ITEMS: dict(
         commit="837817ba51236d76e29217891a3d3bf1390dccf8",
         branch="library/item-analysis-official",
@@ -49,6 +68,8 @@ RECEIPTS = {
 
 
 def _materials(name):
+    if name == TABULAR:
+        return {tabular.KEY: (tabular.metadata(), tabular.source(), tabular.MEASUREMENT)}
     if name == ITEMS:
         return {items.KEY: (items.metadata(), items.source(), items.MEASUREMENT)}
     if name == RATINGS:
