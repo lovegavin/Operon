@@ -8,6 +8,7 @@ from operonsi.libraries.package import file_sha256, wheel_filename
 from scripts import build_event_history_library as events
 from scripts import build_factorability_library as factorability
 from scripts import build_item_analysis_library as items
+from scripts import build_linearity_library as linearity
 from scripts import build_multivariate_library as multi
 from scripts import build_ordered_proportions_library as ordered
 from scripts import build_ranked_library as ranked
@@ -15,6 +16,7 @@ from scripts import build_ratings_library as ratings
 from scripts import build_stratified_library as strata
 from scripts import build_tabular_library as tabular
 
+LINEARITY = wheel_filename("operonsi-linearity", "1.0.0")
 RANKED = wheel_filename("operonsi-ranked", "1.0.0")
 ORDERED = wheel_filename("operonsi-ordered-proportions", "1.0.0")
 STRATIFIED = wheel_filename("operonsi-stratified", "1.0.0")
@@ -28,6 +30,29 @@ ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
 RATINGS = wheel_filename("operonsi-ratings", "1.0.0")
 # Hashes of the separate Windows and Linux replays of the formal wheel.
 RECEIPTS = {
+    LINEARITY: dict(
+        commit="28e1aded48de43bd94b35fd159fed0cceadfcd2c",
+        branch="library/linearity-official",
+        wheel_sha256="cc6e5497637b99842bcda912f49b44cbc983348826de289abc6169317d6e5f29",
+        runs=dict(linux="2545547ac977c8be930f44d9df69cbe0b6c4ace21dfb852b9208283cddd53994",
+                  win32="3deb13e93fc4852aecdfae0acdbebb63cd6ebf2534a6dfe4885b9d2ffbb82b44"),
+        verification=dict(
+            physical_machines=1, systems=["Windows x86_64", "WSL Ubuntu 24.04 x86_64"],
+            independent_reference="R 4.3.3 lmtest 0.9-40 raintest and stats lm on Linux. Statsmodels OLS "
+                                  "and SciPy F tails with matching rows on both platforms. "
+                                  "390-digit mpmath QR and incomplete beta on both platforms.",
+            studio="1.1.1", installation=True, capsule_build=True, capsule_execution=False,
+            reason="invalid_plan / unapproved operator", complete_SEED_equivalence=False,
+            primary_per_method=68, additional_examples_per_method=7, rejected_cases=76,
+            connected_examples=52, writer_readbacks_per_method=62, binary_tables=256, zero_residual_rejections=32,
+            precision_boundaries=36, upper_tail_underflow=2, reference_zero_pivot=1,
+            statsmodels_default_center=39, differing_intervals=7, tied_order=29, transposed=27,
+            legacy_binary32_differences=74, legacy_platform_differences=51, old_only=27, new_only=0,
+            old_nonfinite_returned=1, max_abs_reference=2.9913849175500218e-12, tolerance=2e-9,
+            max_relative_tail=3.1742317752646126e-13, relative_tail_limit=1e-9,
+            max_boundary_relative_tail=1.2771228519170563e-11,
+        ),
+    ),
     RANKED: dict(
         commit="8b6aab4327c275d55e78c6f79c5feda474be6899",
         branch="library/ranked-official",
@@ -213,6 +238,10 @@ RECEIPTS = {
 
 
 def _materials(name):
+    if name == LINEARITY:
+        return {(linearity.LIBRARY["name"], linearity.LIBRARY["version"], "linearity." + k):
+                (linearity.metadata(k), linearity.source(k), linearity.MEASUREMENTS[k])
+                for k in linearity.METHODS}
     if name == RANKED:
         return {ranked.KEY: (ranked.metadata(), ranked.source(), ranked.MEASUREMENT)}
     if name == ORDERED:
