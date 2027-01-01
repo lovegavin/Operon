@@ -8,9 +8,11 @@ from operonsi.libraries.package import file_sha256, wheel_filename
 from scripts import build_event_history_library as events
 from scripts import build_factorability_library as factorability
 from scripts import build_item_analysis_library as items
+from scripts import build_multivariate_library as multi
 from scripts import build_ratings_library as ratings
 from scripts import build_tabular_library as tabular
 
+MULTIVARIATE = wheel_filename("operonsi-multivariate", "1.0.0")
 EVENT_HISTORY = wheel_filename("operonsi-event-history", "1.0.0")
 FACTORABILITY = wheel_filename("operonsi-factorability", "1.0.0")
 TABULAR = wheel_filename("operonsi-tabular", "1.0.0")
@@ -20,6 +22,28 @@ ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
 RATINGS = wheel_filename("operonsi-ratings", "1.0.0")
 # Hashes of the separate Windows and Linux replays of the formal wheel.
 RECEIPTS = {
+    MULTIVARIATE: dict(
+        commit="c482783b1c89b52872e880538626f34a7da3b336",
+        branch="library/multivariate-official",
+        wheel_sha256="e47d8aa9c0e78bfb31ac05e6a3c1000db803cfa6b955f20c51efe28148fc84ef",
+        runs=dict(linux="dd5962a38b29c5924917d592fb68353a0c8ebe7e29db6ac9bc319bc400a7480f",
+                  win32="37aafa20db616e81929bf71062b46716e87e498ccdd8aadee7900cfe1fd1f7a6"),
+        verification=dict(
+            physical_machines=1, systems=["Windows x86_64", "WSL Ubuntu 24.04 x86_64"],
+            independent_reference="stats 4.3.3 and psych 2.6.9 on R 4.3.3 (Linux), SVD and SciPy, "
+                                  "mpmath with 190 digits on Windows and Linux",
+            studio="1.1.1", installation=True, capsule_build=True, capsule_execution=False,
+            reason="invalid_plan / unapproved operator", complete_SEED_equivalence=False,
+            primary_per_method=64, additional_examples_per_method=5, connected_readbacks_per_method=50,
+            high_precision_per_method=24, rejected_cases_per_method=48,
+            old_only=dict(mauchly_test=28, mardia_test=12), new_only_per_method=0,
+            legacy_binary32_differences=67, legacy_positive_tails_rounded_to_zero=2,
+            max_abs_reference=dict(mauchly_test=1.5916157281026244e-12, mardia_test=2.4158453015843406e-13),
+            tolerance=dict(mauchly_test=2e-9, mardia_test=2e-10),
+            max_relative_tail=1.8121271300960609e-12, relative_tail_limit=1e-8,
+            max_boundary_relative=3.930189507173054e-14, boundary_relative_limit=1e-10,
+        ),
+    ),
     EVENT_HISTORY: dict(
         commit="7648b06aa2f96e65885becd8637b9ef9d67e6249",
         branch="library/event-history-official",
@@ -114,6 +138,10 @@ RECEIPTS = {
 
 
 def _materials(name):
+    if name == MULTIVARIATE:
+        return {(multi.LIBRARY["name"], multi.LIBRARY["version"], "multivariate." + k):
+                (multi.metadata(k), multi.source(k), multi.MEASUREMENTS[k])
+                for k in multi.METHODS}
     if name == EVENT_HISTORY:
         return {(events.LIBRARY["name"], events.LIBRARY["version"], "event_history." + k):
                 (events.metadata(k), events.source(k), events.MEASUREMENTS[k])
