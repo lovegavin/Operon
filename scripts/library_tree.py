@@ -38,6 +38,7 @@ GROUPS = [
         "operonsi-twosample": _text("双样本检验", "Two-sample tests"),
         "operonsi-agreement": _text("一致性检验", "Agreement tests"),
         "operonsi-ratings": _text("名义评分一致性", "Nominal rating agreement"),
+        "operonsi-ordered-proportions": _text("有序分组比例检验", "Trend in proportions"),
         "operonsi-stratified": _text("分层列联表分析", "Stratified contingency tables"),
         "operonsi-multivariate": _text("多元统计检验", "Multivariate tests"),
         "operonsi-event-history": _text("事件史分析", "Event history"),
