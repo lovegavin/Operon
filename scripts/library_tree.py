@@ -38,6 +38,7 @@ GROUPS = [
         "operonsi-twosample": _text("双样本检验", "Two-sample tests"),
         "operonsi-agreement": _text("一致性检验", "Agreement tests"),
         "operonsi-ratings": _text("名义评分一致性", "Nominal rating agreement"),
+        "operonsi-factorability": _text("因子分析适用性检验", "Factorability diagnostics"),
         "operonsi-item-analysis": _text("题项分析", "Item analysis"),
         "operonsi-binomial": _text("二项区间", "Binomial intervals"),
         "operonsi-bivariate": _text("双变量统计", "Bivariate statistics"),
