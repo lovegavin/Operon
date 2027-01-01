@@ -26,6 +26,7 @@ LEGACY_IDS = {
 GROUPS = [
     (_text("数据读写与整理", "Data preparation"), {
         "operonsi-seed": _text("基础读写与转换", "Input, output and transforms"),
+        "operonsi-tabular": _text("数值表写出", "Numeric table export"),
         "operonsi-matrix": _text("矩阵运算", "Matrix operations"),
         "operonsi-alignment": _text("数据对齐", "Data alignment"),
         "operonsi-annotation": _text("注释展开", "Annotation expansion"),
