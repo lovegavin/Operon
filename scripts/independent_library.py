@@ -5,10 +5,12 @@ import json
 
 from operonsi.capsules import validation
 from operonsi.libraries.package import file_sha256, wheel_filename
+from scripts import build_factorability_library as factorability
 from scripts import build_item_analysis_library as items
 from scripts import build_ratings_library as ratings
 from scripts import build_tabular_library as tabular
 
+FACTORABILITY = wheel_filename("operonsi-factorability", "1.0.0")
 TABULAR = wheel_filename("operonsi-tabular", "1.0.0")
 
 ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
@@ -16,6 +18,26 @@ ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
 RATINGS = wheel_filename("operonsi-ratings", "1.0.0")
 # Hashes of the separate Windows and Linux replays of the formal wheel.
 RECEIPTS = {
+    FACTORABILITY: dict(
+        commit="d557faf36e0c3a5ed0485b64965a43be95c3b7fc",
+        branch="library/factorability-official",
+        wheel_sha256="ddd4ee02fdfa6675d46645d99e754c774b8ddcc9fbf2a89f3bc8b125aa353c2d",
+        runs=dict(linux="3b9cf3057fc0525992cebdedc0cef8be33e3097a0b3cc6f3831b663c3be6fef7",
+                  win32="a4a0965af1e7ea349db4973c1f6f5a1fffbd685d9c79769c78077343362a5e71"),
+        verification=dict(
+            physical_machines=1, systems=["Windows x86_64", "WSL Ubuntu 24.04 x86_64"],
+            independent_reference="psych 2.6.9 on R 4.3.3 (Linux), residual correlations and eigenvalues "
+                                  "on Windows and Linux, mpmath 1.3.0 boundary checks on both",
+            studio="1.1.1", installation=True, capsule_build=True, capsule_execution=False,
+            reason="invalid_plan / unapproved operator", complete_SEED_equivalence=False,
+            primary_per_method=61, additional_author_examples_per_method=5, connected_readbacks_per_method=36,
+            precision_checks_per_method=16, rejected_cases=dict(kmo_test=41, bartlett_sphericity=39),
+            old_only_per_method=11, new_only_per_method=0, legacy_binary32_differences=59,
+            max_abs_psych=dict(kmo_test=1.942890293094024e-15, bartlett_sphericity=4.547473508864641e-13),
+            tolerance=dict(kmo_test=1e-12, bartlett_sphericity=2e-10),
+            max_relative_tail_psych=2.2737367544323206e-13, relative_tail_limit=1e-9,
+        ),
+    ),
     TABULAR: dict(
         commit="0823657633d44ded294110e806b0f97a3126f8dc",
         branch="library/tabular-official",
@@ -68,6 +90,10 @@ RECEIPTS = {
 
 
 def _materials(name):
+    if name == FACTORABILITY:
+        return {(factorability.LIBRARY["name"], factorability.LIBRARY["version"], "factorability." + k):
+                (factorability.metadata(k), factorability.source(k), factorability.MEASUREMENTS[k])
+                for k in factorability.METHODS}
     if name == TABULAR:
         return {tabular.KEY: (tabular.metadata(), tabular.source(), tabular.MEASUREMENT)}
     if name == ITEMS:
