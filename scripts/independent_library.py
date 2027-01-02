@@ -11,6 +11,7 @@ from scripts import build_event_history_library as events
 from scripts import build_factorability_library as factorability
 from scripts import build_item_analysis_library as items
 from scripts import build_linearity_library as linearity
+from scripts import build_newick_library as newick
 from scripts import build_manova_library as manova
 from scripts import build_vector_autoregression_library as vector_autoregression
 from scripts import build_granger_library as granger
@@ -28,6 +29,7 @@ from scripts import build_tabular_roundtrip_library as tabular_roundtrip
 from scripts import build_variance_stability_library as variance_stability
 from scripts import build_variance_comparison_library as variance_comparison
 
+NEWICK = wheel_filename("operonsi-newick", "1.0.0")
 MANOVA = wheel_filename("operonsi-manova", "1.0.0")
 VECTOR_AUTOREGRESSION = wheel_filename("operonsi-vector-autoregression", "1.0.0")
 GRANGER = wheel_filename("operonsi-granger", "1.0.0")
@@ -54,6 +56,28 @@ ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
 RATINGS = wheel_filename("operonsi-ratings", "1.0.0")
 # Hashes of the separate Windows and Linux replays of the formal wheel.
 RECEIPTS = {
+    NEWICK: dict(
+        commit="b96855e6f99fb53e0372eaf051cee1e01769836f",
+        branch="library/newick-official",
+        wheel_sha256="1d3a65ef43ebc658287b178997cc8dd5040ed52867d446d7a1ddb2522cfb6bf5",
+        runs=dict(linux="6992f70823bbb2aa65f781b6c7e6944c77a8fc71ba270bcb1fabc997c805d94f",
+                  win32="6c246424b03bba50f6341009aaadb75722a245aef2f87b9dee049fd95f4df44a"),
+        verification=dict(
+            physical_machines=1, systems=["Windows x86_64", "WSL Ubuntu 24.04 x86_64"],
+            independent_reference="DendroPy 5.1.3 for all trees. Bio.Phylo 1.88 Linux and 1.84 Windows "
+                                  "on six original scikit-bio 0.7.4 files. Reconstruct node order, labels, "
+                                  "lengths and comment offsets from the Form and summary.",
+            studio="1.1.1", installation=True, capsule_build=True, capsule_execution=False,
+            reason="invalid_plan / unapproved operator", complete_SEED_equivalence=False,
+            primary_per_method=102, distinct_inputs_per_method=102, original_examples_included_per_method=6,
+            rejected_cases_per_method=124, connected_readbacks_per_method=204, transposed_twice=102,
+            nodes=3223, leaves=1950, generated_names=1042, missing_lengths=471, negative_lengths=470,
+            comments=72, reconstructed_tokens=12181, parent_codes=1273, changed_axes=48,
+            additional_trees=32, stress_cases=12, largest_tree_rows=65538, deepest_tree=20000,
+            legacy_compared_per_method=38, legacy_truncated=32, new_only_per_method=64, old_only_per_method=49,
+            legacy_parameters_not_comparable=22, both_rejected=53, tolerance=0,
+        ),
+    ),
     MANOVA: dict(
         commit="42b2029aa585fca373a95bc5925036fbdbebafa0",
         branch="library/manova-official",
@@ -534,6 +558,10 @@ RECEIPTS = {
 
 
 def _materials(name):
+    if name == NEWICK:
+        return {(newick.LIBRARY["name"], newick.LIBRARY["version"], "newick." + k):
+                (newick.metadata(k), newick.source(k), newick.MEASUREMENTS[k])
+                for k in newick.METHODS}
     if name == MANOVA:
         return {(manova.LIBRARY["name"], manova.LIBRARY["version"], "manova." + k):
                 (manova.metadata(k), manova.source(k), manova.MEASUREMENTS[k])
