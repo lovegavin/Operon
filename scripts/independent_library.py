@@ -11,6 +11,7 @@ from scripts import build_event_history_library as events
 from scripts import build_factorability_library as factorability
 from scripts import build_item_analysis_library as items
 from scripts import build_linearity_library as linearity
+from scripts import build_vector_autoregression_library as vector_autoregression
 from scripts import build_granger_library as granger
 from scripts import build_group_means_library as group_means
 from scripts import build_local_level_library as local_level
@@ -26,6 +27,7 @@ from scripts import build_tabular_roundtrip_library as tabular_roundtrip
 from scripts import build_variance_stability_library as variance_stability
 from scripts import build_variance_comparison_library as variance_comparison
 
+VECTOR_AUTOREGRESSION = wheel_filename("operonsi-vector-autoregression", "1.0.0")
 GRANGER = wheel_filename("operonsi-granger", "1.0.0")
 GROUP_MEANS = wheel_filename("operonsi-group-means", "1.0.0")
 LOCAL_LEVEL = wheel_filename("operonsi-local-level", "1.0.0")
@@ -50,6 +52,28 @@ ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
 RATINGS = wheel_filename("operonsi-ratings", "1.0.0")
 # Hashes of the separate Windows and Linux replays of the formal wheel.
 RECEIPTS = {
+    VECTOR_AUTOREGRESSION: dict(
+        commit="27028ae57aa5db63d0354cfe4061e429556b3709",
+        branch="library/vector-autoregression-official",
+        wheel_sha256="371d3cc9b05c99fd75e358334a923a8647f23417f77c93f635cabd12879b30c3",
+        runs=dict(linux="90aa1496f1089bce5100be28eff6e2ff56f12e390cd0489f28098f82b7804031",
+                  win32="6d4f167c6132cd679f4f3e4b58f0db9c06465754ad7a6ab967cc017f0b8250a5"),
+        verification=dict(
+            physical_machines=1, systems=["Windows x86_64", "WSL Ubuntu 24.04 x86_64"],
+            independent_reference="Linux R stats 4.3.3 multivariate lm and pnorm, statsmodels 0.15.0 VAR.fit "
+                                  "on both systems. Separate 75-digit QR and erfc calculations on both systems.",
+            studio="1.1.1", installation=True, capsule_build=True, capsule_execution=False,
+            reason="invalid_plan / unapproved operator", complete_SEED_equivalence=False,
+            primary_per_method=202, distinct_inputs_per_method=101, original_examples_included_per_method=5,
+            rejected_cases_per_method=174, connected_readbacks_per_method=58, coefficients=2728,
+            observations_per_method=6194, fitted_rows=5944, timed=29, transposed_per_method=43, default_lag=12,
+            exhaustive_per_method=1024, rescaled_per_method=36, large_rows=65537,
+            legacy_compared_per_method=72, new_only_per_method=29, old_only_per_method=35,
+            missing_series=24, internal_gaps=20, max_missing_coefficient_change=9.641330309582697,
+            max_abs_reference=4.547473508864641e-13, max_abs_independent=4.547473508864641e-13,
+            max_probability_error=1.3100631690576847e-14, tolerance=2e-8, probability_tolerance=5e-11,
+        ),
+    ),
     GRANGER: dict(
         commit="1db9dcdf648ab41d2a7a9b6fc4ea148ce6c4db73",
         branch="library/granger-official",
@@ -486,6 +510,10 @@ RECEIPTS = {
 
 
 def _materials(name):
+    if name == VECTOR_AUTOREGRESSION:
+        return {(vector_autoregression.LIBRARY["name"], vector_autoregression.LIBRARY["version"], "vector_autoregression." + k):
+                (vector_autoregression.metadata(k), vector_autoregression.source(k), vector_autoregression.MEASUREMENTS[k])
+                for k in vector_autoregression.METHODS}
     if name == GRANGER:
         return {(granger.LIBRARY["name"], granger.LIBRARY["version"], "granger." + k):
                 (granger.metadata(k), granger.source(k), granger.MEASUREMENTS[k])
