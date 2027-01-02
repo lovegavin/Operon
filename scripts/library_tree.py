@@ -44,6 +44,7 @@ GROUPS = [
         "operonsi-stratified": _text("分层列联表分析", "Stratified contingency tables"),
         "operonsi-multivariate": _text("多元统计检验", "Multivariate tests"),
         "operonsi-group-means": _text("两组多元均值检验", "Two-sample multivariate mean tests"),
+        "operonsi-manova": _text("单因素多元方差分析", "One-way MANOVA"),
         "operonsi-concordance": _text("Harrell 一致性指数", "Harrell concordance index"),
         "operonsi-local-level": _text("局部水平模型滤波和平滑", "Local level filtering and smoothing"),
         "operonsi-granger": _text("格兰杰预测检验", "Granger predictability tests"),
