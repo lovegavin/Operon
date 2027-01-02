@@ -11,6 +11,7 @@ from scripts import build_event_history_library as events
 from scripts import build_factorability_library as factorability
 from scripts import build_item_analysis_library as items
 from scripts import build_linearity_library as linearity
+from scripts import build_group_means_library as group_means
 from scripts import build_local_level_library as local_level
 from scripts import build_multivariate_library as multi
 from scripts import build_ordered_proportions_library as ordered
@@ -24,6 +25,7 @@ from scripts import build_tabular_roundtrip_library as tabular_roundtrip
 from scripts import build_variance_stability_library as variance_stability
 from scripts import build_variance_comparison_library as variance_comparison
 
+GROUP_MEANS = wheel_filename("operonsi-group-means", "1.0.0")
 LOCAL_LEVEL = wheel_filename("operonsi-local-level", "1.0.0")
 COMPETING_RISKS = wheel_filename("operonsi-competing-risks", "1.0.0")
 RESTRICTED_MEAN = wheel_filename("operonsi-restricted-mean", "1.0.0")
@@ -46,6 +48,28 @@ ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
 RATINGS = wheel_filename("operonsi-ratings", "1.0.0")
 # Hashes of the separate Windows and Linux replays of the formal wheel.
 RECEIPTS = {
+    GROUP_MEANS: dict(
+        commit="0b9372e0b2e1336bea343727855dd4b14e8fad82",
+        branch="library/group-means-official",
+        wheel_sha256="1375c0e8fd3b54c8217d2e094b8942cb990799844533404854f461585c046951",
+        runs=dict(linux="7f3bde9034f245160425875285aec0f00d09a613fb86d20d86d9bf704e976ccc",
+                  win32="8e71b28f763680c5a8328af1ffedf710b0167d974a195970bb0538fde6b8c017"),
+        verification=dict(
+            physical_machines=1, systems=["Windows x86_64", "WSL Ubuntu 24.04 x86_64"],
+            independent_reference="R stats 4.3.3 manova and pooled t.test on Linux, statsmodels 0.15.0 "
+                                  "test_mvmean_2indep, SciPy ttest_ind, exact determinants and beta recurrences on both systems.",
+            studio="1.1.1", installation=True, capsule_build=True, capsule_execution=False,
+            reason="invalid_plan / unapproved operator", complete_SEED_equivalence=False,
+            primary_per_method=202, distinct_inputs_per_method=101, original_examples_included_per_method=5,
+            rejected_cases_per_method=273, connected_readbacks_per_method=58, univariate=17,
+            observations_per_method=2452, excluded=130, transposed_per_method=50, annotated_groups=21,
+            exhaustive_per_method=625, rescaled_per_method=48, large_rows=65537, extreme_inputs_per_method=23,
+            legacy_compared_per_method=55, new_only_per_method=46, old_only_per_method=89,
+            legacy_rejected_spelling=15, legacy_merged_groups=1,
+            max_abs_reference=2.2737367544323206e-13, max_abs_independent=1.1368683772161603e-13,
+            max_probability_error=6.661338147750939e-16, tolerance=5e-10, probability_tolerance=5e-12,
+        ),
+    ),
     LOCAL_LEVEL: dict(
         commit="e7dee099d722409b1301404c45663b12fc078b87",
         branch="library/local-level-official",
@@ -438,6 +462,10 @@ RECEIPTS = {
 
 
 def _materials(name):
+    if name == GROUP_MEANS:
+        return {(group_means.LIBRARY["name"], group_means.LIBRARY["version"], "group_means." + k):
+                (group_means.metadata(k), group_means.source(k), group_means.MEASUREMENTS[k])
+                for k in group_means.METHODS}
     if name == LOCAL_LEVEL:
         return {(local_level.LIBRARY["name"], local_level.LIBRARY["version"], "local_level." + k):
                 (local_level.metadata(k), local_level.source(k), local_level.MEASUREMENTS[k])
