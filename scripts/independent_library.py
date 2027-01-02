@@ -5,6 +5,7 @@ import json
 
 from operonsi.capsules import validation
 from operonsi.libraries.package import file_sha256, wheel_filename
+from scripts import build_competing_risks_library as competing_risks
 from scripts import build_concordance_library as concordance
 from scripts import build_event_history_library as events
 from scripts import build_factorability_library as factorability
@@ -22,6 +23,7 @@ from scripts import build_tabular_roundtrip_library as tabular_roundtrip
 from scripts import build_variance_stability_library as variance_stability
 from scripts import build_variance_comparison_library as variance_comparison
 
+COMPETING_RISKS = wheel_filename("operonsi-competing-risks", "1.0.0")
 RESTRICTED_MEAN = wheel_filename("operonsi-restricted-mean", "1.0.0")
 CONCORDANCE = wheel_filename("operonsi-concordance", "1.0.0")
 TABULAR_ROUNDTRIP = wheel_filename("operonsi-tabular", "1.1.0")
@@ -42,6 +44,28 @@ ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
 RATINGS = wheel_filename("operonsi-ratings", "1.0.0")
 # Hashes of the separate Windows and Linux replays of the formal wheel.
 RECEIPTS = {
+    COMPETING_RISKS: dict(
+        commit="77ee5ed9e431505eb0b17b3795e6ffb64dde6281",
+        branch="library/competing-risks-official",
+        wheel_sha256="1787783e8a9b0b5637297fbd9c3dc485cbb603392965c966ad551fbc4e8e1404",
+        runs=dict(linux="967fb82fea37b483d42d3104a54cde40f27f4eacc12c33fdb37ed15491a4244e",
+                  win32="2f9cb3aee622bc47548e08f7dbfed88e856cd99691e7f5d0f353af63ea8f5483"),
+        verification=dict(
+            physical_machines=1, systems=["Windows x86_64", "WSL Ubuntu 24.04 x86_64"],
+            independent_reference="R 4.3.3 survival 3.8.3 multistate survfit on Linux, using the Kaplan–Meier "
+                                  "complement for five groups without events. statsmodels 0.15.0 CumIncidenceRight "
+                                  "with unit weights and exact rational inverse censoring weights on both systems.",
+            studio="1.1.1", installation=True, capsule_build=True, capsule_execution=False,
+            reason="invalid_plan / unapproved operator", complete_SEED_equivalence=False,
+            primary_per_method=192, distinct_primary_inputs=96, additional_examples_per_method=5, rejected_cases=173,
+            connected_examples=72, writer_readbacks_per_method=72, positional_ids=1140, omitted_records=356,
+            transposed=36, groups=180, direct_multistate=175, no_events=5, lost_group=4, lost_encoding=2,
+            changed_labels=32, after_followup_cases=8, after_followup_cells=44, lost_time_precision=388,
+            exhaustive=1296, rescaled=40, large_rows=65537,
+            legacy_binary32_differences=73, old_only=72, new_only=5,
+            max_abs_reference=3.3306690738754696e-16, max_abs_independent=3.3306690738754696e-16, tolerance=5e-14,
+        ),
+    ),
     RESTRICTED_MEAN: dict(
         commit="55733297d5001d69f38c9b7be657ffff97755f47",
         branch="library/restricted-mean-official",
@@ -389,6 +413,10 @@ RECEIPTS = {
 
 
 def _materials(name):
+    if name == COMPETING_RISKS:
+        return {(competing_risks.LIBRARY["name"], competing_risks.LIBRARY["version"], "competing_risks." + k):
+                (competing_risks.metadata(k), competing_risks.source(k), competing_risks.MEASUREMENTS[k])
+                for k in competing_risks.METHODS}
     if name == RESTRICTED_MEAN:
         return {(restricted_mean.LIBRARY["name"], restricted_mean.LIBRARY["version"], "restricted_mean." + k):
                 (restricted_mean.metadata(k), restricted_mean.source(k), restricted_mean.MEASUREMENTS[k])
