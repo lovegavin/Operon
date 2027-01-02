@@ -47,6 +47,7 @@ GROUPS = [
         "operonsi-concordance": _text("Harrell 一致性指数", "Harrell concordance index"),
         "operonsi-local-level": _text("局部水平模型滤波和平滑", "Local level filtering and smoothing"),
         "operonsi-granger": _text("格兰杰预测检验", "Granger predictability tests"),
+        "operonsi-vector-autoregression": _text("向量自回归", "Vector autoregression"),
         "operonsi-competing-risks": _text("竞争风险累计发生率", "Cumulative incidence for competing risks"),
         "operonsi-restricted-mean": _text("限制平均生存时间", "Restricted mean survival time"),
         "operonsi-event-history": _text("事件史分析", "Event history"),
