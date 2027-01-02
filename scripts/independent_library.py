@@ -11,6 +11,7 @@ from scripts import build_event_history_library as events
 from scripts import build_factorability_library as factorability
 from scripts import build_item_analysis_library as items
 from scripts import build_linearity_library as linearity
+from scripts import build_granger_library as granger
 from scripts import build_group_means_library as group_means
 from scripts import build_local_level_library as local_level
 from scripts import build_multivariate_library as multi
@@ -25,6 +26,7 @@ from scripts import build_tabular_roundtrip_library as tabular_roundtrip
 from scripts import build_variance_stability_library as variance_stability
 from scripts import build_variance_comparison_library as variance_comparison
 
+GRANGER = wheel_filename("operonsi-granger", "1.0.0")
 GROUP_MEANS = wheel_filename("operonsi-group-means", "1.0.0")
 LOCAL_LEVEL = wheel_filename("operonsi-local-level", "1.0.0")
 COMPETING_RISKS = wheel_filename("operonsi-competing-risks", "1.0.0")
@@ -48,6 +50,28 @@ ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
 RATINGS = wheel_filename("operonsi-ratings", "1.0.0")
 # Hashes of the separate Windows and Linux replays of the formal wheel.
 RECEIPTS = {
+    GRANGER: dict(
+        commit="1db9dcdf648ab41d2a7a9b6fc4ea148ce6c4db73",
+        branch="library/granger-official",
+        wheel_sha256="136ee5d5d1ad1b7ee667ebb272e67c57f5d923b9c31c1816ce15d8a57d96c96a",
+        runs=dict(linux="65e8d0777b46e062c9efbe9c5ca112ef0d19cdf7a7458889111ac2026c70a075",
+                  win32="f8d7929b85597bd3f1103302b58a9cb122bebc21231028fed076765baff8bd4b"),
+        verification=dict(
+            physical_machines=1, systems=["Windows x86_64", "WSL Ubuntu 24.04 x86_64"],
+            independent_reference="R 4.3.3 lmtest 0.9.40 grangertest on Linux and statsmodels 0.15.0 ssr_ftest "
+                                  "on both systems. Independent exact projections and beta recurrences on both systems.",
+            studio="1.1.1", installation=True, capsule_build=True, capsule_execution=False,
+            reason="invalid_plan / unapproved operator", complete_SEED_equivalence=False,
+            primary_per_method=202, distinct_inputs_per_method=101, original_examples_included_per_method=5,
+            rejected_cases_per_method=172, connected_readbacks_per_method=58, orders=351,
+            observations_per_method=5549, timed=23, transposed_per_method=50, default_lag=8,
+            exhaustive_per_method=1024, rescaled_per_method=35, large_rows=65537,
+            legacy_compared_per_method=78, new_only_per_method=23, old_only_per_method=34,
+            missing_series=24, internal_gaps=20, max_missing_f_change=4.421499363467803,
+            max_abs_reference=1.0658141036401503e-14, max_abs_independent=9.914291609902648e-14,
+            max_probability_error=9.914291609902648e-14, tolerance=1e-8, probability_tolerance=5e-11,
+        ),
+    ),
     GROUP_MEANS: dict(
         commit="0b9372e0b2e1336bea343727855dd4b14e8fad82",
         branch="library/group-means-official",
@@ -462,6 +486,10 @@ RECEIPTS = {
 
 
 def _materials(name):
+    if name == GRANGER:
+        return {(granger.LIBRARY["name"], granger.LIBRARY["version"], "granger." + k):
+                (granger.metadata(k), granger.source(k), granger.MEASUREMENTS[k])
+                for k in granger.METHODS}
     if name == GROUP_MEANS:
         return {(group_means.LIBRARY["name"], group_means.LIBRARY["version"], "group_means." + k):
                 (group_means.metadata(k), group_means.source(k), group_means.MEASUREMENTS[k])
