@@ -11,6 +11,7 @@ from scripts import build_event_history_library as events
 from scripts import build_factorability_library as factorability
 from scripts import build_item_analysis_library as items
 from scripts import build_linearity_library as linearity
+from scripts import build_manova_library as manova
 from scripts import build_vector_autoregression_library as vector_autoregression
 from scripts import build_granger_library as granger
 from scripts import build_group_means_library as group_means
@@ -27,6 +28,7 @@ from scripts import build_tabular_roundtrip_library as tabular_roundtrip
 from scripts import build_variance_stability_library as variance_stability
 from scripts import build_variance_comparison_library as variance_comparison
 
+MANOVA = wheel_filename("operonsi-manova", "1.0.0")
 VECTOR_AUTOREGRESSION = wheel_filename("operonsi-vector-autoregression", "1.0.0")
 GRANGER = wheel_filename("operonsi-granger", "1.0.0")
 GROUP_MEANS = wheel_filename("operonsi-group-means", "1.0.0")
@@ -52,6 +54,28 @@ ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
 RATINGS = wheel_filename("operonsi-ratings", "1.0.0")
 # Hashes of the separate Windows and Linux replays of the formal wheel.
 RECEIPTS = {
+    MANOVA: dict(
+        commit="42b2029aa585fca373a95bc5925036fbdbebafa0",
+        branch="library/manova-official",
+        wheel_sha256="48dfbdaa7491123861c9d0704274e49f5dce9f5189bbb411b424a4f800524f6c",
+        runs=dict(linux="4905a410fa29ae094e5ac42eeccab2afc81402701688d0f2b64c537757ba6827",
+                  win32="d54d9037e89edf0fb8b87dab618ccf6455067640f7aaae5e9eb55dcc93842935"),
+        verification=dict(
+            physical_machines=1, systems=["Windows x86_64", "WSL Ubuntu 24.04 x86_64"],
+            independent_reference="Linux R stats 4.3.3 summary.manova and anova. SciPy 1.18.1 generalized "
+                                  "eigenvalues on both systems. Separate 80-digit Jacobi and F tail quadrature checks.",
+            studio="1.1.1", installation=True, capsule_build=True, capsule_execution=False,
+            reason="invalid_plan / unapproved operator", complete_SEED_equivalence=False,
+            primary_per_method=202, distinct_inputs_per_method=101, original_examples_included_per_method=5,
+            rejected_cases_per_method=267, connected_readbacks_per_method=58,
+            observations_per_method=3890, transposed_per_method=41, single_response=17, annotated=15,
+            exhaustive_per_method=1024, rescaled_per_method=96, large_rows=65537,
+            legacy_compared_per_method=29, new_only_per_method=72, old_only_per_method=83,
+            legacy_label_order=29, max_legacy_change=8.690324932643904,
+            max_abs_reference=3.552713678800501e-14, max_abs_independent=2.842170943040401e-14,
+            max_probability_error=1.874889132835733e-14, tolerance=1e-8, probability_tolerance=5e-11,
+        ),
+    ),
     VECTOR_AUTOREGRESSION: dict(
         commit="27028ae57aa5db63d0354cfe4061e429556b3709",
         branch="library/vector-autoregression-official",
@@ -510,6 +534,10 @@ RECEIPTS = {
 
 
 def _materials(name):
+    if name == MANOVA:
+        return {(manova.LIBRARY["name"], manova.LIBRARY["version"], "manova." + k):
+                (manova.metadata(k), manova.source(k), manova.MEASUREMENTS[k])
+                for k in manova.METHODS}
     if name == VECTOR_AUTOREGRESSION:
         return {(vector_autoregression.LIBRARY["name"], vector_autoregression.LIBRARY["version"], "vector_autoregression." + k):
                 (vector_autoregression.metadata(k), vector_autoregression.source(k), vector_autoregression.MEASUREMENTS[k])
