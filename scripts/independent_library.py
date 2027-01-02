@@ -11,6 +11,7 @@ from scripts import build_event_history_library as events
 from scripts import build_factorability_library as factorability
 from scripts import build_item_analysis_library as items
 from scripts import build_linearity_library as linearity
+from scripts import build_local_level_library as local_level
 from scripts import build_multivariate_library as multi
 from scripts import build_ordered_proportions_library as ordered
 from scripts import build_ranked_library as ranked
@@ -23,6 +24,7 @@ from scripts import build_tabular_roundtrip_library as tabular_roundtrip
 from scripts import build_variance_stability_library as variance_stability
 from scripts import build_variance_comparison_library as variance_comparison
 
+LOCAL_LEVEL = wheel_filename("operonsi-local-level", "1.0.0")
 COMPETING_RISKS = wheel_filename("operonsi-competing-risks", "1.0.0")
 RESTRICTED_MEAN = wheel_filename("operonsi-restricted-mean", "1.0.0")
 CONCORDANCE = wheel_filename("operonsi-concordance", "1.0.0")
@@ -44,6 +46,29 @@ ITEMS = wheel_filename("operonsi-item-analysis", "1.0.0")
 RATINGS = wheel_filename("operonsi-ratings", "1.0.0")
 # Hashes of the separate Windows and Linux replays of the formal wheel.
 RECEIPTS = {
+    LOCAL_LEVEL: dict(
+        commit="e7dee099d722409b1301404c45663b12fc078b87",
+        branch="library/local-level-official",
+        wheel_sha256="b29c90ab1d88b25237a66221a80279a0249293e9f0731cb6b0e7dc5fafcb6ce7",
+        runs=dict(linux="8d607d5bb0530036ff835b8ba0ec397c1d8072578de6661ae2dd0ffe4325e147",
+                  win32="29192a4ce47c1b7ceab7d6e5ae271dfce6d0c3f8517c675d9dfe8420ee14fe9f"),
+        verification=dict(
+            physical_machines=1, systems=["Windows x86_64", "WSL Ubuntu 24.04 x86_64"],
+            independent_reference="R stats 4.3.3 KalmanRun and KalmanSmooth on Linux, statsmodels 0.15.0 "
+                                  "UnobservedComponents and exact forward and backward calculations on both systems.",
+            studio="1.1.1", installation=True, capsule_build=True, capsule_execution=False,
+            reason="invalid_plan / unapproved operator", complete_SEED_equivalence=False,
+            primary_per_method=202, distinct_inputs_per_method=101, original_examples_included_per_method=5,
+            rejected_cases_per_method=113, connected_readbacks_per_method=58, lost_annotations_per_method=20,
+            observations_per_method=2117, missing_per_method=268, transposed_per_method=45, annotated_per_method=42,
+            explicit_prior_per_method=24, explicit_first_gap_per_method=11,
+            exhaustive_per_method=648, rescaled_per_method=26, large_rows=65537, extreme_inputs_per_method=40,
+            legacy_compared_per_method=62, new_only_per_method=39, recovered_smoother_cells=993,
+            smoother_cases_with_recovered_cells=33, smoother_changed_labels=62,
+            max_abs_reference=1.1368683772161603e-13, max_abs_independent=1.1368683772161603e-13,
+            tolerance=5e-10, state_tolerance=2e-11, extreme_relative_tolerance=3e-14,
+        ),
+    ),
     COMPETING_RISKS: dict(
         commit="77ee5ed9e431505eb0b17b3795e6ffb64dde6281",
         branch="library/competing-risks-official",
@@ -413,6 +438,10 @@ RECEIPTS = {
 
 
 def _materials(name):
+    if name == LOCAL_LEVEL:
+        return {(local_level.LIBRARY["name"], local_level.LIBRARY["version"], "local_level." + k):
+                (local_level.metadata(k), local_level.source(k), local_level.MEASUREMENTS[k])
+                for k in local_level.METHODS}
     if name == COMPETING_RISKS:
         return {(competing_risks.LIBRARY["name"], competing_risks.LIBRARY["version"], "competing_risks." + k):
                 (competing_risks.metadata(k), competing_risks.source(k), competing_risks.MEASUREMENTS[k])
