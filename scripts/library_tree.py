@@ -44,6 +44,7 @@ GROUPS = [
         "operonsi-stratified": _text("分层列联表分析", "Stratified contingency tables"),
         "operonsi-multivariate": _text("多元统计检验", "Multivariate tests"),
         "operonsi-concordance": _text("Harrell 一致性指数", "Harrell concordance index"),
+        "operonsi-local-level": _text("局部水平模型滤波和平滑", "Local level filtering and smoothing"),
         "operonsi-competing-risks": _text("竞争风险累计发生率", "Cumulative incidence for competing risks"),
         "operonsi-restricted-mean": _text("限制平均生存时间", "Restricted mean survival time"),
         "operonsi-event-history": _text("事件史分析", "Event history"),
